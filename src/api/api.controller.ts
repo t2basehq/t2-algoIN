@@ -1,0 +1,121 @@
+/**
+ * Legacy API Controller - Backward compatibility endpoints
+ */
+
+import { Controller, Get } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import {
+    ApiTags,
+    ApiOperation,
+    ApiResponse,
+    ApiOkResponse,
+} from '@nestjs/swagger';
+import { MarketService } from '../services/market.service.js';
+import { CacheService } from '../services/cache.service.js';
+import { CacheTTL } from '../common/decorators/cache.decorator.js';
+import {
+    LegacyStatusResponseDto,
+    LegacyMarketTimeResponseDto,
+    LegacyHealthResponseDto,
+} from '../common/dto/legacy.dto.js';
+
+@ApiTags('Legacy')
+@Controller('api')
+export class ApiController {
+    constructor(
+        private readonly marketService: MarketService,
+        private readonly cacheService: CacheService,
+    ) {}
+
+    /**
+     * GET /api/status
+     * Legacy status endpoint - uses lenient limiter for frequent checks
+     */
+    @Get('status')
+    @Throttle({ default: { limit: 180, ttl: 60000 } }) // 180 requests per minute
+    @CacheTTL(30) // Cache for 30 seconds
+    @ApiOperation({
+        summary: 'Get API status (Legacy)',
+        description:
+            'Legacy endpoint for backward compatibility. Returns API status and market information. Use /api/v1/market/status for the new endpoint.',
+        deprecated: true,
+    })
+    @ApiOkResponse({
+        description: 'API status retrieved successfully',
+        type: LegacyStatusResponseDto,
+    })
+    @ApiResponse({
+        status: 429,
+        description: 'Too many requests - Rate limit exceeded',
+    })
+    getStatus(): LegacyStatusResponseDto {
+        const status = this.marketService.getMarketStatus();
+        return {
+            status: 'running',
+            timestamp: new Date().toISOString(),
+            timezone: status.timezone,
+            market: {
+                exchange: status.exchange,
+                open: status.marketOpen,
+                close: status.marketClose,
+            },
+        };
+    }
+
+    /**
+     * GET /api/market-time
+     * Legacy market time endpoint - uses lenient limiter for frequent updates
+     */
+    @Get('market-time')
+    @Throttle({ default: { limit: 180, ttl: 60000 } }) // 180 requests per minute
+    @CacheTTL(5) // Cache for 5 seconds
+    @ApiOperation({
+        summary: 'Get market time (Legacy)',
+        description:
+            'Legacy endpoint for backward compatibility. Returns current market time and hours. Use /api/v1/market/time for the new endpoint.',
+        deprecated: true,
+    })
+    @ApiOkResponse({
+        description: 'Market time retrieved successfully',
+        type: LegacyMarketTimeResponseDto,
+    })
+    @ApiResponse({
+        status: 429,
+        description: 'Too many requests - Rate limit exceeded',
+    })
+    getMarketTime(): LegacyMarketTimeResponseDto {
+        const status = this.marketService.getMarketStatus();
+        return {
+            currentTime: status.currentTime,
+            istTime: status.istTime,
+            isMarketOpen: status.isOpen,
+            marketHours: {
+                open: status.marketOpen,
+                close: status.marketClose,
+            },
+        };
+    }
+
+    /**
+     * GET /api/health
+     * Legacy health check
+     */
+    @Get('health')
+    @ApiOperation({
+        summary: 'Health check (Legacy)',
+        description:
+            'Legacy health check endpoint for backward compatibility. Use /api/v1/system/health or /health for the new endpoints.',
+        deprecated: true,
+    })
+    @ApiOkResponse({
+        description: 'System is healthy',
+        type: LegacyHealthResponseDto,
+    })
+    getHealth(): LegacyHealthResponseDto {
+        return {
+            status: 'healthy',
+            timestamp: new Date().toISOString(),
+            uptime: process.uptime(),
+        };
+    }
+}

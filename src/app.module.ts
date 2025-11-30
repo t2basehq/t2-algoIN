@@ -1,0 +1,47 @@
+/**
+ * App Module - Root module
+ */
+
+import { Module } from '@nestjs/common';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD, APP_FILTER } from '@nestjs/core';
+import { CoreModule } from './core/core.module.js';
+import { MarketModule } from './market/market.module.js';
+import { SystemModule } from './system/system.module.js';
+import { ApiModule } from './api/api.module.js';
+import { AppController } from './app.controller.js';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
+
+@Module({
+  imports: [
+    // Core module (shared services)
+    CoreModule,
+    // Rate limiting configuration
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60000, // 1 minute
+        limit: 120, // 120 requests per minute
+      },
+    ]),
+    MarketModule,
+    SystemModule,
+    ApiModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    // Global rate limiting guard
+    {
+      provide: APP_GUARD,
+      useClass: CustomThrottlerGuard,
+    },
+    // Global exception filter
+    {
+      provide: APP_FILTER,
+      useClass: HttpExceptionFilter,
+    },
+  ],
+})
+export class AppModule {}
+

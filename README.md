@@ -5,11 +5,12 @@ A modern, optimized Node.js application for automating stock trading in the Indi
 ## 🚀 Features
 
 - **Real-time Market Monitoring**: Live market status and time tracking
-- **Optimized Backend**: Service layer architecture with caching
+- **Optimized Backend**: NestJS with TypeScript, service layer architecture with caching
 - **Modern Frontend**: Vite-powered frontend with fast HMR
 - **API Versioning**: Future-proof API structure
 - **Performance Optimized**: Response compression, caching, rate limiting
 - **Security**: Helmet, CORS, input validation
+- **API Documentation**: Interactive Swagger/OpenAPI documentation
 
 ## 📁 Project Structure
 
@@ -68,6 +69,7 @@ npm start
 
 - **Frontend**: http://localhost:5173 (dev) or http://localhost:3000 (production)
 - **Backend API**: http://localhost:3000/api
+- **Swagger API Docs**: http://localhost:3000/api-docs (Interactive API documentation)
 - **API Docs**: See `API_DOCUMENTATION.md`
 
 ## 📚 Documentation
@@ -101,11 +103,13 @@ Edit `.env` file for configuration:
 ## 🎯 Tech Stack
 
 **Backend:**
-- Express.js
+- NestJS (TypeScript)
 - Node.js ES Modules
-- Express Validator
+- Swagger/OpenAPI for API documentation
+- Class Validator
 - Node Cache
 - Helmet, CORS, Compression
+- Throttler for rate limiting
 
 **Frontend:**
 - Vite
