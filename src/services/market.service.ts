@@ -2,12 +2,19 @@
  * Market Service - Business logic for market operations
  */
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, Inject } from '@nestjs/common';
 import { config } from '../config/config.js';
+import { SupabaseService } from './supabase.service.js';
 
 @Injectable()
 export class MarketService {
   private marketConfig = config.market;
+  private lastLoggedStatus: boolean | null = null;
+
+  constructor(
+    @Optional() @Inject(SupabaseService)
+    private readonly supabaseService?: SupabaseService,
+  ) {}
 
   /**
    * Get current market status
@@ -17,7 +24,7 @@ export class MarketService {
     const istTime = this.getISTTime(now);
     const isOpen = this.isMarketOpen(istTime);
 
-    return {
+    const status = {
       exchange: this.marketConfig.exchange,
       timezone: this.marketConfig.timezone,
       marketOpen: this.marketConfig.marketOpen,
@@ -28,6 +35,47 @@ export class MarketService {
         timeZone: 'Asia/Kolkata',
       }),
     };
+
+    // Log to database if status changed (market opened/closed)
+    if (this.lastLoggedStatus !== null && this.lastLoggedStatus !== isOpen) {
+      this.logMarketStatusToDatabase(status);
+    }
+    this.lastLoggedStatus = isOpen;
+
+    return status;
+  }
+
+  /**
+   * Log market status to Supabase database
+   */
+  private async logMarketStatusToDatabase(status: ReturnType<typeof this.getMarketStatus>) {
+    if (!this.supabaseService || !this.supabaseService.isDatabaseConnected()) {
+      return;
+    }
+
+    try {
+      await this.supabaseService.logMarketStatus({
+        exchange: status.exchange,
+        is_open: status.isOpen,
+        current_time: status.currentTime,
+        ist_time: status.istTime,
+        market_open_time: status.marketOpen,
+        market_close_time: status.marketClose,
+      });
+
+      // Also log as system event
+      await this.supabaseService.logSystemEvent({
+        event_type: status.isOpen ? 'market_open' : 'market_close',
+        message: `Market ${status.isOpen ? 'opened' : 'closed'} at ${status.istTime}`,
+        metadata: {
+          exchange: status.exchange,
+          ist_time: status.istTime,
+        },
+      });
+    } catch (error) {
+      // Silently fail - don't break the API if database logging fails
+      console.error('Failed to log market status to database:', error);
+    }
   }
 
   /**

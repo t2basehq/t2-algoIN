@@ -1,0 +1,44 @@
+/**
+ * Database Types for Supabase
+ * These types represent the structure of tables in Supabase
+ */
+
+export interface MarketStatusHistory {
+  id?: string;
+  exchange: string;
+  is_open: boolean;
+  current_time: string;
+  ist_time: string;
+  market_open_time: string;
+  market_close_time: string;
+  created_at?: string;
+}
+
+export interface TradingLog {
+  id?: string;
+  symbol?: string;
+  action: string; // 'buy', 'sell', 'hold', etc.
+  quantity?: number;
+  price?: number;
+  status: string; // 'pending', 'executed', 'failed', 'cancelled'
+  notes?: string;
+  created_at?: string;
+}
+
+export interface SystemEvent {
+  id?: string;
+  event_type: string; // 'market_open', 'market_close', 'error', 'info', etc.
+  message: string;
+  metadata?: Record<string, any>;
+  created_at?: string;
+}
+
+export interface UserSettings {
+  id?: string;
+  user_id?: string;
+  setting_key: string;
+  setting_value: string;
+  created_at?: string;
+  updated_at?: string;
+}
+

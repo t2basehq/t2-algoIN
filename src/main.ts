@@ -77,6 +77,7 @@ async function bootstrap() {
     .setVersion('1.0')
     .addTag('Market', 'Market status and time endpoints')
     .addTag('System', 'System health and statistics endpoints')
+    .addTag('Database', 'Database and Supabase endpoints')
     .addTag('Legacy', 'Legacy API endpoints for backward compatibility')
     .addTag('Health', 'Health check endpoints')
     .addServer(`http://localhost:${config.server.port}`, 'Development server')

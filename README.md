@@ -5,6 +5,7 @@ A modern, optimized Node.js application for automating stock trading in the Indi
 ## 🚀 Features
 
 - **Real-time Market Monitoring**: Live market status and time tracking
+- **Database Integration**: Supabase PostgreSQL database for data persistence
 - **Optimized Backend**: NestJS with TypeScript, service layer architecture with caching
 - **Modern Frontend**: Vite-powered frontend with fast HMR
 - **API Versioning**: Future-proof API structure
@@ -75,6 +76,7 @@ npm start
 ## 📚 Documentation
 
 - [API Documentation](./API_DOCUMENTATION.md) - Complete API reference
+- [Supabase Setup Guide](./SUPABASE_SETUP.md) - Database setup and configuration
 - [Architecture Decisions](./ARCHITECTURE.md) - Architecture and design decisions
 - [Backend Optimization](./BACKEND_OPTIMIZATION.md) - Backend optimization details
 - [Optimization Summary](./OPTIMIZATION_SUMMARY.md) - Previous optimizations
@@ -86,6 +88,11 @@ Edit `.env` file for configuration:
 - `NODE_ENV`: Environment (development/production)
 - `FRONTEND_URL`: Frontend URL for CORS
 - `LOG_LEVEL`: Logging level (info/debug/warn/error)
+- `SUPABASE_URL`: Supabase project URL
+- `SUPABASE_ANON_KEY`: Supabase anonymous/public key
+- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service role key (server-side only)
+
+See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup instructions.
 
 ## 📡 API Endpoints
 
@@ -94,6 +101,10 @@ Edit `.env` file for configuration:
 - `GET /api/v1/market/time` - Market time
 - `GET /api/v1/system/health` - Health check
 - `GET /api/v1/system/stats` - System statistics
+- `GET /api/v1/database/status` - Database connection status
+- `GET /api/v1/database/market-history` - Market status history
+- `GET /api/v1/database/trading-logs` - Trading activity logs
+- `GET /api/v1/database/system-events` - System events and logs
 
 ### Legacy (Backward Compatible)
 - `GET /api/status`
@@ -105,6 +116,7 @@ Edit `.env` file for configuration:
 **Backend:**
 - NestJS (TypeScript)
 - Node.js ES Modules
+- Supabase (PostgreSQL database)
 - Swagger/OpenAPI for API documentation
 - Class Validator
 - Node Cache
