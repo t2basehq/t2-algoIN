@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Indian Stock Market Automation Dashboard">
+    <meta name="theme-color" content="#2563eb">
+    <title>Trade Automation - Indian Stock Market</title>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <h1>📈 Trade Automation</h1>
+                <p class="subtitle">Indian Stock Market Automation Dashboard</p>
+            </div>
+            <div class="status-indicator" id="statusIndicator">
+                <span class="status-dot"></span>
+                <span id="statusText">Connecting...</span>
+            </div>
+        </header>
+
+        <main>
+            <div class="dashboard-grid">
+                <!-- Market Status Card -->
+                <div class="card market-status-card">
+                    <div class="card-header">
+                        <h2>Market Status</h2>
+                        <span class="card-icon">📊</span>
+                    </div>
+                    <div class="card-content">
+                        <div class="market-info">
+                            <div class="info-item">
+                                <span class="label">Exchange:</span>
+                                <span class="value" id="exchange">NSE</span>
+                            </div>
+                            <div class="info-item">
+                                <span class="label">Status:</span>
+                                <span class="value" id="marketStatus">Checking...</span>
+                            </div>
+                            <div class="info-item">
+                                <span class="label">Market Hours:</span>
+                                <span class="value" id="marketHours">09:15 - 15:30 IST</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Time Card -->
+                <div class="card time-card">
+                    <div class="card-header">
+                        <h2>Current Time</h2>
+                        <span class="card-icon">🕐</span>
+                    </div>
+                    <div class="card-content">
+                        <div class="time-display">
+                            <div class="time-value" id="currentTime">--:--:--</div>
+                            <div class="time-label">IST (Indian Standard Time)</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Portfolio Card -->
+                <div class="card portfolio-card">
+                    <div class="card-header">
+                        <h2>Portfolio</h2>
+                        <span class="card-icon">💼</span>
+                    </div>
+                    <div class="card-content">
+                        <div class="portfolio-stats">
+                            <div class="stat-item">
+                                <span class="stat-label">Total Value</span>
+                                <span class="stat-value">₹0.00</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label">P&L</span>
+                                <span class="stat-value positive">+₹0.00</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label">Positions</span>
+                                <span class="stat-value">0</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Automation Status Card -->
+                <div class="card automation-card">
+                    <div class="card-header">
+                        <h2>Automation</h2>
+                        <span class="card-icon">🤖</span>
+                    </div>
+                    <div class="card-content">
+                        <div class="automation-controls">
+                            <label class="switch">
+                                <input type="checkbox" id="automationToggle">
+                                <span class="slider"></span>
+                            </label>
+                            <span class="automation-label">Auto Trading</span>
+                        </div>
+                        <div class="automation-stats">
+                            <div class="stat-item">
+                                <span class="stat-label">Active Strategies</span>
+                                <span class="stat-value">0</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label">Orders Today</span>
+                                <span class="stat-value">0</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Recent Activity -->
+            <div class="card activity-card">
+                <div class="card-header">
+                    <h2>Recent Activity</h2>
+                    <span class="card-icon">📋</span>
+                </div>
+                <div class="card-content">
+                    <div class="activity-list" id="activityList">
+                        <div class="activity-item">
+                            <span class="activity-time">--:--</span>
+                            <span class="activity-message">System initialized and ready</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+</body>
+</html>
