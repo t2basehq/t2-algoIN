@@ -92,12 +92,70 @@ async function bootstrap() {
 
   logger.info(`📚 Swagger documentation available at http://localhost:${config.server.port}/api-docs`);
 
+  // Handle system requests silently (before static assets)
+  app.use((req, res, next) => {
+    // Silently return 404 for common system requests (Chrome DevTools, favicon, etc.)
+    if (
+      req.url.startsWith('/.well-known') ||
+      req.url === '/favicon.ico'
+    ) {
+      return res.status(404).end();
+    }
+    next();
+  });
+
   // Serve static files (frontend) - built by Vite
   const publicPath = join(__dirname, '../public');
   app.useStaticAssets(publicPath, {
     maxAge: '1d', // Cache static files for 1 day
     etag: true,
     index: false, // Don't serve index.html for directory requests
+  });
+
+  // SPA fallback - serve index.html for non-API routes (must be after all API routes)
+  app.use((req, res, next) => {
+    // Skip API routes, Swagger docs, static assets, and system requests
+    if (
+      req.url.startsWith('/api') ||
+      req.url.startsWith('/api-docs') ||
+      req.url.startsWith('/assets') ||
+      req.url.startsWith('/.well-known') || // Chrome DevTools, Apple App Site Association, etc.
+      req.url.startsWith('/favicon.ico') ||
+      req.url.includes('.') // Files with extensions
+    ) {
+      return next();
+    }
+
+    // Serve index.html for SPA routing
+    const indexPath = join(publicPath, 'index.html');
+    res.sendFile(indexPath, (err) => {
+      if (err) {
+        // If index.html doesn't exist, serve a simple message
+        if ((err as any).code === 'ENOENT') {
+          res.status(200).send(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <title>Trade Automation - Backend Running</title>
+                <style>
+                    body { font-family: Arial; text-align: center; padding: 50px; }
+                    .status { color: #10b981; font-size: 24px; }
+                </style>
+            </head>
+            <body>
+                <div class="status">✅ Backend API is running</div>
+                <p>Run <code>npm run build:frontend</code> to build the frontend</p>
+                <p>Or run <code>npm run dev</code> to start both frontend and backend</p>
+                <p>API available at: <a href="/api/v1/system/health">/api/v1/system/health</a></p>
+                <p>Swagger docs: <a href="/api-docs">/api-docs</a></p>
+            </body>
+            </html>
+          `);
+        } else {
+          next(err);
+        }
+      }
+    });
   });
 
   const PORT = config.server.port;

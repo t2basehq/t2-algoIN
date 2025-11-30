@@ -27,7 +27,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
             message = exception.getResponse();
         }
 
-        logger.error('Error:', exception);
+        // Don't log 404 errors for common system requests (Chrome DevTools, favicon, etc.)
+        const isSystemRequest =
+            status === HttpStatus.NOT_FOUND &&
+            (request.url.startsWith('/.well-known') ||
+                request.url === '/favicon.ico' ||
+                request.url.includes('chrome-devtools'));
+
+        if (!isSystemRequest) {
+            logger.error('Error:', exception);
+        }
 
         const errorResponse = {
             error: {
