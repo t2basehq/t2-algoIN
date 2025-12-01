@@ -1,14 +1,14 @@
 # Trade Automation - Indian Stock Market
 
-A modern, optimized Node.js application for automating stock trading in the Indian market.
+A modern, full-stack application for automating stock trading in the Indian market, built with NestJS and Next.js.
 
 ## 🚀 Features
 
 - **Real-time Market Monitoring**: Live market status and time tracking
 - **Database Integration**: Supabase PostgreSQL database for data persistence
 - **Optimized Backend**: NestJS with TypeScript, service layer architecture with caching
-- **Modern Frontend**: Vite-powered frontend with fast HMR
-- **API Versioning**: Future-proof API structure
+- **Modern Frontend**: Next.js 16 with React 19, optimized for performance
+- **API Versioning**: Future-proof API structure with backward compatibility
 - **Performance Optimized**: Response compression, caching, rate limiting
 - **Security**: Helmet, CORS, input validation
 - **API Documentation**: Interactive Swagger/OpenAPI documentation
@@ -17,22 +17,31 @@ A modern, optimized Node.js application for automating stock trading in the Indi
 
 ```
 Automation/
-├── frontend/          # Frontend source (Vite)
-├── public/            # Built frontend (after build)
-├── src/               # Backend source
-│   ├── config/        # Configuration
-│   ├── middleware/    # Express middleware
-│   ├── routes/        # API routes
-│   │   └── v1/        # Versioned API routes
-│   ├── services/      # Business logic
-│   └── utils/         # Utilities
-└── docs/              # Documentation
+├── app/                 # Next.js frontend (App Router)
+│   ├── components/      # React components
+│   ├── hooks/          # Custom React hooks
+│   ├── layout.tsx      # Root layout
+│   ├── page.tsx        # Main dashboard page
+│   └── globals.css     # Global styles
+├── src/                # NestJS backend
+│   ├── api/            # Legacy API endpoints (backward compatibility)
+│   ├── common/         # Shared utilities, DTOs, filters, guards
+│   ├── config/         # Configuration
+│   ├── core/           # Core module
+│   ├── database/       # Database module (Supabase)
+│   ├── market/         # Market module
+│   ├── services/       # Business logic services
+│   ├── system/         # System module
+│   └── utils/          # Utilities
+├── out/                # Next.js static export (production build)
+├── dist/               # NestJS build output
+└── supabase/           # Database migrations
 ```
 
 ## 🛠️ Setup
 
 ### Prerequisites
-- Node.js 18+ 
+- Node.js 20+
 - npm or yarn
 
 ### Installation
@@ -43,6 +52,7 @@ npm install
 
 # Copy environment variables
 cp .env.example .env
+# Edit .env with your configuration
 ```
 
 ### Development
@@ -51,46 +61,58 @@ cp .env.example .env
 # Run both frontend and backend in development mode
 npm run dev
 
+# This starts:
+# - Backend (NestJS): http://localhost:3000
+# - Frontend (Next.js): http://localhost:3001
+
 # Or run separately:
 npm run dev:backend   # Backend only (port 3000)
-npm run dev:frontend  # Frontend only (port 5173)
+npm run dev:frontend  # Frontend only (port 3001)
 ```
 
 ### Production
 
 ```bash
-# Build frontend
-npm run build:frontend
+# Build both frontend and backend
+npm run build
 
-# Start backend
-npm start
+# Start production server
+npm run start:prod
+
+# The backend serves the Next.js static build from /out directory
 ```
 
 ## 🌐 Access
 
-- **Frontend**: http://localhost:5173 (dev) or http://localhost:3000 (production)
+- **Frontend**: http://localhost:3001 (dev) or http://localhost:3000 (production)
 - **Backend API**: http://localhost:3000/api
-- **Swagger API Docs**: http://localhost:3000/api-docs (Interactive API documentation)
-- **API Docs**: See `API_DOCUMENTATION.md`
+- **Swagger API Docs**: http://localhost:3000/api-docs
 
 ## 📚 Documentation
 
 - [API Documentation](./API_DOCUMENTATION.md) - Complete API reference
 - [Supabase Setup Guide](./SUPABASE_SETUP.md) - Database setup and configuration
 - [Architecture Decisions](./ARCHITECTURE.md) - Architecture and design decisions
-- [Backend Optimization](./BACKEND_OPTIMIZATION.md) - Backend optimization details
-- [Optimization Summary](./OPTIMIZATION_SUMMARY.md) - Previous optimizations
+- [Supabase Integration Summary](./SUPABASE_INTEGRATION_SUMMARY.md) - Database integration details
 
 ## 🔧 Configuration
 
 Edit `.env` file for configuration:
-- `PORT`: Server port (default: 3000)
-- `NODE_ENV`: Environment (development/production)
-- `FRONTEND_URL`: Frontend URL for CORS
-- `LOG_LEVEL`: Logging level (info/debug/warn/error)
-- `SUPABASE_URL`: Supabase project URL
-- `SUPABASE_ANON_KEY`: Supabase anonymous/public key
-- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service role key (server-side only)
+
+```env
+# Server
+PORT=3000
+NODE_ENV=development
+FRONTEND_URL=http://localhost:3001
+
+# Logging
+LOG_LEVEL=info
+
+# Supabase
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+```
 
 See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup instructions.
 
@@ -107,14 +129,17 @@ See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup inst
 - `GET /api/v1/database/system-events` - System events and logs
 
 ### Legacy (Backward Compatible)
-- `GET /api/status`
-- `GET /api/market-time`
-- `GET /api/health`
+- `GET /api/status` - Market status (used by frontend)
+- `GET /api/market-time` - Market time (used by frontend)
+- `GET /api/health` - Health check
+
+### Health Check
+- `GET /health` - Simple health check (no rate limit)
 
 ## 🎯 Tech Stack
 
 **Backend:**
-- NestJS (TypeScript)
+- NestJS 10 (TypeScript)
 - Node.js ES Modules
 - Supabase (PostgreSQL database)
 - Swagger/OpenAPI for API documentation
@@ -124,9 +149,29 @@ See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup inst
 - Throttler for rate limiting
 
 **Frontend:**
-- Vite
-- Vanilla JavaScript
-- Modern CSS
+- Next.js 16 (App Router)
+- React 19
+- TypeScript
+- Modern CSS with CSS Variables
+
+## 📝 Scripts
+
+```bash
+npm run dev              # Start both frontend and backend in dev mode
+npm run build           # Build both frontend and backend
+npm run build:frontend  # Build Next.js frontend only
+npm start               # Start backend only
+npm run start:dev       # Start backend in watch mode
+npm run start:prod      # Start production server
+```
+
+## 🔒 Security
+
+- Rate limiting (120 requests/minute default)
+- CORS protection
+- Helmet security headers
+- Input validation
+- Error handling
 
 ## 📝 License
 

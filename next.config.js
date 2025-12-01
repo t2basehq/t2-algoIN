@@ -1,0 +1,27 @@
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+  // Use static export for production builds
+  output: process.env.NODE_ENV === 'production' ? 'export' : undefined,
+  distDir: 'out',
+  // Proxy API requests to NestJS backend (development only)
+  async rewrites() {
+    // Only use rewrites in development (not available with static export)
+    if (process.env.NODE_ENV === 'development') {
+      return [
+        {
+          source: '/api/:path*',
+          destination: 'http://localhost:3000/api/:path*',
+        },
+      ];
+    }
+    return [];
+  },
+  // Disable image optimization for static export
+  images: {
+    unoptimized: true,
+  },
+};
+
+export default nextConfig;
+

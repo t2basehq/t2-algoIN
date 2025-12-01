@@ -1,12 +1,29 @@
 # Dependencies
 node_modules/
-package-lock.json
-yarn.lock
+/.pnp
+.pnp.js
+
+# Testing
+/coverage
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+
+# NestJS
+/dist
+*.tsbuildinfo
+
+# Production builds
+/build
+/public/assets
 
 # Environment variables
 .env
-.env.local
-.env.*.local
+.env*.local
+.env.production
+.env.development
 
 # Logs
 logs/
@@ -14,29 +31,25 @@ logs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 
-# OS files
+# OS
 .DS_Store
 Thumbs.db
 
 # IDE
-.vscode/
 .idea/
+.vscode/
 *.swp
 *.swo
 *~
+.project
+.classpath
+.settings/
 
-# Build outputs
-dist/
-build/
+# Vercel
+.vercel
 
-# Temporary files
-tmp/
-temp/
-*.tmp
-
-# Credentials and secrets
-config/secrets.json
-*.key
+# Misc
 *.pem
-
+.cache/

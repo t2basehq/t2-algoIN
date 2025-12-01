@@ -42,7 +42,11 @@ async function bootstrap() {
 
   // CORS configuration
   app.enableCors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+    origin: [
+      process.env.FRONTEND_URL || 'http://localhost:3000',
+      'http://localhost:3001', // Next.js dev server
+      'http://localhost:5173', // Vite dev server (legacy)
+    ],
     credentials: true,
     optionsSuccessStatus: 200,
   });
@@ -105,12 +109,13 @@ async function bootstrap() {
     next();
   });
 
-  // Serve static files (frontend) - built by Vite
-  const publicPath = join(__dirname, '../public');
-  app.useStaticAssets(publicPath, {
+  // Serve static files (frontend) - built by Next.js
+  const nextJsPath = join(__dirname, '../out');
+  app.useStaticAssets(nextJsPath, {
     maxAge: '1d', // Cache static files for 1 day
     etag: true,
     index: false, // Don't serve index.html for directory requests
+    prefix: '/', // Serve from root
   });
 
   // SPA fallback - serve index.html for non-API routes (must be after all API routes)
@@ -119,7 +124,7 @@ async function bootstrap() {
     if (
       req.url.startsWith('/api') ||
       req.url.startsWith('/api-docs') ||
-      req.url.startsWith('/assets') ||
+      req.url.startsWith('/_next') ||
       req.url.startsWith('/.well-known') || // Chrome DevTools, Apple App Site Association, etc.
       req.url.startsWith('/favicon.ico') ||
       req.url.includes('.') // Files with extensions
@@ -128,7 +133,7 @@ async function bootstrap() {
     }
 
     // Serve index.html for SPA routing
-    const indexPath = join(publicPath, 'index.html');
+    const indexPath = join(nextJsPath, 'index.html');
     res.sendFile(indexPath, (err) => {
       if (err) {
         // If index.html doesn't exist, serve a simple message
