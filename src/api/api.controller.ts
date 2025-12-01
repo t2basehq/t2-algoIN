@@ -12,6 +12,7 @@ import {
 } from '@nestjs/swagger';
 import { MarketService } from '../services/market.service.js';
 import { CacheService } from '../services/cache.service.js';
+import { PortfolioService, PortfolioSummary } from '../services/portfolio.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import {
     LegacyStatusResponseDto,
@@ -25,6 +26,7 @@ export class ApiController {
     constructor(
         private readonly marketService: MarketService,
         private readonly cacheService: CacheService,
+        private readonly portfolioService: PortfolioService,
     ) {}
 
     /**
@@ -116,6 +118,34 @@ export class ApiController {
             status: 'healthy',
             timestamp: new Date().toISOString(),
             uptime: process.uptime(),
+        };
+    }
+
+    /**
+     * GET /api/portfolio
+     * Legacy portfolio endpoint - uses lenient limiter for frequent updates
+     */
+    @Get('portfolio')
+    @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
+    @CacheTTL(10) // Cache for 10 seconds
+    @ApiOperation({
+        summary: 'Get portfolio positions (Legacy)',
+        description:
+            'Legacy endpoint for backward compatibility. Returns current portfolio positions. Use /api/v1/portfolio/positions for the new endpoint.',
+        deprecated: true,
+    })
+    @ApiOkResponse({
+        description: 'Portfolio positions retrieved successfully',
+    })
+    @ApiResponse({
+        status: 429,
+        description: 'Too many requests - Rate limit exceeded',
+    })
+    async getPortfolio(): Promise<{ portfolio: PortfolioSummary; timestamp: string }> {
+        const data = await this.portfolioService.getPositions();
+        return {
+            portfolio: data,
+            timestamp: new Date().toISOString(),
         };
     }
 }

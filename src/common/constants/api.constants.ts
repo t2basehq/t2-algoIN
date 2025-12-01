@@ -13,6 +13,10 @@ export const API_ENDPOINTS = {
   V1_MARKET_TIME: '/api/v1/market/time',
   V1_SYSTEM_HEALTH: '/api/v1/system/health',
   V1_SYSTEM_STATS: '/api/v1/system/stats',
+  V1_PORTFOLIO_POSITIONS: '/api/v1/portfolio/positions',
+  
+  // Legacy portfolio endpoint
+  LEGACY_PORTFOLIO: '/api/portfolio',
   
   // Health check
   HEALTH: '/health',

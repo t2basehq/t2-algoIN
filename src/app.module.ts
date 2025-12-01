@@ -10,6 +10,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { MarketModule } from './market/market.module.js';
 import { SystemModule } from './system/system.module.js';
 import { ApiModule } from './api/api.module.js';
+import { PortfolioModule } from './portfolio/portfolio.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
@@ -31,6 +32,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     MarketModule,
     SystemModule,
     ApiModule,
+    PortfolioModule,
   ],
   controllers: [AppController],
   providers: [

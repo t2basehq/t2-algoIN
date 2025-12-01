@@ -2,12 +2,23 @@
  * Configuration file for the automation application
  */
 
+// Helper function to get env var (reads at runtime, not module load time)
+const getEnv = (key: string, defaultValue: string = ''): string => {
+    return process.env[key] || defaultValue;
+};
+
 export const config = {
     // Server settings
     server: {
-        port: Number(process.env.PORT) || 3000,
-        env: process.env.NODE_ENV || 'development',
-        frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+        get port() {
+            return Number(getEnv('PORT')) || 3000;
+        },
+        get env() {
+            return getEnv('NODE_ENV', 'development');
+        },
+        get frontendUrl() {
+            return getEnv('FRONTEND_URL', 'http://localhost:3000');
+        },
     },
 
     // Market settings
@@ -26,6 +37,38 @@ export const config = {
         version: 'v1',
     },
 
+    // DhanHQ API configuration - uses getters to read at runtime
+    dhan: {
+        get baseUrl() {
+            return getEnv('DHANHQ_API_BASE_URL') || 'https://api.dhan.co';
+        },
+        get accessToken() {
+            return getEnv('DHANHQ_ACCESS_TOKEN') || '';
+        },
+        get clientId() {
+            return getEnv('DHANHQ_CLIENT_ID') || '';
+        },
+        websocket: {
+            get url() {
+                return (
+                    getEnv('DHANHQ_WEBSOCKET_URL') || 'wss://api-feed.dhan.co'
+                );
+            },
+            get version() {
+                return getEnv('DHANHQ_WEBSOCKET_VERSION') || '2.0';
+            },
+            get authType() {
+                return getEnv('DHANHQ_WEBSOCKET_AUTH_TYPE') || 'ACCESS_TOKEN';
+            },
+            get accessToken() {
+                return getEnv('DHANHQ_ACCESS_TOKEN') || '';
+            },
+            get clientId() {
+                return getEnv('DHANHQ_CLIENT_ID') || '';
+            },
+        },
+    },
+
     // Trading settings
     trading: {
         // Add your trading parameters here
@@ -33,14 +76,22 @@ export const config = {
 
     // Logging
     logging: {
-        level: process.env.LOG_LEVEL || 'info',
+        get level() {
+            return getEnv('LOG_LEVEL', 'info');
+        },
         enableFileLogging: true,
     },
 
     // Supabase configuration
     supabase: {
-        url: process.env.SUPABASE_URL || '',
-        anonKey: process.env.SUPABASE_ANON_KEY || '',
-        serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+        get url() {
+            return getEnv('SUPABASE_URL');
+        },
+        get anonKey() {
+            return getEnv('SUPABASE_ANON_KEY');
+        },
+        get serviceRoleKey() {
+            return getEnv('SUPABASE_SERVICE_ROLE_KEY');
+        },
     },
 };

@@ -97,7 +97,7 @@ npm run start:prod
 
 ## 🔧 Configuration
 
-Edit `.env` file for configuration:
+Create a `.env` file in the project root with the following configuration:
 
 ```env
 # Server
@@ -108,13 +108,21 @@ FRONTEND_URL=http://localhost:3001
 # Logging
 LOG_LEVEL=info
 
-# Supabase
+# DhanHQ API Configuration (Required for Portfolio)
+# Get your access token from https://dhan.co
+DHANHQ_API_BASE_URL=https://api.dhan.co
+DHANHQ_ACCESS_TOKEN=your_dhan_access_token_here
+
+# Supabase (Optional - for database features)
 SUPABASE_URL=your_supabase_url
 SUPABASE_ANON_KEY=your_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 ```
 
-See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup instructions.
+**Important Notes:**
+- The `DHANHQ_ACCESS_TOKEN` is **required** for the portfolio feature to work
+- Without the DhanHQ access token, the portfolio card will show an error
+- See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup instructions
 
 ## 📡 API Endpoints
 
@@ -127,6 +135,10 @@ See [Supabase Setup Guide](./SUPABASE_SETUP.md) for detailed database setup inst
 - `GET /api/v1/database/market-history` - Market status history
 - `GET /api/v1/database/trading-logs` - Trading activity logs
 - `GET /api/v1/database/system-events` - System events and logs
+
+### Portfolio
+- `GET /api/v1/portfolio/positions` - Get portfolio positions from DhanHQ
+- `GET /api/portfolio` - Legacy portfolio endpoint (used by frontend)
 
 ### Legacy (Backward Compatible)
 - `GET /api/status` - Market status (used by frontend)
