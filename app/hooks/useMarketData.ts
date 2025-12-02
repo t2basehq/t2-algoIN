@@ -1,0 +1,179 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
+
+const API_BASE = '/api';
+const UPDATE_INTERVALS = {
+  TIME: 1000, // Update time every second
+  STATUS: 30000, // Check status every 30 seconds
+};
+
+interface MarketStatus {
+  exchange: string;
+  status: string;
+  open: string;
+  close: string;
+}
+
+interface MarketTime {
+  istTime: string;
+  isMarketOpen: boolean;
+}
+
+interface Activity {
+  time: string;
+  message: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+}
+
+export function useMarketData() {
+  const { isKilled } = useKillSwitch();
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
+  const [marketTime, setMarketTime] = useState<MarketTime | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connecting');
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  const addActivity = useCallback((message: string, type: Activity['type'] = 'info') => {
+    if (typeof window === 'undefined') return; // Skip on server
+    
+    const now = new Date();
+    const timeString = now.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    setActivities((prev) => {
+      const newActivity = { time: timeString, message, type };
+      const updated = [newActivity, ...prev];
+      // Keep only last 20 activities
+      return updated.slice(0, 20);
+    });
+  }, []);
+
+  const checkStatus = useCallback(async () => {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
+
+      const response = await fetch(`${API_BASE}/status`, {
+        signal: controller.signal,
+        headers: {
+          'Cache-Control': 'no-cache',
+        },
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json() as { market: MarketStatus };
+      setMarketStatus(data.market);
+      setIsConnected(true);
+      setConnectionStatus('connected');
+      return data;
+    } catch (error: any) {
+      if (error.name !== 'AbortError') {
+        setConnectionStatus('disconnected');
+        setIsConnected(false);
+        addActivity('Connection error', 'error');
+      }
+      return null;
+    }
+  }, [addActivity]);
+
+  const updateMarketTime = useCallback(async () => {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000); // 3s timeout
+
+      const response = await fetch(`${API_BASE}/market-time`, {
+        signal: controller.signal,
+        headers: {
+          'Cache-Control': 'no-cache',
+        },
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json() as MarketTime;
+      setMarketTime(data);
+    } catch (error: any) {
+      // Silently handle abort errors
+    }
+  }, []);
+
+  useEffect(() => {
+    // Only run on client side
+    if (typeof window === 'undefined') return;
+
+    // If killswitch is active, stop all API calls
+    if (isKilled) {
+      setConnectionStatus('disconnected');
+      setIsConnected(false);
+      return;
+    }
+
+    // Initial load
+    Promise.all([checkStatus(), updateMarketTime()]).then(() => {
+      // Only show success message if killswitch is still not active
+      if (!isKilled) {
+        addActivity('System initialized and connected', 'success');
+      }
+    });
+
+    // Set up intervals
+    const timeInterval = setInterval(updateMarketTime, UPDATE_INTERVALS.TIME);
+    const statusInterval = setInterval(checkStatus, UPDATE_INTERVALS.STATUS);
+
+    // Handle visibility change
+    const handleVisibilityChange = () => {
+      if (!document.hidden && !isKilled) {
+        updateMarketTime();
+        checkStatus();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(timeInterval);
+      clearInterval(statusInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [checkStatus, updateMarketTime, addActivity, isKilled]);
+
+  const currentTime = useMemo(() => {
+    if (!marketTime?.istTime || !isMounted) return '--:--:--';
+    const date = new Date(marketTime.istTime);
+    return date.toLocaleTimeString('en-IN', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }, [marketTime?.istTime, isMounted]);
+
+  return {
+    marketStatus,
+    marketTime,
+    isConnected,
+    connectionStatus,
+    activities,
+    currentTime,
+    isMarketOpen: marketTime?.isMarketOpen || false,
+  };
+}
+

@@ -2,13 +2,15 @@
  * Market API Controller v1
  */
 
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
     ApiOperation,
     ApiResponse,
     ApiOkResponse,
+    ApiParam,
+    ApiBody,
 } from '@nestjs/swagger';
 import { MarketService } from '../services/market.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
@@ -16,6 +18,11 @@ import {
     MarketStatusResponseDto,
     MarketTimeResponseDto,
 } from '../common/dto/market-status.dto.js';
+import {
+    SearchInstrumentsRequestDto,
+    SearchInstrumentsResponseDto,
+} from '../common/dto/instrument-search.dto.js';
+import { getPrimaryInstrument } from '../common/constants/instruments.constants.js';
 
 @ApiTags('Market')
 @Controller('api/v1/market')
@@ -83,6 +90,88 @@ export class MarketController {
                 isMarketOpen: status.isOpen,
                 timeUntilChange,
             },
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * POST /api/v1/market/instruments/:exchangeSegment
+     * Search and filter instruments from DhanHQ
+     */
+    @Post('instruments/:exchangeSegment')
+    @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
+    @CacheTTL(300) // Cache for 5 minutes (instrument list doesn't change frequently)
+    @ApiOperation({
+        summary: 'Search instruments',
+        description:
+            'Fetches instruments from DhanHQ for the specified exchange segment and filters them based on the provided criteria (symbol, name, securityId, tradingSymbol).',
+    })
+    @ApiParam({
+        name: 'exchangeSegment',
+        description:
+            'Exchange segment (e.g., MCX_COM, NSE_EQ, NSE_FNO, BSE_EQ)',
+        example: 'MCX_COM',
+    })
+    @ApiBody({
+        type: SearchInstrumentsRequestDto,
+        description: 'Filter criteria for instruments',
+    })
+    @ApiOkResponse({
+        description: 'Instruments retrieved and filtered successfully',
+        type: SearchInstrumentsResponseDto,
+    })
+    @ApiResponse({
+        status: 400,
+        description: 'Invalid request parameters',
+    })
+    @ApiResponse({
+        status: 502,
+        description: 'DhanHQ API error',
+    })
+    @ApiResponse({
+        status: 429,
+        description: 'Too many requests - Rate limit exceeded',
+    })
+    async searchInstruments(
+        @Param('exchangeSegment') exchangeSegment: string,
+        @Body() filters: SearchInstrumentsRequestDto,
+    ): Promise<SearchInstrumentsResponseDto> {
+        const instruments = await this.marketService.searchInstruments(
+            exchangeSegment,
+            filters,
+        );
+
+        return {
+            success: true,
+            data: instruments,
+            count: instruments.length,
+            exchangeSegment,
+            filters,
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * GET /api/v1/market/primary-instrument
+     * Get the primary instrument configuration
+     */
+    @Get('primary-instrument')
+    @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
+    @CacheTTL(300) // Cache for 5 minutes
+    @ApiOperation({
+        summary: 'Get primary instrument',
+        description:
+            'Returns the primary instrument configuration from the backend constants. This is the single source of truth for the instrument being tracked.',
+    })
+    @ApiOkResponse({
+        description: 'Primary instrument retrieved successfully',
+    })
+    getPrimaryInstrument() {
+        const primaryInstrument = getPrimaryInstrument();
+        
+        return {
+            success: true,
+            data: primaryInstrument,
             timestamp: new Date().toISOString(),
         };
     }

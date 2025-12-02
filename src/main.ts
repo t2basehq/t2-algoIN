@@ -3,137 +3,184 @@
  * Main entry point for the automation application (NestJS)
  */
 
+// Load environment variables first
+import dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
+import { dirname, resolve } from 'path';
+import { existsSync } from 'node:fs';
+
+// Get the project root directory
+// When running from dist: dist/src/main.js -> go up 2 levels to project root
+// When running from src: src/main.ts -> go up 1 level to project root
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Try multiple possible paths
+const possiblePaths = [
+    resolve(__dirname, '../../.env'), // dist/src -> project root
+    resolve(__dirname, '../.env'), // dist -> project root or src -> project root
+    resolve(__dirname, '.env'), // current directory
+    resolve(process.cwd(), '.env'), // current working directory
+];
+
+let envPath = null;
+for (const path of possiblePaths) {
+    if (existsSync(path)) {
+        envPath = path;
+        break;
+    }
+}
+
+// If no .env found, try process.cwd() as fallback
+if (!envPath) {
+    envPath = resolve(process.cwd(), '.env');
+}
+
+const result = dotenv.config({ path: envPath });
+if (result.error) {
+    console.warn('Warning: Could not load .env file:', result.error.message);
+} else {
+    console.log(`✅ Loaded .env from: ${envPath}`);
+    console.log(
+        `   DHANHQ_ACCESS_TOKEN: ${process.env.DHANHQ_ACCESS_TOKEN ? 'Found' : 'Not found'}`,
+    );
+}
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { join } from 'path';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 import helmet from 'helmet';
 import compression from 'compression';
 import { AppModule } from './app.module.js';
 import { config } from './config/config.js';
 import { logger } from './utils/logger.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+    const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // Trust proxy (important for rate limiting behind reverse proxy)
-  app.set('trust proxy', 1);
+    // Trust proxy (important for rate limiting behind reverse proxy)
+    app.set('trust proxy', 1);
 
-  // Security middleware
-  app.use(
-    helmet({
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          scriptSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:', 'https:'],
-        },
-      },
-      crossOriginEmbedderPolicy: false,
-    }),
-  );
+    // Security middleware
+    app.use(
+        helmet({
+            contentSecurityPolicy: {
+                directives: {
+                    defaultSrc: ["'self'"],
+                    styleSrc: ["'self'", "'unsafe-inline'"],
+                    scriptSrc: ["'self'", "'unsafe-inline'"],
+                    imgSrc: ["'self'", 'data:', 'https:'],
+                },
+            },
+            crossOriginEmbedderPolicy: false,
+        }),
+    );
 
-  // CORS configuration
-  app.enableCors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-    credentials: true,
-    optionsSuccessStatus: 200,
-  });
+    // CORS configuration
+    app.enableCors({
+        origin: [
+            process.env.FRONTEND_URL || 'http://localhost:3000',
+            'http://localhost:3001', // Next.js dev server
+            'http://localhost:5173', // Vite dev server (legacy)
+        ],
+        credentials: true,
+        optionsSuccessStatus: 200,
+    });
 
-  // Compression middleware
-  app.use(
-    compression({
-      filter: (req, res) => {
-        // Don't compress responses if this request header is present
-        if (req.headers['x-no-compression']) {
-          return false;
+    // Compression middleware
+    app.use(
+        compression({
+            filter: (req, res) => {
+                // Don't compress responses if this request header is present
+                if (req.headers['x-no-compression']) {
+                    return false;
+                }
+                return compression.filter(req, res);
+            },
+            level: 6, // Compression level (1-9)
+        }),
+    );
+
+    // Global validation pipe
+    app.useGlobalPipes(
+        new ValidationPipe({
+            whitelist: true,
+            forbidNonWhitelisted: true,
+            transform: true,
+        }),
+    );
+
+    // Swagger API Documentation
+    const swaggerConfig = new DocumentBuilder()
+        .setTitle('Trade Automation API')
+        .setDescription(
+            'API documentation for Trade Automation - Indian Stock Market Application',
+        )
+        .setVersion('1.0')
+        .addTag('Market', 'Market status and time endpoints')
+        .addTag('System', 'System health and statistics endpoints')
+        .addTag('Database', 'Database and Supabase endpoints')
+        .addTag('Legacy', 'Legacy API endpoints for backward compatibility')
+        .addTag('Health', 'Health check endpoints')
+        .addServer(
+            `http://localhost:${config.server.port}`,
+            'Development server',
+        )
+        .addServer(`https://api.example.com`, 'Production server')
+        .build();
+
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api-docs', app, document, {
+        customSiteTitle: 'Trade Automation API Docs',
+        customfavIcon: '/favicon.ico',
+        customCss: '.swagger-ui .topbar { display: none }',
+    });
+
+    logger.info(
+        `📚 Swagger documentation available at http://localhost:${config.server.port}/api-docs`,
+    );
+
+    // Handle system requests silently (before static assets)
+    app.use((req, res, next) => {
+        // Silently return 404 for common system requests (Chrome DevTools, favicon, etc.)
+        if (req.url.startsWith('/.well-known') || req.url === '/favicon.ico') {
+            return res.status(404).end();
         }
-        return compression.filter(req, res);
-      },
-      level: 6, // Compression level (1-9)
-    }),
-  );
+        next();
+    });
 
-  // Global validation pipe
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
+    // Serve static files (frontend) - built by Next.js
+    const nextJsPath = join(__dirname, '../out');
+    app.useStaticAssets(nextJsPath, {
+        maxAge: '1d', // Cache static files for 1 day
+        etag: true,
+        index: false, // Don't serve index.html for directory requests
+        prefix: '/', // Serve from root
+    });
 
-  // Swagger API Documentation
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Trade Automation API')
-    .setDescription('API documentation for Trade Automation - Indian Stock Market Application')
-    .setVersion('1.0')
-    .addTag('Market', 'Market status and time endpoints')
-    .addTag('System', 'System health and statistics endpoints')
-    .addTag('Database', 'Database and Supabase endpoints')
-    .addTag('Legacy', 'Legacy API endpoints for backward compatibility')
-    .addTag('Health', 'Health check endpoints')
-    .addServer(`http://localhost:${config.server.port}`, 'Development server')
-    .addServer(`https://api.example.com`, 'Production server')
-    .build();
+    // SPA fallback - serve index.html for non-API routes (must be after all API routes)
+    app.use((req, res, next) => {
+        // Skip API routes, Swagger docs, static assets, and system requests
+        if (
+            req.url.startsWith('/api') ||
+            req.url.startsWith('/api-docs') ||
+            req.url.startsWith('/_next') ||
+            req.url.startsWith('/.well-known') || // Chrome DevTools, Apple App Site Association, etc.
+            req.url.startsWith('/favicon.ico') ||
+            req.url.includes('.') // Files with extensions
+        ) {
+            return next();
+        }
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api-docs', app, document, {
-    customSiteTitle: 'Trade Automation API Docs',
-    customfavIcon: '/favicon.ico',
-    customCss: '.swagger-ui .topbar { display: none }',
-  });
-
-  logger.info(`📚 Swagger documentation available at http://localhost:${config.server.port}/api-docs`);
-
-  // Handle system requests silently (before static assets)
-  app.use((req, res, next) => {
-    // Silently return 404 for common system requests (Chrome DevTools, favicon, etc.)
-    if (
-      req.url.startsWith('/.well-known') ||
-      req.url === '/favicon.ico'
-    ) {
-      return res.status(404).end();
-    }
-    next();
-  });
-
-  // Serve static files (frontend) - built by Vite
-  const publicPath = join(__dirname, '../public');
-  app.useStaticAssets(publicPath, {
-    maxAge: '1d', // Cache static files for 1 day
-    etag: true,
-    index: false, // Don't serve index.html for directory requests
-  });
-
-  // SPA fallback - serve index.html for non-API routes (must be after all API routes)
-  app.use((req, res, next) => {
-    // Skip API routes, Swagger docs, static assets, and system requests
-    if (
-      req.url.startsWith('/api') ||
-      req.url.startsWith('/api-docs') ||
-      req.url.startsWith('/assets') ||
-      req.url.startsWith('/.well-known') || // Chrome DevTools, Apple App Site Association, etc.
-      req.url.startsWith('/favicon.ico') ||
-      req.url.includes('.') // Files with extensions
-    ) {
-      return next();
-    }
-
-    // Serve index.html for SPA routing
-    const indexPath = join(publicPath, 'index.html');
-    res.sendFile(indexPath, (err) => {
-      if (err) {
-        // If index.html doesn't exist, serve a simple message
-        if ((err as any).code === 'ENOENT') {
-          res.status(200).send(`
+        // Serve index.html for SPA routing
+        const indexPath = join(nextJsPath, 'index.html');
+        res.sendFile(indexPath, (err) => {
+            if (err) {
+                // If index.html doesn't exist, serve a simple message
+                if ((err as any).code === 'ENOENT') {
+                    res.status(200).send(`
             <!DOCTYPE html>
             <html>
             <head>
@@ -152,43 +199,64 @@ async function bootstrap() {
             </body>
             </html>
           `);
-        } else {
-          next(err);
-        }
-      }
+                } else {
+                    next(err);
+                }
+            }
+        });
     });
-  });
 
-  const PORT = config.server.port;
-  await app.listen(PORT);
+    const PORT = config.server.port;
+    await app.listen(PORT);
 
-  logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  logger.info('🚀 Trade Automation Application Started');
-  logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  logger.info(`✅ Server running on http://localhost:${PORT}`);
-  logger.info(`🌍 Environment: ${config.server.env}`);
-  logger.info(
-    `⏰ Current time: ${new Date().toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-    })}`,
-  );
-  logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    logger.info('🚀 Trade Automation Application Started');
+    logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    logger.info(`✅ Server running on http://localhost:${PORT}`);
+    logger.info(`🌍 Environment: ${config.server.env}`);
+    logger.info(
+        `⏰ Current time: ${new Date().toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+        })}`,
+    );
+
+    // Log configuration status
+    logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    logger.info('📋 Configuration Status:');
+
+    // Debug: Check environment variables directly
+    logger.info(
+        `   Env DHANHQ_ACCESS_TOKEN: ${process.env.DHANHQ_ACCESS_TOKEN ? '✅ Found' : '❌ Not found'}`,
+    );
+    logger.info(
+        `   Config accessToken length: ${config.dhan.accessToken?.length || 0}`,
+    );
+
+    const hasToken =
+        config.dhan.accessToken && config.dhan.accessToken.length > 0;
+    logger.info(
+        `   DhanHQ API: ${hasToken ? '✅ Configured' : '❌ Not configured (set DHANHQ_ACCESS_TOKEN)'}`,
+    );
+    logger.info(`   DhanHQ Base URL: ${config.dhan.baseUrl}`);
+    logger.info(
+        `   Supabase: ${config.supabase.url ? '✅ Configured' : '⚠️  Not configured (optional)'}`,
+    );
+    logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 }
 
 // Graceful shutdown
 process.on('SIGTERM', () => {
-  logger.info('SIGTERM signal received: closing HTTP server');
-  process.exit(0);
+    logger.info('SIGTERM signal received: closing HTTP server');
+    process.exit(0);
 });
 
 process.on('SIGINT', () => {
-  logger.info('SIGINT signal received: closing HTTP server');
-  process.exit(0);
+    logger.info('SIGINT signal received: closing HTTP server');
+    process.exit(0);
 });
 
 // Start the application
 bootstrap().catch((error) => {
-  logger.error('Error initializing application:', error);
-  process.exit(1);
+    logger.error('Error initializing application:', error);
+    process.exit(1);
 });
-

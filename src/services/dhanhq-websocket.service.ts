@@ -1,0 +1,766 @@
+/**
+ * DhanHQ WebSocket Service - Live Market Feed
+ * Handles WebSocket connection, binary message parsing, and data streaming
+ * Reference: https://dhanhq.co/docs/v2/live-market-feed/
+ */
+
+import {
+    Injectable,
+    Logger,
+    OnModuleInit,
+    OnModuleDestroy,
+} from '@nestjs/common';
+import WebSocket from 'ws';
+import { config } from '../config/config.js';
+import {
+    SubscribeRequestDto,
+    DisconnectRequestDto,
+    FeedRequestCode,
+    FeedResponseCode,
+    TickerPacketDto,
+    QuotePacketDto,
+    FullPacketDto,
+    PrevClosePacketDto,
+    OIDataPacketDto,
+    DisconnectPacketDto,
+    MarketDepthLevelDto,
+    InstrumentDto,
+} from '../common/dto/dhanhq.dto.js';
+
+/**
+ * Market data callback type
+ */
+export type MarketDataCallback = (
+    data:
+        | TickerPacketDto
+        | QuotePacketDto
+        | FullPacketDto
+        | PrevClosePacketDto
+        | OIDataPacketDto,
+) => void;
+
+/**
+ * Connection status callback type
+ */
+export type ConnectionStatusCallback = (
+    status: 'connected' | 'disconnected' | 'error',
+    error?: Error,
+) => void;
+
+@Injectable()
+export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
+    private readonly logger = new Logger(DhanHQWebSocketService.name);
+
+    /**
+     * Format timestamp to IST (Kolkata) timezone
+     */
+    private formatISTTime(timestamp: number | Date): string {
+        const date = timestamp instanceof Date ? timestamp : new Date(timestamp * 1000);
+        return date.toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+        });
+    }
+
+    /**
+     * Format current time to IST (Kolkata) timezone
+     */
+    private getCurrentISTTime(): string {
+        return this.formatISTTime(new Date());
+    }
+    private ws: WebSocket | null = null;
+    private reconnectTimer: NodeJS.Timeout | null = null;
+    private pingTimer: NodeJS.Timeout | null = null;
+    private isConnected = false;
+    private isConnecting = false;
+    private subscribedInstruments: Set<string> = new Set();
+    private marketDataCallbacks: Set<MarketDataCallback> = new Set();
+    private connectionStatusCallbacks: Set<ConnectionStatusCallback> =
+        new Set();
+
+    // Configuration - read directly from process.env as fallback
+    private get wsConfig() {
+        return {
+            url: config.dhan.websocket.url,
+            version: config.dhan.websocket.version,
+            authType: config.dhan.websocket.authType,
+            // Read directly from process.env as fallback (in case config loaded before dotenv)
+            accessToken:
+                config.dhan.websocket.accessToken ||
+                config.dhan.accessToken ||
+                process.env.DHANHQ_ACCESS_TOKEN ||
+                '',
+            clientId:
+                config.dhan.websocket.clientId ||
+                config.dhan.clientId ||
+                process.env.DHANHQ_CLIENT_ID ||
+                '',
+        };
+    }
+    private readonly reconnectDelay = 10000; // 10 seconds (increased to avoid rate limiting)
+    private readonly maxReconnectAttempts = 10;
+    private reconnectAttempts = 0;
+    private isRateLimited = false;
+    private rateLimitResetTime: number | null = null;
+
+    constructor() {
+        if (!this.wsConfig.accessToken || !this.wsConfig.clientId) {
+            this.logger.warn(
+                'DhanHQ WebSocket credentials not configured. Set DHANHQ_ACCESS_TOKEN and DHANHQ_CLIENT_ID environment variables.',
+            );
+        }
+    }
+
+    async onModuleInit() {
+        // Service initialized - logs removed for cleaner output
+    }
+
+    async onModuleDestroy() {
+        await this.disconnect();
+    }
+
+    /**
+     * Establish WebSocket connection to DhanHQ
+     */
+    async connect(): Promise<void> {
+        if (this.isConnected || this.isConnecting) {
+            return;
+        }
+
+        // Check if we're rate limited
+        if (this.isRateLimited) {
+            const waitTime = this.rateLimitResetTime
+                ? Math.ceil((this.rateLimitResetTime - Date.now()) / 1000)
+                : 120;
+
+            if (waitTime > 0) {
+                throw new Error(
+                    `Rate limited by DhanHQ. Please wait ${waitTime} seconds before trying again. ` +
+                        `Too many connection attempts were made.`,
+                );
+            } else {
+                // Rate limit period expired
+                this.isRateLimited = false;
+                this.rateLimitResetTime = null;
+            }
+        }
+
+        // Check credentials with detailed error message
+        if (!this.wsConfig.accessToken || !this.wsConfig.clientId) {
+            const missing = [];
+            if (!this.wsConfig.accessToken) missing.push('DHANHQ_ACCESS_TOKEN');
+            if (!this.wsConfig.clientId) missing.push('DHANHQ_CLIENT_ID');
+
+            this.logger.error(
+                `Missing DhanHQ credentials: ${missing.join(', ')}. ` +
+                    `Access Token present: ${!!this.wsConfig.accessToken}, ` +
+                    `Client ID present: ${!!this.wsConfig.clientId}`,
+            );
+
+            throw new Error(
+                `DhanHQ credentials not configured. Missing: ${missing.join(', ')}. ` +
+                    `Please set these environment variables in your .env file.`,
+            );
+        }
+
+        this.isConnecting = true;
+
+        try {
+            const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.wsConfig.accessToken}&clientId=${this.wsConfig.clientId}&authType=${this.wsConfig.authType}`;
+
+            this.ws = new WebSocket(wsUrl);
+
+            this.ws.on('open', () => {
+                this.logger.log('✅ WebSocket connected');
+                this.isConnected = true;
+                this.isConnecting = false;
+                this.resetReconnectAttempts();
+                this.notifyConnectionStatus('connected');
+                this.startPingPong();
+            });
+
+            this.ws.on('message', (data: WebSocket.Data) => {
+                if (!Buffer.isBuffer(data)) {
+                    return;
+                }
+                this.handleMessage(data);
+            });
+
+            this.ws.on('error', (error: Error) => {
+                const errorMessage = error.message || String(error);
+
+                // Check for rate limiting (HTTP 429)
+                if (
+                    errorMessage.includes('429') ||
+                    errorMessage.includes('Too Many Requests')
+                ) {
+                    this.isRateLimited = true;
+                    // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
+                    this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
+
+                    this.logger.error('⚠️  Rate limited - waiting 2 minutes');
+
+                    // Stop all reconnection attempts
+                    this.clearReconnectTimer();
+                    this.reconnectAttempts = 0; // Reset attempts
+
+                    // Schedule a retry after rate limit period
+                    setTimeout(() => {
+                        this.isRateLimited = false;
+                        this.rateLimitResetTime = null;
+                    // Rate limit expired
+                    }, 120000); // 2 minutes
+
+                    this.notifyConnectionStatus(
+                        'error',
+                        new Error(
+                            'Rate limited by DhanHQ - too many connection attempts',
+                        ),
+                    );
+                    return; // Don't proceed with normal error handling
+                }
+
+                this.logger.error('❌ WebSocket error:', errorMessage);
+                this.notifyConnectionStatus('error', error);
+                // Don't reconnect on error - let the close handler handle it
+            });
+
+            this.ws.on('close', (code: number, reason: Buffer) => {
+                this.logger.log('🔌 WebSocket disconnected');
+                this.isConnected = false;
+                this.isConnecting = false;
+                this.stopPingPong();
+                this.notifyConnectionStatus('disconnected');
+
+                // Handle code 1006 (Abnormal Closure) - usually auth failure
+                if (code === 1006) {
+                    this.reconnectAttempts++;
+                    if (this.reconnectAttempts >= 3) {
+                        this.logger.error('❌ Authentication failed - stopping reconnection');
+                        this.clearReconnectTimer();
+                        this.notifyConnectionStatus(
+                            'error',
+                            new Error(
+                                'Authentication failed - connection rejected by server after 3 attempts',
+                            ),
+                        );
+                        return;
+                    }
+                    this.handleReconnect(false);
+                    return;
+                }
+
+                // For other close codes, use normal reconnection logic
+                this.handleReconnect(true); // true = increment in handleReconnect
+            });
+
+            // Handle ping from server (keep connection alive)
+            this.ws.on('ping', () => {
+                // WebSocket library automatically sends pong
+            });
+
+            this.ws.on('pong', () => {
+                // Ping-pong handled automatically
+            });
+        } catch (error) {
+            this.isConnecting = false;
+            this.notifyConnectionStatus('error', error as Error);
+            throw error;
+        }
+    }
+
+    /**
+     * Disconnect WebSocket connection
+     */
+    async disconnect(): Promise<void> {
+        if (this.ws) {
+            try {
+                // Send disconnect request
+                const disconnectRequest: DisconnectRequestDto = {
+                    RequestCode: FeedRequestCode.DISCONNECT_FEED,
+                };
+                this.send(JSON.stringify(disconnectRequest));
+            } catch (error) {
+                // Silent error handling
+            }
+
+            this.ws.close();
+            this.ws = null;
+        }
+
+        this.isConnected = false;
+        this.stopPingPong();
+        this.clearReconnectTimer();
+    }
+
+    /**
+     * Subscribe to instruments
+     * @param instruments Array of instruments to subscribe
+     * @param requestCode Feed request code: 15=Ticker, 17=Quote, 21=Full, 23=Market Depth
+     */
+    subscribe(
+        instruments: InstrumentDto[],
+        requestCode: number = FeedRequestCode.SUBSCRIBE_TICKER,
+    ): void {
+        if (!this.isConnected || !this.ws) {
+            throw new Error('WebSocket not connected. Call connect() first.');
+        }
+
+        // Split into batches of 100 (DhanHQ limit)
+        const batchSize = 100;
+        for (let i = 0; i < instruments.length; i += batchSize) {
+            const batch = instruments.slice(i, i + batchSize);
+
+            // Convert SecurityId to string (as per working example - DhanHQ expects string)
+            const instrumentListForRequest = batch.map((inst) => ({
+                ExchangeSegment: inst.ExchangeSegment,
+                SecurityId: String(inst.SecurityId),
+            }));
+
+            const subscribeRequest = {
+                RequestCode: requestCode,
+                InstrumentCount: batch.length,
+                InstrumentList: instrumentListForRequest,
+            };
+
+            // Track subscribed instruments
+            batch.forEach((inst) => {
+                const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
+                this.subscribedInstruments.add(key);
+                this.logger.log(
+                    `🔔 Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
+                );
+            });
+
+            this.send(JSON.stringify(subscribeRequest));
+        }
+
+        this.logger.log(
+            `✅ Subscribed to ${this.subscribedInstruments.size} instrument(s)`,
+        );
+    }
+
+    /**
+     * Unsubscribe from instruments (send disconnect and reconnect)
+     */
+    async unsubscribe(): Promise<void> {
+        this.subscribedInstruments.clear();
+        await this.disconnect();
+    }
+
+    /**
+     * Register callback for market data
+     */
+    onMarketData(callback: MarketDataCallback): () => void {
+        this.marketDataCallbacks.add(callback);
+        // Return unsubscribe function
+        return () => {
+            this.marketDataCallbacks.delete(callback);
+        };
+    }
+
+    /**
+     * Register callback for connection status
+     */
+    onConnectionStatus(callback: ConnectionStatusCallback): () => void {
+        this.connectionStatusCallbacks.add(callback);
+        // Return unsubscribe function
+        return () => {
+            this.connectionStatusCallbacks.delete(callback);
+        };
+    }
+
+    /**
+     * Get connection status
+     */
+    getConnectionStatus(): { connected: boolean; subscribedCount: number } {
+        return {
+            connected: this.isConnected,
+            subscribedCount: this.subscribedInstruments.size,
+        };
+    }
+
+    /**
+     * Send message over WebSocket
+     */
+    private send(message: string): void {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            throw new Error('WebSocket not open');
+        }
+        this.ws.send(message);
+    }
+
+    /**
+     * Handle incoming WebSocket messages (binary format)
+     */
+    private handleMessage(data: WebSocket.Data): void {
+        if (!Buffer.isBuffer(data)) {
+            this.logger.warn('⚠️  Message too short or not a buffer');
+            return;
+        }
+
+        const buffer = data as Buffer;
+
+        if (buffer.length < 8) {
+            return;
+        }
+
+        const responseCode = buffer.readUInt8(0);
+
+        try {
+            switch (responseCode) {
+                case FeedResponseCode.TICKER:
+                    this.parseTickerPacket(buffer);
+                    break;
+                case FeedResponseCode.QUOTE:
+                    this.parseQuotePacket(buffer);
+                    break;
+                case FeedResponseCode.OI_DATA:
+                    this.parseOIDataPacket(buffer);
+                    break;
+                case FeedResponseCode.PREV_CLOSE:
+                    this.parsePrevClosePacket(buffer);
+                    break;
+                case FeedResponseCode.FULL:
+                    this.parseFullPacket(buffer);
+                    break;
+                case FeedResponseCode.DISCONNECT:
+                    this.parseDisconnectPacket(buffer);
+                    break;
+            }
+        } catch (error: any) {
+            // Silent error handling
+        }
+    }
+
+    /**
+     * Parse Response Header (8 bytes)
+     */
+    private parseResponseHeader(
+        buffer: Buffer,
+        offset: number = 0,
+    ): {
+        responseCode: number;
+        messageLength: number;
+        exchangeSegment: string;
+        securityId: number;
+    } {
+        const responseCode = buffer.readUInt8(offset);
+        const messageLength = buffer.readUInt16LE(offset + 1); // Little Endian
+        const exchangeSegmentByte = buffer.readUInt8(offset + 3);
+        const securityId = buffer.readUInt32LE(offset + 4); // Little Endian
+
+        // Map exchange segment byte to string (you may need to adjust based on DhanHQ docs)
+        const exchangeSegmentMap: Record<number, string> = {
+            1: 'NSE_EQ',
+            2: 'NSE_FNO',
+            3: 'BSE_EQ',
+            4: 'BSE_FNO',
+            5: 'MCX_FO',
+            6: 'NCDEX_FO',
+            7: 'MCX_COM', // MCX Commodities
+            8: 'NCDEX_COM', // NCDEX Commodities
+            9: 'NSE_IND', // NSE Indices
+            10: 'BSE_IND', // BSE Indices
+            11: 'IDX_I', // Index segment (NIFTY, BANKNIFTY, etc.)
+        };
+        const exchangeSegment =
+            exchangeSegmentMap[exchangeSegmentByte] ||
+            `UNKNOWN_${exchangeSegmentByte}`;
+
+        return {
+            responseCode,
+            messageLength,
+            exchangeSegment,
+            securityId,
+        };
+    }
+
+    /**
+     * Parse Ticker Packet (Response Code: 2)
+     * Header is 8 bytes (0-7), so data starts at offset 8
+     */
+    private parseTickerPacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        // According to working example: LTP at bytes 8-11, LTT at bytes 12-15
+        const lastTradedPrice = buffer.readFloatLE(8); // Bytes 8-11 (float32, Little Endian)
+        const lastTradeTime = buffer.readUInt32LE(12); // Bytes 12-15 (int32, Little Endian)
+
+        const tickerData: TickerPacketDto = {
+            responseCode: FeedResponseCode.TICKER,
+            exchangeSegment: header.exchangeSegment,
+            securityId: header.securityId,
+            lastTradedPrice: parseFloat(lastTradedPrice.toFixed(2)), // Round to 2 decimals
+            lastTradeTime,
+        };
+
+        // Log LTP only
+        this.logger.log(
+            `💹 [${tickerData.exchangeSegment}:${tickerData.securityId}] LTP: ₹${tickerData.lastTradedPrice}`,
+        );
+
+        this.notifyMarketData(tickerData);
+    }
+
+    /**
+     * Parse Quote Packet (Response Code: 4)
+     */
+    private parseQuotePacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        const lastTradedPrice = buffer.readFloatLE(9);
+        const lastTradedQuantity = buffer.readUInt16LE(13);
+        const lastTradeTime = buffer.readUInt32LE(15);
+        const averageTradePrice = buffer.readFloatLE(19);
+        const volume = buffer.readUInt32LE(23);
+        const totalSellQuantity = buffer.readUInt32LE(27);
+        const totalBuyQuantity = buffer.readUInt32LE(31);
+        const dayOpen = buffer.readFloatLE(35);
+        const dayClose = buffer.readFloatLE(39);
+        const dayHigh = buffer.readFloatLE(43);
+        const dayLow = buffer.readFloatLE(47);
+
+        const quoteData: QuotePacketDto = {
+            responseCode: FeedResponseCode.QUOTE,
+            exchangeSegment: header.exchangeSegment,
+            securityId: header.securityId,
+            lastTradedPrice: parseFloat(lastTradedPrice.toFixed(2)),
+            lastTradedQuantity,
+            lastTradeTime,
+            averageTradePrice: parseFloat(averageTradePrice.toFixed(2)),
+            volume,
+            totalSellQuantity,
+            totalBuyQuantity,
+            dayOpen: parseFloat(dayOpen.toFixed(2)),
+            dayClose: parseFloat(dayClose.toFixed(2)),
+            dayHigh: parseFloat(dayHigh.toFixed(2)),
+            dayLow: parseFloat(dayLow.toFixed(2)),
+        };
+
+        // Log LTP only
+        this.logger.log(
+            `💹 [${quoteData.exchangeSegment}:${quoteData.securityId}] LTP: ₹${quoteData.lastTradedPrice}`,
+        );
+
+        this.notifyMarketData(quoteData);
+    }
+
+    /**
+     * Parse Full Packet with Market Depth (Response Code: 8)
+     */
+    private parseFullPacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        const lastTradedPrice = buffer.readFloatLE(9);
+        const lastTradedQuantity = buffer.readUInt16LE(13);
+        const lastTradeTime = buffer.readUInt32LE(15);
+        const averageTradePrice = buffer.readFloatLE(19);
+        const volume = buffer.readUInt32LE(23);
+        const totalSellQuantity = buffer.readUInt32LE(27);
+        const totalBuyQuantity = buffer.readUInt32LE(31);
+        const openInterest = buffer.readUInt32LE(35);
+        const highestOI = buffer.readUInt32LE(39);
+        const lowestOI = buffer.readUInt32LE(43);
+        const dayOpen = buffer.readFloatLE(47);
+        const dayClose = buffer.readFloatLE(51);
+        const dayHigh = buffer.readFloatLE(55);
+        const dayLow = buffer.readFloatLE(59);
+
+        // Parse Market Depth (5 levels, 20 bytes each = 100 bytes total)
+        const marketDepth: MarketDepthLevelDto[] = [];
+        for (let i = 0; i < 5; i++) {
+            const offset = 63 + i * 20;
+            const depthLevel: MarketDepthLevelDto = {
+                bidQuantity: buffer.readUInt32LE(offset),
+                askQuantity: buffer.readUInt32LE(offset + 4),
+                bidOrders: buffer.readUInt16LE(offset + 8),
+                askOrders: buffer.readUInt16LE(offset + 10),
+                bidPrice: buffer.readFloatLE(offset + 13),
+                askPrice: buffer.readFloatLE(offset + 17),
+            };
+            marketDepth.push(depthLevel);
+        }
+
+        const fullData: FullPacketDto = {
+            responseCode: FeedResponseCode.FULL,
+            exchangeSegment: header.exchangeSegment,
+            securityId: header.securityId,
+            lastTradedPrice,
+            lastTradedQuantity,
+            lastTradeTime,
+            averageTradePrice,
+            volume,
+            totalSellQuantity,
+            totalBuyQuantity,
+            openInterest,
+            highestOI,
+            lowestOI,
+            dayOpen,
+            dayClose,
+            dayHigh,
+            dayLow,
+            marketDepth,
+        };
+
+        // Log LTP only
+        this.logger.log(
+            `💹 [${fullData.exchangeSegment}:${fullData.securityId}] LTP: ₹${fullData.lastTradedPrice.toFixed(2)}`,
+        );
+
+        this.notifyMarketData(fullData);
+    }
+
+    /**
+     * Parse Previous Close Packet (Response Code: 6)
+     */
+    private parsePrevClosePacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        const prevClose = buffer.readFloatLE(9);
+        const prevOI = buffer.readUInt32LE(13);
+
+        const prevCloseData: PrevClosePacketDto = {
+            responseCode: FeedResponseCode.PREV_CLOSE,
+            exchangeSegment: header.exchangeSegment,
+            securityId: header.securityId,
+            prevClose: parseFloat(prevClose.toFixed(2)),
+            prevOI,
+        };
+
+        this.notifyMarketData(prevCloseData);
+    }
+
+    /**
+     * Parse OI Data Packet (Response Code: 5)
+     */
+    private parseOIDataPacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        const openInterest = buffer.readUInt32LE(9);
+
+        const oiData: OIDataPacketDto = {
+            responseCode: FeedResponseCode.OI_DATA,
+            exchangeSegment: header.exchangeSegment,
+            securityId: header.securityId,
+            openInterest,
+        };
+
+        this.notifyMarketData(oiData);
+    }
+
+    /**
+     * Parse Disconnect Packet (Response Code: 50)
+     */
+    private parseDisconnectPacket(buffer: Buffer): void {
+        const header = this.parseResponseHeader(buffer, 0);
+        const disconnectCode = buffer.readUInt16LE(9);
+
+        const disconnectData: DisconnectPacketDto = {
+            responseCode: FeedResponseCode.DISCONNECT,
+            disconnectCode,
+        };
+
+        this.notifyMarketData(disconnectData as any);
+    }
+
+    /**
+     * Notify all market data callbacks
+     */
+    private notifyMarketData(
+        data:
+            | TickerPacketDto
+            | QuotePacketDto
+            | FullPacketDto
+            | PrevClosePacketDto
+            | OIDataPacketDto,
+    ): void {
+        this.marketDataCallbacks.forEach((callback) => {
+            try {
+                callback(data);
+            } catch (error) {
+                // Silent error handling
+            }
+        });
+    }
+
+    /**
+     * Notify all connection status callbacks
+     */
+    private notifyConnectionStatus(
+        status: 'connected' | 'disconnected' | 'error',
+        error?: Error,
+    ): void {
+        this.connectionStatusCallbacks.forEach((callback) => {
+            try {
+                callback(status, error);
+            } catch (err) {
+                this.logger.error('Error in connection status callback:', err);
+            }
+        });
+    }
+
+    /**
+     * Start ping-pong mechanism (server sends ping every 10 seconds)
+     */
+    private startPingPong(): void {
+        // WebSocket library handles pong automatically
+    }
+
+    /**
+     * Stop ping-pong mechanism
+     */
+    private stopPingPong(): void {
+        // Nothing to do - handled by WebSocket library
+    }
+
+    /**
+     * Handle reconnection logic
+     * @param shouldIncrement - Whether to increment reconnectAttempts (false if already incremented)
+     */
+    private handleReconnect(shouldIncrement: boolean = true): void {
+        // Don't reconnect if we've hit max attempts
+        if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+            return;
+        }
+
+        this.clearReconnectTimer();
+
+        // Increment only if requested (for 1006 errors, it's already incremented)
+        if (shouldIncrement) {
+            this.reconnectAttempts++;
+        }
+
+        // Use longer delays to avoid rate limiting
+        // Start with 10 seconds, then 20, 30, etc. (instead of 5, 10, 15)
+        const baseDelay = 10000; // 10 seconds minimum
+        const delay = baseDelay * this.reconnectAttempts; // 10s, 20s, 30s...
+
+        // Reconnection in progress
+
+        this.reconnectTimer = setTimeout(() => {
+            this.connect().catch(() => {
+                // Silent error handling
+            });
+        }, delay);
+    }
+
+    /**
+     * Reset reconnection attempts (call this on successful connection)
+     */
+    private resetReconnectAttempts(): void {
+        this.reconnectAttempts = 0;
+        this.clearReconnectTimer();
+    }
+
+    /**
+     * Clear reconnect timer
+     */
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+}

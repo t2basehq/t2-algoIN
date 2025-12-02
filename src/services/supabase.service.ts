@@ -54,13 +54,13 @@ export class SupabaseService implements OnModuleInit {
       const { error } = await this.client.from('system_events').select('count').limit(1);
       if (error && error.code !== 'PGRST116') {
         // PGRST116 means table doesn't exist, which is okay for first setup
-        this.logger.warn('Supabase connection test failed:', error.message);
+        this.logger.warn('Supabase connection test failed:', (error as any).message || String(error));
       } else {
         this.isConnected = true;
         this.logger.log('Supabase connection established');
       }
     } catch (error) {
-      this.logger.warn('Supabase connection test error:', error.message);
+      this.logger.warn('Supabase connection test error:', error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -94,13 +94,13 @@ export class SupabaseService implements OnModuleInit {
         .single();
 
       if (error) {
-        this.logger.error('Failed to log market status:', error.message);
+        this.logger.error('Failed to log market status:', (error as any).message || String(error));
         return null;
       }
 
       return data;
     } catch (error) {
-      this.logger.error('Error logging market status:', error.message);
+      this.logger.error('Error logging market status:', error instanceof Error ? error.message : String(error));
       return null;
     }
   }
@@ -121,13 +121,13 @@ export class SupabaseService implements OnModuleInit {
         .limit(limit);
 
       if (error) {
-        this.logger.error('Failed to get market status history:', error.message);
+        this.logger.error('Failed to get market status history:', (error as any).message || String(error));
         return [];
       }
 
       return data || [];
     } catch (error) {
-      this.logger.error('Error getting market status history:', error.message);
+      this.logger.error('Error getting market status history:', error instanceof Error ? error.message : String(error));
       return [];
     }
   }
@@ -148,13 +148,13 @@ export class SupabaseService implements OnModuleInit {
         .single();
 
       if (error) {
-        this.logger.error('Failed to log trading activity:', error.message);
+        this.logger.error('Failed to log trading activity:', (error as any).message || String(error));
         return null;
       }
 
       return data;
     } catch (error) {
-      this.logger.error('Error logging trading activity:', error.message);
+      this.logger.error('Error logging trading activity:', error instanceof Error ? error.message : String(error));
       return null;
     }
   }
@@ -175,13 +175,13 @@ export class SupabaseService implements OnModuleInit {
         .limit(limit);
 
       if (error) {
-        this.logger.error('Failed to get trading logs:', error.message);
+        this.logger.error('Failed to get trading logs:', (error as any).message || String(error));
         return [];
       }
 
       return data || [];
     } catch (error) {
-      this.logger.error('Error getting trading logs:', error.message);
+      this.logger.error('Error getting trading logs:', error instanceof Error ? error.message : String(error));
       return [];
     }
   }
@@ -202,13 +202,13 @@ export class SupabaseService implements OnModuleInit {
         .single();
 
       if (error) {
-        this.logger.error('Failed to log system event:', error.message);
+        this.logger.error('Failed to log system event:', (error as any).message || String(error));
         return null;
       }
 
       return data;
     } catch (error) {
-      this.logger.error('Error logging system event:', error.message);
+      this.logger.error('Error logging system event:', error instanceof Error ? error.message : String(error));
       return null;
     }
   }
@@ -235,13 +235,13 @@ export class SupabaseService implements OnModuleInit {
       const { data, error } = await query;
 
       if (error) {
-        this.logger.error('Failed to get system events:', error.message);
+        this.logger.error('Failed to get system events:', (error as any).message || String(error));
         return [];
       }
 
       return data || [];
     } catch (error) {
-      this.logger.error('Error getting system events:', error.message);
+      this.logger.error('Error getting system events:', error instanceof Error ? error.message : String(error));
       return [];
     }
   }
@@ -267,13 +267,13 @@ export class SupabaseService implements OnModuleInit {
           // Not found, return null
           return null;
         }
-        this.logger.error('Failed to get user setting:', error.message);
+        this.logger.error('Failed to get user setting:', (error as any).message || String(error));
         return null;
       }
 
       return data;
     } catch (error) {
-      this.logger.error('Error getting user setting:', error.message);
+      this.logger.error('Error getting user setting:', error instanceof Error ? error.message : String(error));
       return null;
     }
   }
@@ -309,7 +309,7 @@ export class SupabaseService implements OnModuleInit {
           .single();
 
         if (error) {
-          this.logger.error('Failed to update user setting:', error.message);
+          this.logger.error('Failed to update user setting:', (error as any).message || String(error));
           return null;
         }
 
@@ -323,14 +323,14 @@ export class SupabaseService implements OnModuleInit {
           .single();
 
         if (error) {
-          this.logger.error('Failed to create user setting:', error.message);
+          this.logger.error('Failed to create user setting:', (error as any).message || String(error));
           return null;
         }
 
         return data;
       }
     } catch (error) {
-      this.logger.error('Error setting user setting:', error.message);
+      this.logger.error('Error setting user setting:', error instanceof Error ? error.message : String(error));
       return null;
     }
   }
