@@ -2,9 +2,14 @@
  * Market Service - Business logic for market operations
  */
 
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { Injectable, Optional, Inject, HttpException, HttpStatus } from '@nestjs/common';
 import { config } from '../config/config.js';
 import { SupabaseService } from './supabase.service.js';
+import { logger } from '../utils/logger.js';
+import {
+    SearchInstrumentsRequestDto,
+    InstrumentDataDto,
+} from '../common/dto/instrument-search.dto.js';
 
 @Injectable()
 export class MarketService {
@@ -137,6 +142,226 @@ export class MarketService {
         minutes: minutesUntilOpen,
       };
     }
+  }
+
+  /**
+   * Search and filter instruments from DhanHQ
+   */
+  async searchInstruments(
+    exchangeSegment: string,
+    filters: SearchInstrumentsRequestDto,
+  ): Promise<InstrumentDataDto[]> {
+    if (!config.dhan.accessToken) {
+      throw new HttpException(
+        'DhanHQ access token not configured. Please set DHANHQ_ACCESS_TOKEN environment variable.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
+    try {
+      const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
+      logger.info(`Fetching instruments from DhanHQ: ${apiUrl}`);
+
+      const response = await fetch(apiUrl, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'access-token': config.dhan.accessToken,
+        },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        logger.error(
+          `DhanHQ API error: ${response.status} - ${errorText}`,
+        );
+        throw new HttpException(
+          `DhanHQ API error: ${response.status} - ${errorText}`,
+          HttpStatus.BAD_GATEWAY,
+        );
+      }
+
+      // Check content type before parsing
+      const contentType = response.headers.get('content-type') || '';
+      let responseData: any;
+
+      if (contentType.includes('application/json')) {
+        // Parse as JSON
+        responseData = await response.json();
+      } else if (contentType.includes('text/csv') || contentType.includes('text/plain')) {
+        // Handle CSV response
+        const csvText = await response.text();
+        logger.warn('DhanHQ API returned CSV format, parsing...');
+        responseData = this.parseCSVToJSON(csvText);
+      } else {
+        // Try to parse as JSON first, fallback to text
+        try {
+          const text = await response.text();
+          // Check if it looks like JSON
+          if (text.trim().startsWith('[') || text.trim().startsWith('{')) {
+            responseData = JSON.parse(text);
+          } else {
+            // Assume CSV
+            logger.warn('DhanHQ API returned non-JSON format, attempting CSV parse...');
+            responseData = this.parseCSVToJSON(text);
+          }
+        } catch (parseError) {
+          logger.error('Failed to parse response:', parseError);
+          throw new HttpException(
+            'Failed to parse DhanHQ API response',
+            HttpStatus.BAD_GATEWAY,
+          );
+        }
+      }
+
+      // Handle both array and object responses from DhanHQ
+      let instruments: InstrumentDataDto[] = [];
+      if (Array.isArray(responseData)) {
+        instruments = responseData as InstrumentDataDto[];
+      } else if (
+        responseData &&
+        typeof responseData === 'object' &&
+        'data' in responseData &&
+        Array.isArray(responseData.data)
+      ) {
+        instruments = responseData.data as InstrumentDataDto[];
+      } else if (
+        responseData &&
+        typeof responseData === 'object' &&
+        'instruments' in responseData &&
+        Array.isArray(responseData.instruments)
+      ) {
+        instruments = responseData.instruments as InstrumentDataDto[];
+      } else {
+        // If response is not an array, log warning and return empty
+        logger.warn('DhanHQ API returned non-array response:', responseData);
+        instruments = [];
+      }
+
+      // Apply filters
+      let filteredInstruments = instruments;
+
+      // Primary filter: instrument key (searches across multiple fields)
+      if (filters.instrument) {
+        const instrumentKeyLower = filters.instrument.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) => {
+          // Search across multiple fields: tradingSymbol, symbol, name, and other common fields
+          const tradingSymbol = inst.tradingSymbol?.toLowerCase() || '';
+          const symbol = inst.symbol?.toLowerCase() || '';
+          const name = inst.name?.toLowerCase() || '';
+          const instrumentName = (inst as any).instrumentname?.toLowerCase() || '';
+          const instrumentType = (inst as any).instrumenttype?.toLowerCase() || '';
+          
+          return (
+            tradingSymbol.includes(instrumentKeyLower) ||
+            symbol.includes(instrumentKeyLower) ||
+            name.includes(instrumentKeyLower) ||
+            instrumentName.includes(instrumentKeyLower) ||
+            instrumentType.includes(instrumentKeyLower)
+          );
+        });
+      }
+
+      // Legacy symbol filter (for backward compatibility)
+      if (filters.symbol) {
+        const symbolLower = filters.symbol.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) =>
+          inst.symbol?.toLowerCase().includes(symbolLower),
+        );
+      }
+
+      if (filters.name) {
+        const nameLower = filters.name.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) =>
+          inst.name?.toLowerCase().includes(nameLower),
+        );
+      }
+
+      if (filters.securityId) {
+        filteredInstruments = filteredInstruments.filter(
+          (inst) => inst.securityId === filters.securityId,
+        );
+      }
+
+      if (filters.tradingSymbol) {
+        const tradingSymbolLower = filters.tradingSymbol.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) =>
+          inst.tradingSymbol?.toLowerCase().includes(tradingSymbolLower),
+        );
+      }
+
+      if (filters.symbolname) {
+        const symbolnameLower = filters.symbolname.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) => {
+          // Exact match on symbolname field only (case-insensitive)
+          const symbolname = (inst as any).symbolname?.toLowerCase() || '';
+          return symbolname === symbolnameLower;
+        });
+      }
+
+      logger.info(
+        `Found ${filteredInstruments.length} instruments matching filters (out of ${instruments.length} total)`,
+      );
+
+      return filteredInstruments;
+    } catch (error: any) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      logger.error(
+        `Unexpected error fetching instruments: ${error.message}`,
+        error,
+      );
+      throw new HttpException(
+        `Failed to fetch instruments: ${error.message}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * Parse CSV response to JSON array
+   */
+  private parseCSVToJSON(csvText: string): InstrumentDataDto[] {
+    const lines = csvText.trim().split('\n');
+    if (lines.length < 2) {
+      return [];
+    }
+
+    // Parse header row
+    const headers = lines[0].split(',').map((h) => h.trim());
+    
+    // Parse data rows
+    const instruments: InstrumentDataDto[] = [];
+    for (let i = 1; i < lines.length; i++) {
+      const values = lines[i].split(',').map((v) => v.trim());
+      if (values.length !== headers.length) {
+        continue; // Skip malformed rows
+      }
+
+      const instrument: any = {};
+      headers.forEach((header, index) => {
+        // Convert header to camelCase and map to our DTO structure
+        const key = header.toLowerCase().replace(/_/g, '');
+        instrument[key] = values[index];
+      });
+
+      // Map common fields
+      const mapped: InstrumentDataDto = {
+        securityId: instrument.securityid || instrument.securitiesid || '',
+        symbol: instrument.symbol || instrument.tradingsymbol || '',
+        tradingSymbol: instrument.tradingsymbol || instrument.symbol || '',
+        name: instrument.name || instrument.instrumentname || '',
+        exchangeSegment: instrument.exchangesegment || instrument.exchange || '',
+        ...instrument, // Include all other fields
+      };
+
+      instruments.push(mapped);
+    }
+
+    return instruments;
   }
 }
 

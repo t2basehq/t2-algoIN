@@ -15,6 +15,7 @@ import { config } from '../config/config.js';
 import {
     SubscribeRequestDto,
     DisconnectRequestDto,
+    FeedRequestCode,
     FeedResponseCode,
     TickerPacketDto,
     QuotePacketDto,
@@ -93,6 +94,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     }
 
     async onModuleInit() {
+        this.logger.log('🚀 DhanHQ WebSocket Service initialized');
+        this.logger.log(
+            `📋 Configuration: URL=${this.wsConfig.url}, Version=${this.wsConfig.version}, AuthType=${this.wsConfig.authType}`,
+        );
+        this.logger.log(
+            `🔑 Credentials: TokenLength=${this.wsConfig.accessToken?.length || 0}, ClientID=${this.wsConfig.clientId ? 'Set' : 'Missing'}`,
+        );
+        this.logger.log(
+            '💡 WebSocket will connect automatically when first subscription is requested',
+        );
         // Auto-connect on module init (optional - can be removed if manual connection preferred)
         // await this.connect();
     }
@@ -164,21 +175,43 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             this.ws = new WebSocket(wsUrl);
 
             this.ws.on('open', () => {
-                this.logger.log('DhanHQ WebSocket connected successfully');
+                this.logger.log('✅ DhanHQ WebSocket connected successfully!');
+                this.logger.log(
+                    '🔗 Connection established to DhanHQ market feed',
+                );
                 this.isConnected = true;
                 this.isConnecting = false;
                 this.resetReconnectAttempts(); // Reset on successful connection
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
 
+                // Send Connect Feed request (RequestCode: 11) as per DhanHQ documentation
+                try {
+                    const connectRequest = {
+                        RequestCode: FeedRequestCode.CONNECT_FEED,
+                    };
+                    this.send(JSON.stringify(connectRequest));
+                    this.logger.log(
+                        '📡 Sent Connect Feed request (RequestCode: 11)',
+                    );
+                } catch (error) {
+                    this.logger.error(
+                        'Failed to send Connect Feed request:',
+                        error,
+                    );
+                }
+
                 // Note: You should subscribe to instruments after connection
                 // The connection will stay alive as long as you have active subscriptions
                 this.logger.log(
-                    'Connection established. Use subscribe() to start receiving market data.',
+                    '📊 Ready to receive market data. Waiting for subscription requests...',
                 );
             });
 
             this.ws.on('message', (data: WebSocket.Data) => {
+                this.logger.log(
+                    `📥 Raw message received from DhanHQ: Type=${Buffer.isBuffer(data) ? 'Buffer' : typeof data}, Size=${Buffer.isBuffer(data) ? (data as Buffer).length : 'N/A'}`,
+                );
                 this.handleMessage(data);
             });
 
@@ -309,7 +342,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             try {
                 // Send disconnect request
                 const disconnectRequest: DisconnectRequestDto = {
-                    RequestCode: 12,
+                    RequestCode: FeedRequestCode.DISCONNECT_FEED,
                 };
                 this.send(JSON.stringify(disconnectRequest));
             } catch (error) {
@@ -329,12 +362,19 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     /**
      * Subscribe to instruments
      * @param instruments Array of instruments to subscribe
-     * @param requestCode Feed request code (1=Ticker, 2=Quote, 3=Full)
+     * @param requestCode Feed request code: 15=Ticker, 17=Quote, 21=Full, 23=Market Depth
      */
-    subscribe(instruments: InstrumentDto[], requestCode: number = 2): void {
+    subscribe(
+        instruments: InstrumentDto[],
+        requestCode: number = FeedRequestCode.SUBSCRIBE_TICKER,
+    ): void {
         if (!this.isConnected || !this.ws) {
             throw new Error('WebSocket not connected. Call connect() first.');
         }
+
+        this.logger.log(
+            `🔔 Subscribing to ${instruments.length} instrument(s) with RequestCode: ${requestCode}`,
+        );
 
         // Split into batches of 100 (DhanHQ limit)
         const batchSize = 100;
@@ -351,13 +391,37 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             batch.forEach((inst) => {
                 const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
                 this.subscribedInstruments.add(key);
+                this.logger.log(
+                    `  ✓ Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
+                );
             });
+
+            this.logger.debug(
+                `📤 Sending subscription request:`,
+                JSON.stringify(subscribeRequest, null, 2),
+            );
 
             this.send(JSON.stringify(subscribeRequest));
             this.logger.log(
-                `Subscribed to ${batch.length} instruments (batch ${Math.floor(i / batchSize) + 1})`,
+                `✅ Subscription request sent for ${batch.length} instruments (batch ${Math.floor(i / batchSize) + 1})`,
             );
         }
+
+        // Log summary of all subscribed instruments
+        this.logger.log(
+            `📊 Total subscribed instruments: ${this.subscribedInstruments.size}`,
+        );
+        this.logger.log(
+            `📋 Subscribed instruments: ${Array.from(this.subscribedInstruments).join(', ')}`,
+        );
+        this.logger.log(`⏰ Waiting for market data from DhanHQ...`);
+        this.logger.warn(
+            `⚠️  NOTE: Market data will only arrive if:` +
+                `\n   1. Market is open (NSE: 9:15 AM - 3:30 PM IST)` +
+                `\n   2. SecurityId is correct and instrument exists` +
+                `\n   3. Instrument is actively trading` +
+                `\n   4. DhanHQ is sending data for this instrument`,
+        );
     }
 
     /**
@@ -415,13 +479,27 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      */
     private handleMessage(data: WebSocket.Data): void {
         if (!Buffer.isBuffer(data)) {
-            this.logger.warn('Received non-binary message');
+            this.logger.warn('⚠️ Received non-binary message from DhanHQ');
             return;
         }
 
         try {
             const buffer = data as Buffer;
             const responseCode = buffer.readUInt8(0); // First byte is response code
+
+            this.logger.log(
+                `📦 Received WebSocket data: ResponseCode=${responseCode}, BufferSize=${buffer.length} bytes`,
+            );
+
+            // Log first few bytes for debugging
+            if (buffer.length > 0) {
+                const firstBytes = Array.from(
+                    buffer.slice(0, Math.min(16, buffer.length)),
+                )
+                    .map((b) => `0x${b.toString(16).padStart(2, '0')}`)
+                    .join(' ');
+                this.logger.debug(`🔍 First bytes: ${firstBytes}`);
+            }
 
             switch (responseCode) {
                 case FeedResponseCode.TICKER:
@@ -443,7 +521,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     this.parseDisconnectPacket(buffer);
                     break;
                 default:
-                    this.logger.warn(`Unknown response code: ${responseCode}`);
+                    this.logger.warn(
+                        `⚠️ Unknown response code: ${responseCode}. Buffer size: ${buffer.length} bytes`,
+                    );
+                    // Log full buffer for debugging
+                    if (buffer.length <= 100) {
+                        const hexDump = Array.from(buffer)
+                            .map((b) => `0x${b.toString(16).padStart(2, '0')}`)
+                            .join(' ');
+                        this.logger.debug(`Full buffer: ${hexDump}`);
+                    }
             }
         } catch (error) {
             this.logger.error('Error parsing message:', error);
@@ -475,10 +562,19 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             4: 'BSE_FNO',
             5: 'MCX_FO',
             6: 'NCDEX_FO',
+            7: 'MCX_COM', // MCX Commodities
+            8: 'NCDEX_COM', // NCDEX Commodities
+            9: 'NSE_IND', // NSE Indices
+            10: 'BSE_IND', // BSE Indices
+            11: 'IDX_I', // Index segment (NIFTY, BANKNIFTY, etc.)
         };
         const exchangeSegment =
             exchangeSegmentMap[exchangeSegmentByte] ||
             `UNKNOWN_${exchangeSegmentByte}`;
+
+        this.logger.debug(
+            `📋 Parsed header: ResponseCode=${responseCode}, ExchangeSegmentByte=${exchangeSegmentByte} (${exchangeSegment}), SecurityId=${securityId}, MessageLength=${messageLength}`,
+        );
 
         return {
             responseCode,
@@ -503,6 +599,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             lastTradedPrice,
             lastTradeTime,
         };
+
+        this.logger.log(
+            `📊 TICKER Data: ${header.exchangeSegment}:${header.securityId} | LTP: ${lastTradedPrice} | Time: ${new Date(lastTradeTime * 1000).toISOString()}`,
+        );
 
         this.notifyMarketData(tickerData);
     }
@@ -540,6 +640,13 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             dayHigh,
             dayLow,
         };
+
+        this.logger.log(
+            `📈 QUOTE Data: ${header.exchangeSegment}:${header.securityId} | ` +
+                `LTP: ${lastTradedPrice} | Qty: ${lastTradedQuantity} | ` +
+                `Volume: ${volume} | High: ${dayHigh} | Low: ${dayLow} | ` +
+                `Open: ${dayOpen} | Close: ${dayClose}`,
+        );
 
         this.notifyMarketData(quoteData);
     }
@@ -600,6 +707,12 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             marketDepth,
         };
 
+        this.logger.log(
+            `📊 FULL Data: ${header.exchangeSegment}:${header.securityId} | ` +
+                `LTP: ${lastTradedPrice} | Volume: ${volume} | OI: ${openInterest} | ` +
+                `High: ${dayHigh} | Low: ${dayLow} | MarketDepth Levels: ${marketDepth.length}`,
+        );
+
         this.notifyMarketData(fullData);
     }
 
@@ -619,6 +732,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             prevOI,
         };
 
+        this.logger.log(
+            `📅 PREV_CLOSE Data: ${header.exchangeSegment}:${header.securityId} | ` +
+                `PrevClose: ${prevClose} | PrevOI: ${prevOI}`,
+        );
+
         this.notifyMarketData(prevCloseData);
     }
 
@@ -635,6 +753,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             securityId: header.securityId,
             openInterest,
         };
+
+        this.logger.log(
+            `📊 OI_DATA: ${header.exchangeSegment}:${header.securityId} | OpenInterest: ${openInterest}`,
+        );
 
         this.notifyMarketData(oiData);
     }
@@ -666,6 +788,12 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             | PrevClosePacketDto
             | OIDataPacketDto,
     ): void {
+        // Log the complete data object for debugging
+        this.logger.debug(
+            `🔄 Broadcasting market data to ${this.marketDataCallbacks.size} callback(s):`,
+            JSON.stringify(data, null, 2),
+        );
+
         this.marketDataCallbacks.forEach((callback) => {
             try {
                 callback(data);

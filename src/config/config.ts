@@ -55,10 +55,12 @@ export const config = {
                 );
             },
             get version() {
-                return getEnv('DHANHQ_WEBSOCKET_VERSION') || '2.0';
+                return getEnv('DHANHQ_WEBSOCKET_VERSION') || '2';
             },
             get authType() {
-                return getEnv('DHANHQ_WEBSOCKET_AUTH_TYPE') || 'ACCESS_TOKEN';
+                // DhanHQ expects authType as number 2, not string
+                const authType = getEnv('DHANHQ_WEBSOCKET_AUTH_TYPE');
+                return authType ? String(authType) : '2';
             },
             get accessToken() {
                 return getEnv('DHANHQ_ACCESS_TOKEN') || '';

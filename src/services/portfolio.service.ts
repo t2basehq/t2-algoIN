@@ -89,7 +89,6 @@ export class PortfolioService {
 
         try {
             const apiUrl = `${this.dhanConfig.baseUrl}/v2/positions`;
-            logger.info(`Calling DhanHQ API: ${apiUrl}`);
 
             const response = await fetch(apiUrl, {
                 method: 'GET',
@@ -98,8 +97,6 @@ export class PortfolioService {
                     'access-token': this.dhanConfig.accessToken,
                 },
             });
-
-            logger.info(`DhanHQ API response status: ${response.status}`);
 
             if (!response.ok) {
                 const errorText = await response.text();
@@ -113,12 +110,6 @@ export class PortfolioService {
             }
 
             const responseData: DhanPositionsResponse = await response.json();
-
-            // Log complete response
-            logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-            logger.info('DhanHQ API Complete Response:');
-            logger.info(JSON.stringify(responseData, null, 2));
-            logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
             // Handle API error responses (if response is an object with status/message)
             if (
@@ -138,7 +129,6 @@ export class PortfolioService {
             const positions: DhanPosition[] = Array.isArray(responseData)
                 ? responseData
                 : responseData.data || [];
-            logger.info(`Processing ${positions.length} positions`);
 
             // Calculate portfolio summary - use correct field mappings
             const totalValue = positions.reduce((sum, pos) => {
@@ -232,10 +222,6 @@ export class PortfolioService {
                 positionsCount: positions.length,
                 positions: formattedPositions,
             };
-
-            logger.info(
-                `Portfolio summary: Total Value: ₹${totalValue.toFixed(2)}, P&L: ₹${totalPnl.toFixed(2)} (${totalPnlPercentage.toFixed(2)}%), Positions: ${positions.length}`,
-            );
 
             return summary;
         } catch (error: any) {

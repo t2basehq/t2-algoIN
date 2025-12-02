@@ -6,6 +6,23 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
+ * Feed Request Codes Enum
+ * Reference: https://dhanhq.co/docs/v2/live-market-feed/
+ */
+export enum FeedRequestCode {
+    CONNECT_FEED = 11,
+    DISCONNECT_FEED = 12,
+    SUBSCRIBE_TICKER = 15,
+    UNSUBSCRIBE_TICKER = 16,
+    SUBSCRIBE_QUOTE = 17,
+    UNSUBSCRIBE_QUOTE = 18,
+    SUBSCRIBE_FULL = 21,
+    UNSUBSCRIBE_FULL = 22,
+    SUBSCRIBE_MARKET_DEPTH = 23,
+    UNSUBSCRIBE_MARKET_DEPTH = 24,
+}
+
+/**
  * Feed Response Codes Enum
  */
 export enum FeedResponseCode {
@@ -39,8 +56,9 @@ export class InstrumentDto {
  */
 export class SubscribeRequestDto {
     @ApiProperty({
-        description: 'Request code (1=Ticker, 2=Quote, 3=Full)',
-        example: 2,
+        description: 'Request code: 15=Ticker, 17=Quote, 21=Full, 23=Market Depth',
+        example: 17,
+        enum: FeedRequestCode,
     })
     RequestCode: number;
 
@@ -63,7 +81,8 @@ export class SubscribeRequestDto {
 export class DisconnectRequestDto {
     @ApiProperty({
         description: 'Request code for disconnect (12)',
-        example: 12,
+        example: FeedRequestCode.DISCONNECT_FEED,
+        enum: FeedRequestCode,
     })
     RequestCode: number;
 }

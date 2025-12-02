@@ -17,6 +17,7 @@ export default function PortfolioCard() {
     const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
     const [isMounted, setIsMounted] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [showPnl, setShowPnl] = useState(false); // Toggle to show/hide P&L values (default: hidden)
 
     // Set mounted flag only on client side
     useEffect(() => {
@@ -214,18 +215,49 @@ export default function PortfolioCard() {
                                     </span>
                                 </div>
                                 <div className="stat-item">
-                                    <span className="stat-label">P&L</span>
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                        }}
+                                    >
+                                        <span className="stat-label">P&L</span>
+                                        <button
+                                            onClick={() => setShowPnl(!showPnl)}
+                                            className="eye-toggle-btn"
+                                            type="button"
+                                            aria-label={
+                                                showPnl
+                                                    ? 'Hide P&L'
+                                                    : 'Show P&L'
+                                            }
+                                            title={
+                                                showPnl
+                                                    ? 'Hide P&L'
+                                                    : 'Show P&L'
+                                            }
+                                        >
+                                            {showPnl ? '👁️' : '👁️‍🗨️'}
+                                        </button>
+                                    </div>
                                     <span className={`stat-value ${pnlClass}`}>
-                                        {totalPnl >= 0 ? '+' : ''}
-                                        {formatCurrency(totalPnl)}
-                                        <span className="pnl-percentage">
-                                            {' '}
-                                            (
-                                            {formatPercentage(
-                                                totalPnlPercentage,
-                                            )}
-                                            )
-                                        </span>
+                                        {showPnl ? (
+                                            <>
+                                                {totalPnl >= 0 ? '+' : ''}
+                                                {formatCurrency(totalPnl)}
+                                                <span className="pnl-percentage">
+                                                    {' '}
+                                                    (
+                                                    {formatPercentage(
+                                                        totalPnlPercentage,
+                                                    )}
+                                                    )
+                                                </span>
+                                            </>
+                                        ) : (
+                                            '••••••'
+                                        )}
                                     </span>
                                 </div>
                                 <div className="stat-item">
@@ -322,12 +354,18 @@ export default function PortfolioCard() {
                                                     <span
                                                         className={`modal-position-pnl ${positionPnlClass}`}
                                                     >
-                                                        {positionRealizedProfit >=
-                                                        0
-                                                            ? '+'
-                                                            : ''}
-                                                        {formatCurrency(
-                                                            positionRealizedProfit,
+                                                        {showPnl ? (
+                                                            <>
+                                                                {positionRealizedProfit >=
+                                                                0
+                                                                    ? '+'
+                                                                    : ''}
+                                                                {formatCurrency(
+                                                                    positionRealizedProfit,
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            '••••••'
                                                         )}
                                                     </span>
                                                 </div>
@@ -450,12 +488,18 @@ export default function PortfolioCard() {
                                                         <span
                                                             className={`detail-value ${positionPnlClass}`}
                                                         >
-                                                            {positionRealizedProfit >=
-                                                            0
-                                                                ? '+'
-                                                                : ''}
-                                                            {formatCurrency(
-                                                                positionRealizedProfit,
+                                                            {showPnl ? (
+                                                                <>
+                                                                    {positionRealizedProfit >=
+                                                                    0
+                                                                        ? '+'
+                                                                        : ''}
+                                                                    {formatCurrency(
+                                                                        positionRealizedProfit,
+                                                                    )}
+                                                                </>
+                                                            ) : (
+                                                                '••••••'
                                                             )}
                                                         </span>
                                                     </div>
@@ -469,12 +513,18 @@ export default function PortfolioCard() {
                                                             <span
                                                                 className={`detail-value ${position.unrealizedProfit >= 0 ? 'positive' : 'negative'}`}
                                                             >
-                                                                {position.unrealizedProfit >=
-                                                                0
-                                                                    ? '+'
-                                                                    : ''}
-                                                                {formatCurrency(
-                                                                    position.unrealizedProfit,
+                                                                {showPnl ? (
+                                                                    <>
+                                                                        {position.unrealizedProfit >=
+                                                                        0
+                                                                            ? '+'
+                                                                            : ''}
+                                                                        {formatCurrency(
+                                                                            position.unrealizedProfit,
+                                                                        )}
+                                                                    </>
+                                                                ) : (
+                                                                    '••••••'
                                                                 )}
                                                             </span>
                                                         </div>
@@ -486,9 +536,11 @@ export default function PortfolioCard() {
                                                         <span
                                                             className={`detail-value ${positionPnlClass}`}
                                                         >
-                                                            {formatPercentage(
-                                                                positionPnlPercentage,
-                                                            )}
+                                                            {showPnl
+                                                                ? formatPercentage(
+                                                                      positionPnlPercentage,
+                                                                  )
+                                                                : '••••'}
                                                         </span>
                                                     </div>
                                                     {position.buyQty !==

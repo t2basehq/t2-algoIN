@@ -202,20 +202,29 @@ header::before {
 
 .nifty-indicator {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
     padding: 10px 20px;
     background: var(--bg-tertiary);
     border-radius: 24px;
     border: 1px solid var(--border-color);
     backdrop-filter: blur(10px);
     box-shadow: var(--shadow-sm);
+    min-width: 140px;
 }
 
 .nifty-label {
     color: var(--text-tertiary);
-    font-size: 0.9rem;
+    font-size: 0.85rem;
     font-weight: 500;
+}
+
+.nifty-value-container {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .nifty-value {
@@ -224,6 +233,41 @@ header::before {
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.3px;
+    transition: color var(--transition-base);
+}
+
+.nifty-value.price-up {
+    color: var(--success-color);
+}
+
+.nifty-value.price-down {
+    color: var(--danger-color);
+}
+
+.price-change {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+    transition: all var(--transition-base);
+}
+
+.price-change.change-up {
+    color: var(--success-color);
+    background: rgba(16, 185, 129, 0.1);
+}
+
+.price-change.change-down {
+    color: var(--danger-color);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.market-data-status {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    font-style: italic;
+    margin-top: 2px;
 }
 
 @keyframes pulse {
@@ -465,6 +509,37 @@ header::before {
 .stat-value.negative {
     color: var(--danger-color);
     text-shadow: 0 0 10px var(--danger-glow);
+}
+
+/* Eye toggle button for P&L */
+.eye-toggle-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 4px;
+    font-size: 1rem;
+    line-height: 1;
+    transition: all var(--transition-fast);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.7;
+}
+
+.eye-toggle-btn:hover {
+    opacity: 1;
+    background: var(--bg-elevated);
+    transform: scale(1.1);
+}
+
+.eye-toggle-btn:active {
+    transform: scale(0.95);
+}
+
+.eye-toggle-btn:focus {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
 }
 
 .pnl-percentage {
