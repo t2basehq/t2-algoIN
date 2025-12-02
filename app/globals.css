@@ -107,34 +107,28 @@ body::before {
     transition: all var(--transition-base);
 }
 
-/* Killswitch Killed - Make website dull/disabled (only when killed, not when active/restarted) */
+/* Killswitch Killed - Dim everything except killswitch button */
 .container.killswitch-active {
-    opacity: 0.5;
-    pointer-events: none;
-    filter: grayscale(0.7) brightness(0.7);
     position: relative;
 }
 
-/* When killswitch is active/restarted (not killed), website is fully normal and active */
-.container:not(.killswitch-active) {
-    opacity: 1;
-    pointer-events: auto;
-    filter: none;
-}
-
-.container.killswitch-active::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.1);
-    z-index: 9997;
+/* Dim main content area */
+.container.killswitch-active main {
+    opacity: 0.4;
+    filter: grayscale(0.6) brightness(0.6);
     pointer-events: none;
+    transition: opacity var(--transition-base), filter var(--transition-base);
 }
 
-/* Allow interactions with killswitch button and status indicator even when disabled */
+/* Dim header content but keep header-right visible */
+.container.killswitch-active header .header-content {
+    opacity: 0.4;
+    filter: grayscale(0.6) brightness(0.6);
+    pointer-events: none;
+    transition: opacity var(--transition-base), filter var(--transition-base);
+}
+
+/* Keep status indicator and killswitch button fully visible and active */
 .container.killswitch-active header .status-indicator,
 .container.killswitch-active .status-indicator {
     opacity: 1 !important;
@@ -151,6 +145,39 @@ body::before {
     filter: none !important;
     position: relative;
     z-index: 10001;
+    /* Force active (green) state even when killed */
+    background: rgba(16, 185, 129, 0.15) !important;
+    border-color: var(--success-color) !important;
+    color: var(--success-color) !important;
+    box-shadow: 0 0 12px rgba(16, 185, 129, 0.3) !important;
+}
+
+.container.killswitch-active header .killswitch-power-button:hover,
+.container.killswitch-active .killswitch-power-button:hover {
+    background: rgba(16, 185, 129, 0.25) !important;
+    border-color: var(--success-color) !important;
+    color: var(--success-color) !important;
+    box-shadow: 0 0 16px rgba(16, 185, 129, 0.5) !important;
+    transform: scale(1.05);
+}
+
+/* When killswitch is active/restarted (not killed), website is fully normal and active */
+.container:not(.killswitch-active) {
+    opacity: 1;
+    pointer-events: auto;
+    filter: none;
+}
+
+.container.killswitch-active::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.05);
+    z-index: 9997;
+    pointer-events: none;
 }
 
 /* Restart dialog should always be accessible when killed */

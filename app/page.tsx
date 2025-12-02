@@ -35,7 +35,6 @@ export default function Home() {
     try {
       await kill();
     } catch (error) {
-      console.error('[Home] Failed to kill connections:', error);
       alert('Failed to kill connections. Please try again.');
     }
   };
@@ -44,7 +43,6 @@ export default function Home() {
     try {
       await restart();
     } catch (error) {
-      console.error('[Home] Failed to restart connections:', error);
       alert('Failed to restart connections. Please try again.');
     }
   };

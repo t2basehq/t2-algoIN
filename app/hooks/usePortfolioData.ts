@@ -58,17 +58,11 @@ export function usePortfolioData() {
         async (showLoading = true) => {
             // Early return if not in browser or not mounted
             if (typeof window === 'undefined' || !isMounted) {
-                if (typeof window === 'undefined') {
-                    console.warn(
-                        '⚠️ [Portfolio] fetchPortfolio called in SSR context, skipping',
-                    );
-                }
                 return null;
             }
 
             // Don't fetch if killswitch is active
             if (isKilled) {
-                console.log('[Portfolio] 🔴 Killswitch is active, skipping portfolio fetch');
                 return null;
             }
 
@@ -81,22 +75,6 @@ export function usePortfolioData() {
 
                 // Use the correct positions API endpoint
                 const url = `${API_BASE}/v1/portfolio/positions`;
-                const fullUrl = window.location.origin + url;
-
-                console.log(
-                    '📊 [Portfolio] ========================================',
-                );
-                console.log('📊 [Portfolio] Starting API call...');
-                console.log('📊 [Portfolio] Relative URL:', url);
-                console.log('📊 [Portfolio] Full URL:', fullUrl);
-                console.log('📊 [Portfolio] API_BASE:', API_BASE);
-                console.log(
-                    '📊 [Portfolio] Current origin:',
-                    window.location.origin,
-                );
-                console.log(
-                    '📊 [Portfolio] ========================================',
-                );
 
                 try {
                     const fetchOptions: RequestInit = {
@@ -108,32 +86,8 @@ export function usePortfolioData() {
                         method: 'GET',
                     };
 
-                    console.log('📊 [Portfolio] Fetch options:', {
-                        method: fetchOptions.method,
-                        headers: fetchOptions.headers,
-                        hasSignal: !!fetchOptions.signal,
-                    });
-                    console.log('📊 [Portfolio] Making fetch request NOW...');
-                    console.trace('📊 [Portfolio] Call stack:');
-
-                    const fetchPromise = fetch(url, fetchOptions);
-                    console.log(
-                        '📊 [Portfolio] Fetch promise created, awaiting response...',
-                    );
-
-                    const response = await fetchPromise;
-
-                    console.log(
-                        '📊 [Portfolio] ✅ Fetch completed, response received',
-                    );
-
+                    const response = await fetch(url, fetchOptions);
                     clearTimeout(timeoutId);
-
-                    console.log(
-                        '📊 [Portfolio] Response status:',
-                        response.status,
-                        response.statusText,
-                    );
 
                     if (!response.ok) {
                         const errorText = await response.text();
@@ -157,14 +111,6 @@ export function usePortfolioData() {
                         timestamp: string;
                     };
 
-                    console.log('✅ [Portfolio] Data received:', {
-                        success: responseData.success,
-                        positionsCount: responseData.data?.positionsCount,
-                        totalValue: responseData.data?.totalValue,
-                        totalPnl: responseData.data?.totalPnl,
-                        timestamp: responseData.timestamp,
-                    });
-
                     if (!responseData.success || !responseData.data) {
                         throw new Error(
                             'Invalid response format: portfolio data missing',
@@ -183,12 +129,8 @@ export function usePortfolioData() {
                 if (error.name !== 'AbortError') {
                     const errorMessage =
                         error.message || 'Failed to fetch portfolio positions';
-                    console.error('❌ [Portfolio] Error:', errorMessage);
-                    console.error('❌ [Portfolio] Error details:', error);
                     setError(errorMessage);
                     setIsLoading(false);
-                } else {
-                    console.log('⏸️ [Portfolio] Request aborted');
                 }
                 return null;
             }
@@ -204,32 +146,19 @@ export function usePortfolioData() {
 
         // If killswitch is active, stop all API calls
         if (isKilled) {
-            console.log('[Portfolio] 🔴 Killswitch is active, stopping portfolio API calls');
             return;
         }
 
-        // Initial load - call immediately (no delay)
-        console.log(
-            '🔄 [Portfolio] Hook mounted, triggering initial fetch IMMEDIATELY...',
-        );
-        console.log('🔄 [Portfolio] Current URL:', window.location.href);
-        console.log(
-            '🔄 [Portfolio] Document ready state:',
-            document.readyState,
-        );
-
-        // Call immediately - don't wait
-        console.log('🚀 [Portfolio] Executing initial fetch NOW...');
-        fetchPortfolio(true).catch((err) => {
-            console.error('❌ [Portfolio] Initial fetch failed:', err);
+        // Initial load
+        fetchPortfolio(true).catch(() => {
+            // Silently handle errors - error state is already set in fetchPortfolio
         });
 
-        // Set up interval - use a stable reference
+        // Set up interval
         const interval = setInterval(() => {
             if (!isKilled) {
-                console.log('⏰ [Portfolio] Auto-refreshing portfolio data...');
-                fetchPortfolio(false).catch((err) => {
-                    console.error('❌ [Portfolio] Auto-refresh failed:', err);
+                fetchPortfolio(false).catch(() => {
+                    // Silently handle errors
                 });
             }
         }, UPDATE_INTERVAL);
@@ -237,14 +166,8 @@ export function usePortfolioData() {
         // Handle visibility change
         const handleVisibilityChange = () => {
             if (!document.hidden && !isKilled) {
-                console.log(
-                    '👁️ [Portfolio] Tab visible, refreshing portfolio data...',
-                );
-                fetchPortfolio(false).catch((err) => {
-                    console.error(
-                        '❌ [Portfolio] Visibility refresh failed:',
-                        err,
-                    );
+                fetchPortfolio(false).catch(() => {
+                    // Silently handle errors
                 });
             }
         };
@@ -259,7 +182,7 @@ export function usePortfolioData() {
             );
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMounted, isKilled]); // Depend on isMounted and isKilled
+    }, [isMounted, isKilled]);
 
     const formatCurrency = (value: number): string => {
         return new Intl.NumberFormat('en-IN', {

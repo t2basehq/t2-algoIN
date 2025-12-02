@@ -1,7 +1,7 @@
 'use client';
 
 import { useDhanMarketData } from '../hooks/useDhanMarketData';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 interface HeaderProps {
@@ -20,7 +20,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
         useState<PrimaryInstrument | null>(null);
     const [isLoadingInstrument, setIsLoadingInstrument] = useState(true);
     const [isSubscriptionEnabled, setIsSubscriptionEnabled] = useState(true); // Default: enabled
-    const { isKilled, openKillConfirm, openRestartConfirm } = useKillSwitch();
+    const { isKilled, isMounted: isKillSwitchMounted, openKillConfirm, openRestartConfirm } = useKillSwitch();
 
     // Fetch primary instrument from backend (single source of truth)
     useEffect(() => {
@@ -90,70 +90,49 @@ export default function Header({ connectionStatus }: HeaderProps) {
         return () => clearTimeout(timeoutId);
     }, [isSubscriptionEnabled, isMarketDataConnected, isSubscribed, primaryInstrument?.symbol, subscribe, unsubscribe]);
 
-    const handleToggleSubscription = () => {
+    const handleToggleSubscription = useCallback(() => {
         setIsSubscriptionEnabled((prev) => !prev);
-    };
+    }, []);
 
-    const handleKillSwitchClick = () => {
+    const handleKillSwitchClick = useCallback(() => {
         if (isKilled) {
             openRestartConfirm();
         } else {
             openKillConfirm();
         }
-    };
-
-    // Log market data updates
-    useEffect(() => {
-        if (marketData) {
-            console.log('[Header] 📊 Market data updated:', {
-                instrument: marketData.instrument,
-                ltp: marketData.data?.lastTradedPrice,
-                time: marketData.data?.lastTradeTime,
-                hasData: !!marketData.data,
-            });
-        } else {
-            console.log('[Header] ⏳ Waiting for market data...', {
-                isConnected: isMarketDataConnected,
-                isSubscribed,
-                hasPrimaryInstrument: !!primaryInstrument,
-            });
-        }
-    }, [marketData, isMarketDataConnected, isSubscribed, primaryInstrument]);
+    }, [isKilled, openRestartConfirm, openKillConfirm]);
 
     const [priceChange, setPriceChange] = useState<{
         value: number;
         direction: 'up' | 'down' | 'neutral';
     }>({ value: 0, direction: 'neutral' });
 
-    // Track price changes
+    // Track price changes - optimized to only update when price actually changes
     useEffect(() => {
         if (marketData?.data?.lastTradedPrice) {
             const currentPrice = marketData.data.lastTradedPrice;
             const prevClose = marketData.data.dayClose || 0;
 
-            console.log('[Header] 💰 Price change calculation:', {
-                currentPrice,
-                prevClose,
-                change: currentPrice - prevClose,
-            });
-
             if (prevClose > 0) {
                 const change = currentPrice - prevClose;
                 const changePercent = (change / prevClose) * 100;
-                setPriceChange({
-                    value: Math.abs(changePercent),
-                    direction:
-                        change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
-                });
-                console.log('[Header] 📊 Price change updated:', {
-                    value: Math.abs(changePercent),
-                    direction: change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
+                setPriceChange((prev) => {
+                    const newValue = Math.abs(changePercent);
+                    const newDirection = change > 0 ? 'up' : change < 0 ? 'down' : 'neutral';
+                    // Only update if value or direction changed
+                    if (prev.value === newValue && prev.direction === newDirection) {
+                        return prev;
+                    }
+                    return {
+                        value: newValue,
+                        direction: newDirection,
+                    };
                 });
             }
         }
-    }, [marketData]);
+    }, [marketData?.data?.lastTradedPrice, marketData?.data?.dayClose]);
 
-    const getStatusText = () => {
+    const getStatusText = useMemo(() => {
         switch (connectionStatus) {
             case 'connected':
                 return 'Connected';
@@ -162,32 +141,18 @@ export default function Header({ connectionStatus }: HeaderProps) {
             default:
                 return 'Connecting...';
         }
-    };
+    }, [connectionStatus]);
 
-    // Format price with 2 decimal places
-    const formatPrice = (price: number | undefined): string => {
+    // Format price with 2 decimal places - memoized
+    const formatPrice = useCallback((price: number | undefined): string => {
         if (price === undefined || price === null) return '--';
         return price.toFixed(2);
-    };
+    }, []);
 
-    // Get price from market data
-    const crudeoilPrice = marketData?.data?.lastTradedPrice;
-    const isPriceLoading = !marketData && isMarketDataConnected && isSubscribed;
-    
-    // Log price state for debugging - this will trigger on every marketData change
-    useEffect(() => {
-        console.log('[Header] 💰 Price state updated:', {
-            price: crudeoilPrice,
-            isPriceLoading,
-            hasMarketData: !!marketData,
-            hasLastTradedPrice: !!marketData?.data?.lastTradedPrice,
-            isConnected: isMarketDataConnected,
-            isSubscribed,
-            formattedPrice: crudeoilPrice ? formatPrice(crudeoilPrice) : 'N/A',
-            marketDataTimestamp: marketData?.data?.lastTradeTime,
-            currentTime: Date.now(),
-        });
-    }, [crudeoilPrice, isPriceLoading, marketData, isMarketDataConnected, isSubscribed]);
+    // Get price from market data - memoized to prevent unnecessary recalculations
+    const crudeoilPrice = useMemo(() => marketData?.data?.lastTradedPrice, [marketData?.data?.lastTradedPrice]);
+    const isPriceLoading = useMemo(() => !marketData && isMarketDataConnected && isSubscribed, [marketData, isMarketDataConnected, isSubscribed]);
+    const formattedPrice = useMemo(() => formatPrice(crudeoilPrice), [crudeoilPrice, formatPrice]);
 
     return (
         <header>
@@ -227,9 +192,8 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                       ? 'Paused'
                                     : !isSubscribed
                                       ? 'Subscribing...'
-                                      : marketData?.data?.lastTradedPrice !== undefined && 
-                                        marketData?.data?.lastTradedPrice !== null
-                                        ? formatPrice(marketData.data.lastTradedPrice)
+                                      : crudeoilPrice !== undefined && crudeoilPrice !== null
+                                        ? formattedPrice
                                         : isPriceLoading
                                           ? 'Loading...'
                                           : '--'}
@@ -276,26 +240,48 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                   : ''
                         }`}
                     />
-                    <span className="status-text">{getStatusText()}</span>
-                    <button
-                        className={`killswitch-power-button ${isKilled ? 'killed' : 'active'}`}
-                        onClick={handleKillSwitchClick}
-                        title={isKilled ? 'Restart all connections' : 'Kill all connections'}
-                    >
-                        <svg
-                            width="20"
-                            height="20"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                    <span className="status-text">{getStatusText}</span>
+                    {isKillSwitchMounted ? (
+                        <button
+                            className="killswitch-power-button active"
+                            onClick={handleKillSwitchClick}
+                            title={isKilled ? 'Restart all connections' : 'Kill all connections'}
                         >
-                            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-                            <line x1="12" y1="2" x2="12" y2="12"></line>
-                        </svg>
-                    </button>
+                            <svg
+                                width="20"
+                                height="20"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                            >
+                                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                                <line x1="12" y1="2" x2="12" y2="12"></line>
+                            </svg>
+                        </button>
+                    ) : (
+                        <button
+                            className="killswitch-power-button active"
+                            disabled
+                            title="Loading..."
+                        >
+                            <svg
+                                width="20"
+                                height="20"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                            >
+                                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                                <line x1="12" y1="2" x2="12" y2="12"></line>
+                            </svg>
+                        </button>
+                    )}
                 </div>
             </div>
         </header>

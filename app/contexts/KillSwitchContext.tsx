@@ -1,9 +1,10 @@
 'use client';
 
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 
 interface KillSwitchContextType {
     isKilled: boolean;
+    isMounted: boolean;
     showKillConfirm: boolean;
     showRestartConfirm: boolean;
     isProcessing: boolean;
@@ -17,11 +18,44 @@ interface KillSwitchContextType {
 
 const KillSwitchContext = createContext<KillSwitchContextType | undefined>(undefined);
 
+const KILLSWITCH_STORAGE_KEY = 'trade-automation-killswitch-state';
+
 export function KillSwitchProvider({ children }: { children: ReactNode }) {
-    const [isKilled, setIsKilled] = useState(false);
+    // Track if component has mounted on client to prevent hydration mismatches
+    const [isMounted, setIsMounted] = useState(false);
+    
+    // Always start with false during SSR, then load from localStorage after mount
+    const [isKilled, setIsKilled] = useState<boolean>(false);
+    
     const [showKillConfirm, setShowKillConfirm] = useState(false);
     const [showRestartConfirm, setShowRestartConfirm] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
+
+    // Load persisted state from localStorage after mount
+    useEffect(() => {
+        setIsMounted(true);
+        if (typeof window !== 'undefined') {
+            try {
+                const saved = localStorage.getItem(KILLSWITCH_STORAGE_KEY);
+                if (saved === 'true') {
+                    setIsKilled(true);
+                }
+            } catch {
+                // Silently handle localStorage errors
+            }
+        }
+    }, []);
+
+    // Persist isKilled state to localStorage whenever it changes (only after mount)
+    useEffect(() => {
+        if (isMounted && typeof window !== 'undefined') {
+            try {
+                localStorage.setItem(KILLSWITCH_STORAGE_KEY, String(isKilled));
+            } catch (error) {
+                // Silently handle localStorage errors (e.g., quota exceeded, private browsing)
+            }
+        }
+    }, [isKilled, isMounted]);
 
     const kill = async () => {
         setIsProcessing(true);
@@ -40,9 +74,7 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
 
             setIsKilled(true);
             setShowKillConfirm(false);
-            console.log('[KillSwitch] 🔴 All connections killed');
         } catch (error) {
-            console.error('[KillSwitch] ❌ Error killing connections:', error);
             throw error;
         } finally {
             setIsProcessing(false);
@@ -66,9 +98,7 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
 
             setIsKilled(false);
             setShowRestartConfirm(false);
-            console.log('[KillSwitch] 🟢 All connections restarted');
         } catch (error) {
-            console.error('[KillSwitch] ❌ Error restarting connections:', error);
             throw error;
         } finally {
             setIsProcessing(false);
@@ -79,6 +109,7 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
         <KillSwitchContext.Provider
             value={{
                 isKilled,
+                isMounted,
                 showKillConfirm,
                 showRestartConfirm,
                 isProcessing,

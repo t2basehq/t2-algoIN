@@ -129,25 +129,16 @@ export function useDhanMarketData(
     const connect = useCallback(() => {
         // Don't connect if killswitch is active
         if (isKilled) {
-            console.log(
-                '[WebSocket] 🔴 Killswitch is active, skipping connection',
-            );
             return;
         }
 
         // If already connected and listeners are set up, don't reconnect
         if (socketRef.current?.connected && listenersSetupRef.current) {
-            console.log(
-                '[WebSocket] ⚠️ Already connected with listeners, skipping connection',
-            );
-            return; // Already connected with listeners
+            return;
         }
 
         // If socket exists but not connected, clean it up first
         if (socketRef.current && !socketRef.current.connected) {
-            console.log(
-                '[WebSocket] 🧹 Cleaning up existing disconnected socket',
-            );
             socketRef.current.removeAllListeners();
             socketRef.current = null;
             listenersSetupRef.current = false;
@@ -160,10 +151,6 @@ export function useDhanMarketData(
             ? url.replace(':3001', ':3000')
             : url;
         const namespace = '/market';
-        console.log(
-            '[WebSocket] 🔌 Connecting to:',
-            `${socketUrl}${namespace}`,
-        );
 
         const socket = io(`${socketUrl}${namespace}`, {
             transports: ['websocket', 'polling'],
@@ -173,39 +160,11 @@ export function useDhanMarketData(
             reconnectionAttempts: maxReconnectAttempts,
         });
 
-        console.log('[WebSocket] 🔧 Setting up event listeners...');
-
         socket.on('connect', () => {
-            console.log('[WebSocket] ✅ Connected to server');
-            console.log('[WebSocket] 📍 Socket ID:', socket.id);
-            console.log('[WebSocket] 🔌 Socket connected:', socket.connected);
-            console.log(
-                '[WebSocket] 📡 Socket transport:',
-                socket.io?.engine?.transport?.name,
-            );
-            console.log(
-                '[WebSocket] ✅ Event listeners are active and ready to receive data',
-            );
             setConnectionStatus({ connected: true });
             reconnectAttemptsRef.current = 0;
 
-            // Verify listeners are set up
-            if (listenersSetupRef.current) {
-                console.log('[WebSocket] ✅ Event listeners already set up');
-            } else {
-                console.log(
-                    '[WebSocket] ⚠️ Event listeners not marked as set up, but they should be active',
-                );
-            }
-
-            // Log connection details for debugging
-            console.log('[WebSocket] 🧪 Connection details:', {
-                socketId: socket.id,
-                connected: socket.connected,
-                disconnected: socket.disconnected,
-            });
-
-            // Auto-subscribe if enabled - subscribe directly here
+            // Auto-subscribe if enabled
             if (autoSubscribe) {
                 const subscribeData: any = {
                     requestCode: requestCode,
@@ -213,51 +172,24 @@ export function useDhanMarketData(
 
                 if (symbol) {
                     subscribeData.symbol = symbol;
-                    console.log(
-                        '[WebSocket] 🔍 Will subscribe using symbol:',
-                        symbol,
-                    );
                 } else if (exchangeSegment && securityId) {
                     subscribeData.exchangeSegment = exchangeSegment;
                     subscribeData.securityId = securityId;
-                    console.log('[WebSocket] 🔍 Will subscribe using:', {
-                        exchangeSegment,
-                        securityId,
-                    });
                 } else {
-                    console.warn(
-                        '[WebSocket] ⚠️ Cannot subscribe: missing symbol or exchangeSegment+securityId',
-                    );
                     return;
                 }
 
-                console.log(
-                    '[WebSocket] 📤 Emitting subscribe event:',
-                    subscribeData,
-                );
                 socket.emit('subscribe', subscribeData);
-            } else {
-                console.log(
-                    '[WebSocket] ℹ️ Auto-subscribe disabled, waiting for manual subscribe',
-                );
             }
         });
 
-        socket.on('disconnect', (reason: string) => {
-            console.log('[WebSocket] ❌ Disconnected:', reason);
-            console.log(
-                '[WebSocket] ⚠️ Socket disconnected - event listeners may be lost',
-            );
+        socket.on('disconnect', () => {
             setConnectionStatus({ connected: false });
             setIsSubscribed(false);
-            listenersSetupRef.current = false; // Mark listeners as not set up
+            listenersSetupRef.current = false;
         });
 
         socket.on('connect_error', (error: any) => {
-            console.error(
-                '[WebSocket] ❌ Connection error:',
-                error?.message || error,
-            );
             const errorMessage =
                 error?.message ||
                 (typeof error === 'string' ? error : String(error)) ||
@@ -272,191 +204,57 @@ export function useDhanMarketData(
             setConnectionStatus(status);
         });
 
-        socket.on('subscribed', (data?: any) => {
-            console.log(
-                '[WebSocket] ✅ Subscription confirmed:',
-                data || 'no data',
-            );
-            console.log('[WebSocket] 📊 Subscription details:', {
-                instrument: data?.instrument,
-                requestCode: data?.requestCode,
-            });
-            console.log(
-                '[WebSocket] 🎯 Now listening for market data events:',
-                {
-                    tickerData: 'ticker-data',
-                    quoteData: 'quote-data',
-                    fullData: 'full-data',
-                    subscribedInstrument: data?.instrument,
-                },
-            );
+        socket.on('subscribed', () => {
             setIsSubscribed(true);
         });
 
         socket.on('unsubscribed', () => {
-            console.log('[WebSocket] 🔌 Unsubscribed');
             setIsSubscribed(false);
         });
 
-        // Listen for test events from backend
-        socket.on('test-event', (data: any) => {
-            console.log(
-                '[WebSocket] 🧪 TEST EVENT received from backend:',
-                data,
-            );
-            console.log(
-                '[WebSocket] ✅ Socket connection verified - backend can send events!',
-            );
-        });
-
-        socket.on('quote-data', (payload: MarketData) => {
-            console.log('[WebSocket] 📈 QUOTE DATA received:', {
-                instrument: payload.instrument,
-                ltp: payload.data?.lastTradedPrice,
-                time: payload.data?.lastTradeTime,
-                fullData: payload.data,
+        // Optimize data handlers - only update state if data actually changed
+        const updateMarketData = (payload: MarketData) => {
+            setMarketData((prev) => {
+                // Only update if data actually changed
+                if (
+                    prev?.data?.lastTradedPrice === payload.data?.lastTradedPrice &&
+                    prev?.data?.lastTradeTime === payload.data?.lastTradeTime
+                ) {
+                    return prev;
+                }
+                return {
+                    instrument: { ...payload.instrument },
+                    data: { ...payload.data },
+                };
             });
-            console.log(
-                '[WebSocket] 📈 QUOTE DATA - LTP:',
-                payload.data?.lastTradedPrice,
-            );
+        };
 
-            // Create a new object reference to ensure React detects the change
-            const newMarketData: MarketData = {
-                instrument: { ...payload.instrument },
-                data: { ...payload.data },
-            };
-            setMarketData(newMarketData);
-            console.log(
-                '[WebSocket] ✅ Quote data state updated with LTP:',
-                newMarketData.data?.lastTradedPrice,
-            );
-        });
+        socket.on('quote-data', updateMarketData);
+        socket.on('ticker-data', updateMarketData);
+        socket.on('full-data', updateMarketData);
 
-        socket.on('ticker-data', (payload: MarketData) => {
-            console.log('[WebSocket] 🎉 TICKER DATA EVENT RECEIVED!');
-            console.log('[WebSocket] 📊 TICKER DATA received:', {
-                instrument: payload.instrument,
-                ltp: payload.data?.lastTradedPrice,
-                time: payload.data?.lastTradeTime,
-                fullData: payload.data,
-                payloadType: typeof payload,
-                hasData: !!payload.data,
-            });
-            console.log(
-                '[WebSocket] 📊 TICKER DATA - LTP:',
-                payload.data?.lastTradedPrice,
-            );
-            console.log(
-                '[WebSocket] 📦 Full payload:',
-                JSON.stringify(payload, null, 2),
-            );
-
-            // Create a new object reference to ensure React detects the change
-            const newMarketData: MarketData = {
-                instrument: { ...payload.instrument },
-                data: { ...payload.data },
-            };
-            console.log(
-                '[WebSocket] 🔄 Setting market data with new reference',
-            );
-            setMarketData(newMarketData);
-            console.log(
-                '[WebSocket] ✅ Market data state updated with LTP:',
-                newMarketData.data?.lastTradedPrice,
-            );
-        });
-
-        socket.on('full-data', (payload: MarketData) => {
-            console.log('[WebSocket] 📊 FULL DATA received:', {
-                instrument: payload.instrument,
-                ltp: payload.data?.lastTradedPrice,
-                time: payload.data?.lastTradeTime,
-                fullData: payload.data,
-            });
-            console.log(
-                '[WebSocket] 📊 FULL DATA - LTP:',
-                payload.data?.lastTradedPrice,
-            );
-
-            // Create a new object reference to ensure React detects the change
-            const newMarketData: MarketData = {
-                instrument: { ...payload.instrument },
-                data: { ...payload.data },
-            };
-            setMarketData(newMarketData);
-            console.log(
-                '[WebSocket] ✅ Full data state updated with LTP:',
-                newMarketData.data?.lastTradedPrice,
-            );
-        });
-
-        // Listen for any other events for debugging
+        // Handle market data events from onAny as fallback
         socket.onAny((eventName: string, ...args: any[]) => {
             if (
                 !['connect', 'disconnect', 'connect_error', 'error'].includes(
                     eventName,
+                ) &&
+                ['ticker-data', 'quote-data', 'full-data', 'market-data'].includes(
+                    eventName,
                 )
             ) {
-                console.log(`[WebSocket] 🔔 Event received: ${eventName}`, {
-                    eventName,
-                    argsCount: args.length,
-                    firstArg: args[0],
-                    allArgs: args,
-                });
-
-                // Specifically log market data events
                 if (
-                    [
-                        'ticker-data',
-                        'quote-data',
-                        'full-data',
-                        'market-data',
-                    ].includes(eventName)
+                    args[0] &&
+                    typeof args[0] === 'object' &&
+                    'data' in args[0]
                 ) {
-                    console.log(
-                        `[WebSocket] 🎯 MARKET DATA EVENT DETECTED: ${eventName}`,
-                    );
-                    console.log(
-                        `[WebSocket] 🎯 MARKET DATA EVENT: ${eventName}`,
-                        {
-                            payload: args[0],
-                            hasData: !!args[0],
-                            hasLastTradedPrice:
-                                !!args[0]?.data?.lastTradedPrice,
-                            ltp: args[0]?.data?.lastTradedPrice,
-                        },
-                    );
-
-                    // If this is a market data event, also update state
-                    if (
-                        args[0] &&
-                        typeof args[0] === 'object' &&
-                        'data' in args[0]
-                    ) {
-                        console.log(
-                            `[WebSocket] 🔄 Updating market data from onAny handler for ${eventName}`,
-                        );
-                        const payload = args[0] as MarketData;
-                        // Create a new object reference to ensure React detects the change
-                        const newMarketData: MarketData = {
-                            instrument: { ...payload.instrument },
-                            data: { ...payload.data },
-                        };
-                        setMarketData(newMarketData);
-                        console.log(
-                            '[WebSocket] ✅ Market data updated from onAny with LTP:',
-                            newMarketData.data?.lastTradedPrice,
-                        );
-                    }
+                    updateMarketData(args[0] as MarketData);
                 }
             }
         });
 
         socket.on('error', (error: any) => {
-            // Handle different error formats
             let errorMessage = 'Connection error occurred';
-            let shouldLog = true;
 
             if (error) {
                 if (typeof error === 'string') {
@@ -465,30 +263,12 @@ export function useDhanMarketData(
                     errorMessage = error.message;
                 } else if (error?.error) {
                     errorMessage = error.error;
-                } else if (typeof error === 'object') {
-                    // Check if object is empty
-                    const keys = Object.keys(error);
-                    if (keys.length === 0) {
-                        // Empty object {} - don't log, just use default message
-                        shouldLog = false;
-                        errorMessage = 'Connection error occurred';
-                    } else {
-                        // Object has properties, try to extract meaningful info
-                        const errorStr = JSON.stringify(error);
-                        if (errorStr !== '{}') {
-                            errorMessage = errorStr;
-                        } else {
-                            shouldLog = false;
-                        }
+                } else if (typeof error === 'object' && Object.keys(error).length > 0) {
+                    const errorStr = JSON.stringify(error);
+                    if (errorStr !== '{}') {
+                        errorMessage = errorStr;
                     }
                 }
-            } else {
-                shouldLog = false;
-            }
-
-            // Only log if we have meaningful error information
-            if (shouldLog && errorMessage !== 'Connection error occurred') {
-                console.error('[WebSocket] Error:', errorMessage);
             }
 
             setConnectionStatus({
@@ -499,9 +279,6 @@ export function useDhanMarketData(
 
         socketRef.current = socket;
         listenersSetupRef.current = true;
-        console.log(
-            '[WebSocket] ✅ Event listeners set up and socket stored in ref',
-        );
     }, [
         symbol,
         exchangeSegment,
@@ -517,7 +294,6 @@ export function useDhanMarketData(
      */
     const disconnect = useCallback(() => {
         if (socketRef.current) {
-            console.log('[WebSocket] 🔌 Disconnecting socket');
             socketRef.current.removeAllListeners();
             socketRef.current.disconnect();
             socketRef.current = null;
@@ -561,7 +337,6 @@ export function useDhanMarketData(
                 return;
             }
 
-            console.log('[WebSocket] 📤 Subscribing:', subscribeData);
             socket.emit('subscribe', subscribeData);
         },
         [symbol, exchangeSegment, securityId, requestCode],
@@ -584,7 +359,6 @@ export function useDhanMarketData(
             unsubscribeData.securityId = securityId;
         }
 
-        console.log('[WebSocket] 🔌 Unsubscribing');
         socket.emit('unsubscribe', unsubscribeData);
     }, [symbol, exchangeSegment, securityId]);
 
@@ -605,9 +379,6 @@ export function useDhanMarketData(
     useEffect(() => {
         // If killswitch is active, disconnect and don't auto-connect
         if (isKilled) {
-            console.log(
-                '[WebSocket] 🔴 Killswitch is active, disconnecting...',
-            );
             disconnect();
             return;
         }
@@ -619,9 +390,6 @@ export function useDhanMarketData(
             if (hasInstrument) {
                 // If already connected, just resubscribe with new instrument
                 if (socketRef.current?.connected) {
-                    console.log(
-                        '[WebSocket] 🔄 Instrument changed, resubscribing...',
-                    );
                     // Unsubscribe from old instrument first
                     if (isSubscribed) {
                         unsubscribe();
@@ -632,20 +400,14 @@ export function useDhanMarketData(
                     }, 100);
                 } else {
                     // Not connected, connect first
-                    console.log('[WebSocket] 🚀 Auto-connect triggered');
                     connect();
                 }
-            } else {
-                console.log(
-                    '[WebSocket] ⏳ Waiting for instrument to be available...',
-                );
             }
         }
 
         return () => {
             // Only disconnect on unmount, not on every render
             if (socketRef.current) {
-                console.log('[WebSocket] 🧹 Cleaning up socket connection');
                 disconnect();
             }
             if (reconnectTimeoutRef.current) {
@@ -653,7 +415,7 @@ export function useDhanMarketData(
             }
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [autoConnect, symbol, exchangeSegment, securityId, isKilled]); // Re-run when instrument changes or killswitch state changes
+    }, [autoConnect, symbol, exchangeSegment, securityId, isKilled]);
 
     return {
         marketData,

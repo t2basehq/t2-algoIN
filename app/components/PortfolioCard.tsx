@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePortfolioData } from '../hooks/usePortfolioData';
 
 export default function PortfolioCard() {
@@ -24,24 +24,6 @@ export default function PortfolioCard() {
         setIsMounted(true);
     }, []);
 
-    // Debug: Log when component mounts (client-side only)
-    useEffect(() => {
-        if (isMounted) {
-            console.log('🎨 [PortfolioCard] Component mounted');
-            console.log('🎨 [PortfolioCard] Initial state:', {
-                isLoading,
-                error,
-                hasPortfolio: !!portfolio,
-            });
-        }
-
-        return () => {
-            if (isMounted) {
-                console.log('🎨 [PortfolioCard] Component unmounting');
-            }
-        };
-    }, [isMounted, isLoading, error, portfolio]);
-
     // Update last updated timestamp when portfolio data changes (client-side only)
     useEffect(() => {
         if (isMounted && portfolio && !isLoading) {
@@ -49,40 +31,47 @@ export default function PortfolioCard() {
         }
     }, [isMounted, portfolio, isLoading]);
 
-    const totalValue = portfolio?.totalValue || 0;
-    const positionsCount = portfolio?.positionsCount || 0;
-    const positions = portfolio?.positions || [];
+    // Memoize portfolio values to prevent unnecessary recalculations
+    const totalValue = useMemo(() => portfolio?.totalValue || 0, [portfolio?.totalValue]);
+    const positionsCount = useMemo(() => portfolio?.positionsCount || 0, [portfolio?.positionsCount]);
+    const positions = useMemo(() => portfolio?.positions || [], [portfolio?.positions]);
 
-    // Calculate total P&L from realizedProfit of all positions
-    const totalPnl = positions.reduce((sum, position) => {
-        const realizedProfit = position.realizedProfit || position.pnl || 0;
-        return sum + realizedProfit;
-    }, 0);
+    // Calculate total P&L from realizedProfit of all positions - memoized
+    const totalPnl = useMemo(() => {
+        return positions.reduce((sum, position) => {
+            const realizedProfit = position.realizedProfit || position.pnl || 0;
+            return sum + realizedProfit;
+        }, 0);
+    }, [positions]);
 
-    // Calculate total cost for percentage calculation
-    const totalCost = positions.reduce((sum, position) => {
-        const costPrice =
-            position.costPrice || position.buyAvg || position.averagePrice || 0;
-        const quantity = position.quantity || 0;
-        return sum + costPrice * quantity;
-    }, 0);
+    // Calculate total cost for percentage calculation - memoized
+    const totalCost = useMemo(() => {
+        return positions.reduce((sum, position) => {
+            const costPrice =
+                position.costPrice || position.buyAvg || position.averagePrice || 0;
+            const quantity = position.quantity || 0;
+            return sum + costPrice * quantity;
+        }, 0);
+    }, [positions]);
 
-    // Calculate P&L percentage
-    const totalPnlPercentage = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+    // Calculate P&L percentage - memoized
+    const totalPnlPercentage = useMemo(() => {
+        return totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+    }, [totalPnl, totalCost]);
 
-    const pnlClass = totalPnl >= 0 ? 'positive' : 'negative';
+    const pnlClass = useMemo(() => totalPnl >= 0 ? 'positive' : 'negative', [totalPnl]);
 
-    const handleRefresh = () => {
+    const handleRefresh = useCallback(() => {
         refetch();
-    };
+    }, [refetch]);
 
-    const handleViewDetails = () => {
+    const handleViewDetails = useCallback(() => {
         setIsModalOpen(true);
-    };
+    }, []);
 
-    const handleCloseModal = () => {
+    const handleCloseModal = useCallback(() => {
         setIsModalOpen(false);
-    };
+    }, []);
 
     return (
         <>

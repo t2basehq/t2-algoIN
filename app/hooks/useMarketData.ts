@@ -82,7 +82,6 @@ export function useMarketData() {
       return data;
     } catch (error: any) {
       if (error.name !== 'AbortError') {
-        console.error('Error checking status:', error);
         setConnectionStatus('disconnected');
         setIsConnected(false);
         addActivity('Connection error', 'error');
@@ -112,9 +111,7 @@ export function useMarketData() {
       const data = await response.json() as MarketTime;
       setMarketTime(data);
     } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        console.error('Error updating market time:', error);
-      }
+      // Silently handle abort errors
     }
   }, []);
 
@@ -124,7 +121,6 @@ export function useMarketData() {
 
     // If killswitch is active, stop all API calls
     if (isKilled) {
-      console.log('[useMarketData] 🔴 Killswitch is active, stopping API calls');
       setConnectionStatus('disconnected');
       setIsConnected(false);
       return;
@@ -132,7 +128,10 @@ export function useMarketData() {
 
     // Initial load
     Promise.all([checkStatus(), updateMarketTime()]).then(() => {
-      addActivity('System initialized and connected', 'success');
+      // Only show success message if killswitch is still not active
+      if (!isKilled) {
+        addActivity('System initialized and connected', 'success');
+      }
     });
 
     // Set up intervals

@@ -84,8 +84,6 @@ export function useGoldData() {
         } catch (error: any) {
             if (error.name !== 'AbortError') {
                 setError(error.message || 'Failed to fetch Gold data');
-                // Don't clear existing data on error, just log it
-                console.error('Error fetching Gold data:', error);
             }
         } finally {
             setIsLoading(false);
