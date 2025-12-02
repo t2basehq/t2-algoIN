@@ -30,14 +30,9 @@ export default function Header({ connectionStatus }: HeaderProps) {
                     const result = await response.json();
                     if (result.success && result.data) {
                         setPrimaryInstrument(result.data);
-                        console.log(
-                            '✅ Primary instrument loaded from backend:',
-                            result.data,
-                        );
                     }
                 }
             } catch (error) {
-                console.error('Failed to fetch primary instrument:', error);
                 // Fallback to default
                 setPrimaryInstrument({
                     ExchangeSegment: 'IDX_I',
@@ -67,6 +62,24 @@ export default function Header({ connectionStatus }: HeaderProps) {
         requestCode: 15, // 15=Subscribe Ticker, 17=Subscribe Quote, 21=Subscribe Full, 23=Subscribe Market Depth
     });
 
+    // Log market data updates
+    useEffect(() => {
+        if (marketData) {
+            console.log('[Header] 📊 Market data updated:', {
+                instrument: marketData.instrument,
+                ltp: marketData.data?.lastTradedPrice,
+                time: marketData.data?.lastTradeTime,
+                hasData: !!marketData.data,
+            });
+        } else {
+            console.log('[Header] ⏳ Waiting for market data...', {
+                isConnected: isMarketDataConnected,
+                isSubscribed,
+                hasPrimaryInstrument: !!primaryInstrument,
+            });
+        }
+    }, [marketData, isMarketDataConnected, isSubscribed, primaryInstrument]);
+
     const [priceChange, setPriceChange] = useState<{
         value: number;
         direction: 'up' | 'down' | 'neutral';
@@ -74,9 +87,15 @@ export default function Header({ connectionStatus }: HeaderProps) {
 
     // Track price changes
     useEffect(() => {
-        if (marketData?.data.lastTradedPrice) {
+        if (marketData?.data?.lastTradedPrice) {
             const currentPrice = marketData.data.lastTradedPrice;
             const prevClose = marketData.data.dayClose || 0;
+
+            console.log('[Header] 💰 Price change calculation:', {
+                currentPrice,
+                prevClose,
+                change: currentPrice - prevClose,
+            });
 
             if (prevClose > 0) {
                 const change = currentPrice - prevClose;
@@ -85,6 +104,10 @@ export default function Header({ connectionStatus }: HeaderProps) {
                     value: Math.abs(changePercent),
                     direction:
                         change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
+                });
+                console.log('[Header] 📊 Price change updated:', {
+                    value: Math.abs(changePercent),
+                    direction: change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
                 });
             }
         }
@@ -107,9 +130,24 @@ export default function Header({ connectionStatus }: HeaderProps) {
         return price.toFixed(2);
     };
 
-    // Get Crudeoil price
-    const crudeoilPrice = marketData?.data.lastTradedPrice;
+    // Get price from market data
+    const crudeoilPrice = marketData?.data?.lastTradedPrice;
     const isPriceLoading = !marketData && isMarketDataConnected && isSubscribed;
+    
+    // Log price state for debugging - this will trigger on every marketData change
+    useEffect(() => {
+        console.log('[Header] 💰 Price state updated:', {
+            price: crudeoilPrice,
+            isPriceLoading,
+            hasMarketData: !!marketData,
+            hasLastTradedPrice: !!marketData?.data?.lastTradedPrice,
+            isConnected: isMarketDataConnected,
+            isSubscribed,
+            formattedPrice: crudeoilPrice ? formatPrice(crudeoilPrice) : 'N/A',
+            marketDataTimestamp: marketData?.data?.lastTradeTime,
+            currentTime: Date.now(),
+        });
+    }, [crudeoilPrice, isPriceLoading, marketData, isMarketDataConnected, isSubscribed]);
 
     return (
         <header>
@@ -136,9 +174,16 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                       : ''
                             }`}
                         >
-                            {isPriceLoading
-                                ? 'Loading...'
-                                : formatPrice(crudeoilPrice)}
+                            {!isMarketDataConnected
+                                ? 'Connecting...'
+                                : !isSubscribed
+                                  ? 'Subscribing...'
+                                  : marketData?.data?.lastTradedPrice !== undefined && 
+                                    marketData?.data?.lastTradedPrice !== null
+                                    ? formatPrice(marketData.data.lastTradedPrice)
+                                    : isPriceLoading
+                                      ? 'Loading...'
+                                      : '--'}
                         </span>
                         {priceChange.value > 0 && (
                             <span
