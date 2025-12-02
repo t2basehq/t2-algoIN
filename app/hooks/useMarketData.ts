@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
@@ -27,6 +28,7 @@ interface Activity {
 }
 
 export function useMarketData() {
+  const { isKilled } = useKillSwitch();
   const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
   const [marketTime, setMarketTime] = useState<MarketTime | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -120,6 +122,14 @@ export function useMarketData() {
     // Only run on client side
     if (typeof window === 'undefined') return;
 
+    // If killswitch is active, stop all API calls
+    if (isKilled) {
+      console.log('[useMarketData] 🔴 Killswitch is active, stopping API calls');
+      setConnectionStatus('disconnected');
+      setIsConnected(false);
+      return;
+    }
+
     // Initial load
     Promise.all([checkStatus(), updateMarketTime()]).then(() => {
       addActivity('System initialized and connected', 'success');
@@ -131,7 +141,7 @@ export function useMarketData() {
 
     // Handle visibility change
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !isKilled) {
         updateMarketTime();
         checkStatus();
       }
@@ -144,7 +154,7 @@ export function useMarketData() {
       clearInterval(statusInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [checkStatus, updateMarketTime, addActivity]);
+  }, [checkStatus, updateMarketTime, addActivity, isKilled]);
 
   const currentTime = useMemo(() => {
     if (!marketTime?.istTime || !isMounted) return '--:--:--';

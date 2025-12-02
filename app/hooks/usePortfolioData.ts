@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update portfolio every 30 seconds
@@ -42,6 +43,7 @@ interface PortfolioData {
 }
 
 export function usePortfolioData() {
+    const { isKilled } = useKillSwitch();
     const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -61,6 +63,12 @@ export function usePortfolioData() {
                         '⚠️ [Portfolio] fetchPortfolio called in SSR context, skipping',
                     );
                 }
+                return null;
+            }
+
+            // Don't fetch if killswitch is active
+            if (isKilled) {
+                console.log('[Portfolio] 🔴 Killswitch is active, skipping portfolio fetch');
                 return null;
             }
 
@@ -185,12 +193,18 @@ export function usePortfolioData() {
                 return null;
             }
         },
-        [isMounted],
+        [isMounted, isKilled],
     );
 
     useEffect(() => {
         // Only run on client side after mount
         if (!isMounted || typeof window === 'undefined') {
+            return;
+        }
+
+        // If killswitch is active, stop all API calls
+        if (isKilled) {
+            console.log('[Portfolio] 🔴 Killswitch is active, stopping portfolio API calls');
             return;
         }
 
@@ -212,15 +226,17 @@ export function usePortfolioData() {
 
         // Set up interval - use a stable reference
         const interval = setInterval(() => {
-            console.log('⏰ [Portfolio] Auto-refreshing portfolio data...');
-            fetchPortfolio(false).catch((err) => {
-                console.error('❌ [Portfolio] Auto-refresh failed:', err);
-            });
+            if (!isKilled) {
+                console.log('⏰ [Portfolio] Auto-refreshing portfolio data...');
+                fetchPortfolio(false).catch((err) => {
+                    console.error('❌ [Portfolio] Auto-refresh failed:', err);
+                });
+            }
         }, UPDATE_INTERVAL);
 
         // Handle visibility change
         const handleVisibilityChange = () => {
-            if (!document.hidden) {
+            if (!document.hidden && !isKilled) {
                 console.log(
                     '👁️ [Portfolio] Tab visible, refreshing portfolio data...',
                 );
@@ -243,7 +259,7 @@ export function usePortfolioData() {
             );
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMounted]); // Depend on isMounted to ensure client-side only execution
+    }, [isMounted, isKilled]); // Depend on isMounted and isKilled
 
     const formatCurrency = (value: number): string => {
         return new Intl.NumberFormat('en-IN', {

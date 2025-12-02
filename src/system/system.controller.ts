@@ -2,7 +2,7 @@
  * System API Controller v1
  */
 
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Post } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
@@ -10,6 +10,7 @@ import {
   ApiOkResponse,
 } from '@nestjs/swagger';
 import { CacheService } from '../services/cache.service.js';
+import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import {
   HealthResponseDto,
   SystemStatsResponseDto,
@@ -18,7 +19,10 @@ import {
 @ApiTags('System')
 @Controller('api/v1/system')
 export class SystemController {
-  constructor(private readonly cacheService: CacheService) {}
+  constructor(
+    private readonly cacheService: CacheService,
+    private readonly dhanWebSocketService: DhanHQWebSocketService,
+  ) {}
 
   /**
    * GET /api/v1/system/health
@@ -71,6 +75,84 @@ export class SystemController {
       },
       timestamp: new Date().toISOString(),
     };
+  }
+
+  /**
+   * POST /api/v1/system/kill
+   * Kill all WebSocket and API connections
+   */
+  @Post('kill')
+  @ApiOperation({
+    summary: 'Kill all connections',
+    description: 'Disconnects all WebSocket connections and stops all API polling. This is a killswitch to completely stop all data feeds.',
+  })
+  @ApiOkResponse({
+    description: 'All connections killed successfully',
+    schema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean' },
+        message: { type: 'string' },
+        timestamp: { type: 'string' },
+      },
+    },
+  })
+  async killConnections() {
+    try {
+      // Disconnect DhanHQ WebSocket
+      await this.dhanWebSocketService.disconnect();
+      
+      return {
+        success: true,
+        message: 'All connections killed successfully',
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error: any) {
+      return {
+        success: false,
+        message: error.message || 'Failed to kill connections',
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * POST /api/v1/system/restart
+   * Restart all WebSocket and API connections
+   */
+  @Post('restart')
+  @ApiOperation({
+    summary: 'Restart all connections',
+    description: 'Reconnects all WebSocket connections and restarts API polling. This restores all data feeds after a kill.',
+  })
+  @ApiOkResponse({
+    description: 'All connections restarted successfully',
+    schema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean' },
+        message: { type: 'string' },
+        timestamp: { type: 'string' },
+      },
+    },
+  })
+  async restartConnections() {
+    try {
+      // Reconnect DhanHQ WebSocket
+      await this.dhanWebSocketService.connect();
+      
+      return {
+        success: true,
+        message: 'All connections restarted successfully',
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error: any) {
+      return {
+        success: false,
+        message: error.message || 'Failed to restart connections',
+        timestamp: new Date().toISOString(),
+      };
+    }
   }
 }
 

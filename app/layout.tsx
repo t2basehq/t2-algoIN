@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { KillSwitchProvider } from './contexts/KillSwitchContext';
 
 export const metadata: Metadata = {
   title: 'Trade Automation - Indian Stock Market',
@@ -17,7 +18,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body suppressHydrationWarning>{children}</body>
+      <body suppressHydrationWarning>
+        <KillSwitchProvider>{children}</KillSwitchProvider>
+      </body>
     </html>
   );
 }

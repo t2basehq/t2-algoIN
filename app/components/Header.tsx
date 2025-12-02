@@ -2,6 +2,7 @@
 
 import { useDhanMarketData } from '../hooks/useDhanMarketData';
 import { useEffect, useState } from 'react';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 interface HeaderProps {
     connectionStatus: 'connected' | 'disconnected' | 'connecting';
@@ -19,6 +20,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
         useState<PrimaryInstrument | null>(null);
     const [isLoadingInstrument, setIsLoadingInstrument] = useState(true);
     const [isSubscriptionEnabled, setIsSubscriptionEnabled] = useState(true); // Default: enabled
+    const { isKilled, openKillConfirm, openRestartConfirm } = useKillSwitch();
 
     // Fetch primary instrument from backend (single source of truth)
     useEffect(() => {
@@ -90,6 +92,14 @@ export default function Header({ connectionStatus }: HeaderProps) {
 
     const handleToggleSubscription = () => {
         setIsSubscriptionEnabled((prev) => !prev);
+    };
+
+    const handleKillSwitchClick = () => {
+        if (isKilled) {
+            openRestartConfirm();
+        } else {
+            openKillConfirm();
+        }
     };
 
     // Log market data updates
@@ -189,58 +199,57 @@ export default function Header({ connectionStatus }: HeaderProps) {
             </div>
             <div className="header-right">
                 <div className="nifty-indicator">
-                    <div className="nifty-header-row">
+                    {/* Nifty label on left, value on right (value is clickable) */}
+                    <div className="nifty-data-row">
                         <span className="nifty-label">
                             {isLoadingInstrument
                                 ? 'Loading...'
                                 : primaryInstrument?.name || 'NIFTY'}
                         </span>
-                        <label className="subscription-toggle">
-                            <input
-                                type="checkbox"
-                                checked={isSubscriptionEnabled}
-                                onChange={handleToggleSubscription}
-                                disabled={!isMarketDataConnected}
-                            />
-                            <span className="toggle-slider"></span>
-                        </label>
-                    </div>
-                    <div className="nifty-value-container">
-                        <span
-                            className={`nifty-value ${
-                                priceChange.direction === 'up'
-                                    ? 'price-up'
-                                    : priceChange.direction === 'down'
-                                      ? 'price-down'
-                                      : ''
-                            }`}
-                        >
-                            {!isMarketDataConnected
-                                ? 'Connecting...'
-                                : !isSubscriptionEnabled
-                                  ? 'Paused'
-                                : !isSubscribed
-                                  ? 'Subscribing...'
-                                  : marketData?.data?.lastTradedPrice !== undefined && 
-                                    marketData?.data?.lastTradedPrice !== null
-                                    ? formatPrice(marketData.data.lastTradedPrice)
-                                    : isPriceLoading
-                                      ? 'Loading...'
-                                      : '--'}
-                        </span>
-                        {priceChange.value > 0 && (
-                            <span
-                                className={`price-change ${
-                                    priceChange.direction === 'up'
-                                        ? 'change-up'
-                                        : 'change-down'
+                        <div className="nifty-value-container">
+                            <button
+                                className={`nifty-value-button ${
+                                    !isSubscriptionEnabled
+                                        ? 'paused'
+                                        : priceChange.direction === 'up'
+                                          ? 'price-up'
+                                          : priceChange.direction === 'down'
+                                            ? 'price-down'
+                                            : ''
                                 }`}
+                                onClick={handleToggleSubscription}
+                                disabled={!isMarketDataConnected}
+                                title={!isSubscriptionEnabled ? 'Click to resume' : 'Click to pause'}
                             >
-                                {priceChange.direction === 'up' ? '↑' : '↓'}{' '}
-                                {priceChange.value.toFixed(2)}%
-                            </span>
-                        )}
+                                {!isMarketDataConnected
+                                    ? 'Connecting...'
+                                    : !isSubscriptionEnabled
+                                      ? 'Paused'
+                                    : !isSubscribed
+                                      ? 'Subscribing...'
+                                      : marketData?.data?.lastTradedPrice !== undefined && 
+                                        marketData?.data?.lastTradedPrice !== null
+                                        ? formatPrice(marketData.data.lastTradedPrice)
+                                        : isPriceLoading
+                                          ? 'Loading...'
+                                          : '--'}
+                            </button>
+                            {priceChange.value > 0 && isSubscriptionEnabled && (
+                                <span
+                                    className={`price-change ${
+                                        priceChange.direction === 'up'
+                                            ? 'change-up'
+                                            : 'change-down'
+                                    }`}
+                                >
+                                    {priceChange.direction === 'up' ? '↑' : '↓'}{' '}
+                                    {priceChange.value.toFixed(2)}%
+                                </span>
+                            )}
+                        </div>
                     </div>
+                    
+                    {/* Status messages */}
                     {!isMarketDataConnected && (
                         <span className="market-data-status">
                             (Connecting...)
@@ -268,6 +277,25 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         }`}
                     />
                     <span className="status-text">{getStatusText()}</span>
+                    <button
+                        className={`killswitch-power-button ${isKilled ? 'killed' : 'active'}`}
+                        onClick={handleKillSwitchClick}
+                        title={isKilled ? 'Restart all connections' : 'Kill all connections'}
+                    >
+                        <svg
+                            width="20"
+                            height="20"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        >
+                            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                            <line x1="12" y1="2" x2="12" y2="12"></line>
+                        </svg>
+                    </button>
                 </div>
             </div>
         </header>

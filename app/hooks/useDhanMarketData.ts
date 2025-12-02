@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 /**
  * Market data from DhanHQ
@@ -91,6 +92,8 @@ export function useDhanMarketData(
         autoSubscribe = true,
     } = options;
 
+    const { isKilled } = useKillSwitch();
+
     const [marketData, setMarketData] = useState<MarketData | null>(null);
     const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>({
         connected: false,
@@ -124,6 +127,14 @@ export function useDhanMarketData(
      * Connect to WebSocket server
      */
     const connect = useCallback(() => {
+        // Don't connect if killswitch is active
+        if (isKilled) {
+            console.log(
+                '[WebSocket] 🔴 Killswitch is active, skipping connection',
+            );
+            return;
+        }
+
         // If already connected and listeners are set up, don't reconnect
         if (socketRef.current?.connected && listenersSetupRef.current) {
             console.log(
@@ -498,6 +509,7 @@ export function useDhanMarketData(
         requestCode,
         autoSubscribe,
         getSocketUrl,
+        isKilled,
     ]);
 
     /**
@@ -591,6 +603,15 @@ export function useDhanMarketData(
      * Reconnect when symbol changes to ensure we subscribe to the correct instrument
      */
     useEffect(() => {
+        // If killswitch is active, disconnect and don't auto-connect
+        if (isKilled) {
+            console.log(
+                '[WebSocket] 🔴 Killswitch is active, disconnecting...',
+            );
+            disconnect();
+            return;
+        }
+
         if (autoConnect) {
             // If we have a symbol or instrument identifiers, connect/subscribe
             const hasInstrument = !!(symbol || (exchangeSegment && securityId));
@@ -632,7 +653,7 @@ export function useDhanMarketData(
             }
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [autoConnect, symbol, exchangeSegment, securityId]); // Re-run when instrument changes
+    }, [autoConnect, symbol, exchangeSegment, securityId, isKilled]); // Re-run when instrument changes or killswitch state changes
 
     return {
         marketData,
