@@ -54,10 +54,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private instrumentSubscribers = new Map<string, Set<string>>(); // "ExchangeSegment:SecurityId" -> Set of socket IDs
 
     constructor(private readonly dhanWebSocketService: DhanHQWebSocketService) {
-        this.logger.log('🌐 Market WebSocket Gateway initialized');
-        this.logger.log(
-            '📡 Ready to accept client connections on /market namespace',
-        );
         // Subscribe to DhanHQ market data events
         this.setupDhanDataListener();
         this.setupDhanConnectionListener();
@@ -67,14 +63,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
      * Handle client connection
      */
     handleConnection(client: Socket) {
-        this.logger.log(`✅ Client connected: ${client.id}`);
-        this.logger.log(`   Namespace: ${client.nsp.name}`);
-        
-        // Use namespace-specific sockets or fallback to server
-        const sockets = this.server?.sockets?.sockets || client.nsp.sockets;
-        const socketCount = sockets ? sockets.size : 0;
-        this.logger.log(`   Total connected clients: ${socketCount}`);
-        
         this.clientSubscriptions.set(client.id, {
             socketId: client.id,
             instruments: new Set(),
@@ -86,19 +74,12 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             connected: status.connected,
             subscribedCount: status.subscribedCount,
         });
-        
-        // Log all socket IDs for debugging (with null check)
-        if (sockets) {
-            const allSocketIds = Array.from(sockets.keys());
-            this.logger.log(`   All socket IDs: ${allSocketIds.join(', ')}`);
-        }
     }
 
     /**
      * Handle client disconnection
      */
     handleDisconnect(client: Socket) {
-        this.logger.log(`Client disconnected: ${client.id}`);
         const subscription = this.clientSubscriptions.get(client.id);
         if (subscription) {
             // Unsubscribe from all instruments
@@ -123,19 +104,12 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
         },
         @ConnectedSocket() client: Socket,
     ) {
-        this.logger.log(
-            `📥 Subscription request received from client ${client.id}:`,
-            JSON.stringify(data, null, 2),
-        );
         try {
             let instrument: InstrumentDto | null = null;
 
             // Try to get instrument by symbol first
             if (data.symbol) {
                 instrument = getInstrument(data.symbol);
-                this.logger.log(
-                    `🔍 Looking up instrument by symbol: ${data.symbol}`,
-                );
             }
 
             // Fallback to direct specification
@@ -156,18 +130,11 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
             // Validate SecurityId
             if (instrument.SecurityId === 0 || !instrument.SecurityId) {
-                this.logger.error(
-                    `❌ SecurityId is 0 or invalid for instrument: ${data.symbol || 'unknown'}`,
-                );
                 client.emit('error', {
                     message: `SecurityId not configured for instrument. Please update app/config/instrument.config.ts with the correct SecurityId for ${data.symbol || 'this instrument'}`,
                 });
                 return;
             }
-
-            this.logger.log(
-                `✅ Instrument validated: ${instrument.ExchangeSegment}:${instrument.SecurityId} (SecurityId type: ${typeof instrument.SecurityId})`,
-            );
 
             // Ensure SecurityId is a number for consistent key matching
             const securityId =
@@ -175,9 +142,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                     ? parseInt(instrument.SecurityId, 10)
                     : instrument.SecurityId;
             const instrumentKey = `${instrument.ExchangeSegment}:${securityId}`;
-            this.logger.log(
-                `🔑 Created subscription key: ${instrumentKey} (SecurityId: ${securityId}, type: ${typeof securityId})`,
-            );
 
             const requestCode =
                 data.requestCode || FeedRequestCode.SUBSCRIBE_TICKER; // Default to Ticker (15)
@@ -185,33 +149,24 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             // Ensure DhanHQ connection is established
             const status = this.dhanWebSocketService.getConnectionStatus();
             if (!status.connected) {
-                this.logger.log('Connecting to DhanHQ WebSocket...');
                 try {
-                    // Start connection (this is async but doesn't wait for 'open' event)
                     await this.dhanWebSocketService.connect();
 
                     // Wait for connection to be fully established
-                    // The connect() method triggers the WebSocket connection, but the 'open' event
-                    // is handled asynchronously. We need to wait for isConnected to be true.
                     let attempts = 0;
-                    const maxAttempts = 30; // 3 seconds max wait (30 * 100ms)
+                    const maxAttempts = 30; // 3 seconds max wait
                     while (attempts < maxAttempts) {
                         const currentStatus =
                             this.dhanWebSocketService.getConnectionStatus();
                         if (currentStatus.connected) {
-                            this.logger.log(
-                                'DhanHQ WebSocket connection established',
-                            );
                             break;
                         }
-                        // Wait 100ms before checking again
                         await new Promise((resolve) =>
                             setTimeout(resolve, 100),
                         );
                         attempts++;
                     }
 
-                    // Final check if connection was established
                     const finalStatus =
                         this.dhanWebSocketService.getConnectionStatus();
                     if (!finalStatus.connected) {
@@ -220,10 +175,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                         );
                     }
                 } catch (connectError: any) {
-                    this.logger.error(
-                        'Failed to connect to DhanHQ:',
-                        connectError,
-                    );
                     client.emit('error', {
                         message: `Failed to connect to DhanHQ: ${connectError.message || 'Unknown error'}`,
                     });
@@ -232,19 +183,9 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
 
             // Subscribe to instrument in DhanHQ
-            this.logger.log(
-                `📡 Subscribing to DhanHQ: ${instrument.ExchangeSegment}:${instrument.SecurityId} with RequestCode=${requestCode}`,
-            );
             try {
                 this.dhanWebSocketService.subscribe([instrument], requestCode);
-                this.logger.log(
-                    `✅ Subscription request sent to DhanHQ successfully`,
-                );
             } catch (subscribeError: any) {
-                this.logger.error(
-                    `❌ Failed to subscribe to DhanHQ:`,
-                    subscribeError,
-                );
                 client.emit('error', {
                     message: `Subscription failed: ${subscribeError.message}`,
                 });
@@ -264,21 +205,8 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             this.instrumentSubscribers.get(instrumentKey)!.add(client.id);
 
             this.logger.log(
-                `✅ Client ${client.id} subscribed to ${instrumentKey}`,
+                `✅ Subscribed: ${instrumentKey} (WebSocket: ${status.connected ? 'connected' : 'disconnected'})`,
             );
-            this.logger.log(
-                `📊 Total subscriptions: ${this.instrumentSubscribers.size} instrument(s), ${Array.from(this.instrumentSubscribers.values()).reduce((sum, set) => sum + set.size, 0)} client(s)`,
-            );
-            this.logger.log(
-                `📋 All subscribed instruments: ${Array.from(this.instrumentSubscribers.keys()).join(', ')}`,
-            );
-            
-            // Log detailed subscription info for debugging
-            this.instrumentSubscribers.forEach((clients, key) => {
-                this.logger.log(
-                    `   📌 ${key}: ${clients.size} client(s) - ${Array.from(clients).join(', ')}`,
-                );
-            });
 
             client.emit('subscribed', {
                 instrument: {
@@ -287,19 +215,7 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 },
                 requestCode,
             });
-            
-            // Test: Send a test event to verify socket connection works
-            this.logger.log(
-                `🧪 Sending test event to client ${client.id} to verify connection...`,
-            );
-            client.emit('test-event', {
-                message: 'Test event from backend',
-                timestamp: Date.now(),
-                instrumentKey,
-            });
-            this.logger.log(`✅ Test event sent to client ${client.id}`);
         } catch (error: any) {
-            this.logger.error('Subscribe error:', error);
             client.emit('error', {
                 message: error.message || 'Failed to subscribe',
             });
@@ -350,7 +266,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 },
             });
         } catch (error: any) {
-            this.logger.error('Unsubscribe error:', error);
             client.emit('error', {
                 message: error.message || 'Failed to unsubscribe',
             });
@@ -373,14 +288,7 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
      * Setup listener for DhanHQ market data
      */
     private setupDhanDataListener() {
-        this.logger.log('🔗 Setting up DhanHQ market data listener...');
         this.dhanWebSocketService.onMarketData((data) => {
-            this.logger.log(
-                `📨 Market data received from DhanHQ: ResponseCode=${data.responseCode}, ExchangeSegment=${data.exchangeSegment}, SecurityId=${data.securityId}`,
-            );
-            if ('lastTradedPrice' in data) {
-                this.logger.log(`💰 LTP from DhanHQ: ${data.lastTradedPrice}`);
-            }
 
             // Create instrument key - ensure SecurityId is treated as number for matching
             const securityId =
@@ -389,47 +297,23 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                     : data.securityId;
             
             // Normalize exchange segment: UNKNOWN_0 is often used for IDX_I (Index segment)
-            // DhanHQ sometimes sends byte 0 for indices, which maps to UNKNOWN_0
             let normalizedExchangeSegment = data.exchangeSegment;
             if (data.exchangeSegment === 'UNKNOWN_0') {
                 normalizedExchangeSegment = 'IDX_I';
-                this.logger.log(
-                    `🔄 Normalizing exchange segment: UNKNOWN_0 → IDX_I`,
-                );
             }
             
             const instrumentKey = `${normalizedExchangeSegment}:${securityId}`;
-            this.logger.log(
-                `🔑 Instrument key from DhanHQ: ${instrumentKey} (Original: ${data.exchangeSegment}:${securityId}, SecurityId: ${securityId}, type: ${typeof securityId})`,
-            );
 
             // Get all clients subscribed to this instrument
             let subscribers = this.instrumentSubscribers.get(instrumentKey);
-            this.logger.log(
-                `👥 Subscribers for ${instrumentKey}: ${subscribers?.size || 0}`,
-            );
 
             // If no subscribers found, try the original key as fallback
             if (!subscribers || subscribers.size === 0) {
                 const originalKey = `${data.exchangeSegment}:${securityId}`;
                 subscribers = this.instrumentSubscribers.get(originalKey);
-                if (subscribers && subscribers.size > 0) {
-                    this.logger.log(
-                        `✅ Found subscribers using original key: ${originalKey}`,
-                    );
-                }
             }
 
             if (!subscribers || subscribers.size === 0) {
-                this.logger.warn(
-                    `⚠️ No subscribers found for instrument ${instrumentKey}. Data will be discarded.`,
-                );
-                this.logger.log(
-                    `📋 Current subscriptions: ${Array.from(this.instrumentSubscribers.keys()).join(', ')}`,
-                );
-                this.logger.log(
-                    `🔍 Looking for: ${instrumentKey} | Received: ExchangeSegment=${data.exchangeSegment}, SecurityId=${data.securityId}`,
-                );
                 return; // No subscribers
             }
 
@@ -438,156 +322,50 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 data.responseCode,
             );
             
-            // Use normalized exchange segment in payload for consistency
             const payload = {
                 instrument: {
-                    exchangeSegment: normalizedExchangeSegment, // Use normalized segment
+                    exchangeSegment: normalizedExchangeSegment,
                     securityId: data.securityId,
                 },
                 data: this.formatMarketData(data),
             };
 
-            this.logger.log(
-                `📤 Broadcasting ${eventName} to ${subscribers.size} client(s) for ${instrumentKey}`,
-            );
-            this.logger.log(
-                `📡 Event name: ${eventName}, ResponseCode: ${data.responseCode}`,
-            );
-
-            // Safely access lastTradedPrice (may not exist for all packet types)
-            const ltp =
-                'lastTradedPrice' in payload.data
-                    ? payload.data.lastTradedPrice
-                    : 'N/A';
-            this.logger.log(
-                `📊 Data payload: LTP=${ltp}, Exchange=${payload.instrument.exchangeSegment} (normalized from ${data.exchangeSegment}), SecurityId=${payload.instrument.securityId}`,
-            );
-            this.logger.log(
-                `📦 Full payload structure: ${JSON.stringify(payload, null, 2)}`,
-            );
-
-            let broadcastCount = 0;
-            this.logger.log(
-                `🔍 Attempting to broadcast to ${subscribers.size} subscriber(s)...`,
-            );
-            
-            // Get sockets map from namespace - this.server is the namespace server
-            // For namespaces, use this.server.sockets (which is a Map of Socket instances)
-            const namespaceSockets = this.server?.sockets;
-            const sockets = namespaceSockets instanceof Map ? namespaceSockets : null;
-            
-            // Log all available sockets for debugging
-            if (sockets) {
-                const allSocketIds = Array.from(sockets.keys());
+            // Log LTP if available
+            if ('lastTradedPrice' in payload.data && payload.data.lastTradedPrice) {
                 this.logger.log(
-                    `📋 All connected sockets in namespace (${allSocketIds.length}): ${allSocketIds.join(', ')}`,
-                );
-            } else {
-                this.logger.warn(
-                    `⚠️ Could not access namespace sockets map`,
+                    `💹 [${instrumentKey}] LTP: ₹${payload.data.lastTradedPrice}`,
                 );
             }
-            this.logger.log(
-                `📋 Subscriber socket IDs: ${Array.from(subscribers).join(', ')}`,
-            );
+
+            // Get sockets map from namespace
+            const namespaceSockets = this.server?.sockets;
+            const sockets = namespaceSockets instanceof Map ? namespaceSockets : null;
             
             // Broadcast to all subscribed clients
             if (subscribers.size > 0) {
                 subscribers.forEach((socketId) => {
-                    this.logger.log(`  🔍 Looking up socket: ${socketId}`);
-                    
-                    // Try to get socket from namespace
                     const socket = sockets ? sockets.get(socketId) : null;
                     
                     if (socket && socket.connected) {
-                        this.logger.log(
-                            `  ✅ Socket found and connected! Emitting ${eventName} to client ${socketId}`,
-                        );
-                        const ltpForLog = 'lastTradedPrice' in payload.data 
-                            ? payload.data.lastTradedPrice 
-                            : 'N/A';
-                        this.logger.log(
-                            `     - LTP: ${ltpForLog}`,
-                        );
-                        this.logger.log(
-                            `     - Instrument: ${payload.instrument.exchangeSegment}:${payload.instrument.securityId}`,
-                        );
-                        
                         try {
-                            // Use server.to() which works correctly with namespaces
                             this.server.to(socketId).emit(eventName, payload);
-                            broadcastCount++;
-                            this.logger.log(
-                                `  ✅ Successfully emitted ${eventName} to client ${socketId}`,
-                            );
                         } catch (emitError: any) {
-                            this.logger.error(
-                                `  ❌ Error emitting to ${socketId}:`,
-                                emitError,
-                            );
+                            // Silent error handling
                         }
                     } else {
-                        // Socket not found or disconnected - clean up stale subscription
-                        this.logger.warn(
-                            `  ✗ Socket not found or disconnected: ${socketId}`,
-                        );
                         subscribers.delete(socketId);
-                        
-                        // Try broadcasting anyway using server.to() (works even if socket not in map)
                         try {
                             this.server.to(socketId).emit(eventName, payload);
-                            this.logger.log(
-                                `  🔄 Tried fallback emission to ${socketId} using server.to()`,
-                            );
-                            broadcastCount++;
                         } catch (fallbackError: any) {
-                            this.logger.error(
-                                `  ❌ Fallback emission also failed:`,
-                                fallbackError,
-                            );
+                            // Silent error handling
                         }
                     }
                 });
             } else {
-                // No subscribers found - broadcast to all clients in namespace as fallback
-                this.logger.warn(
-                    `⚠️ No subscribers found for ${instrumentKey}, broadcasting to all clients in namespace...`,
-                );
+                // Fallback: broadcast to all clients in namespace
                 this.server.emit(eventName, payload);
-                this.logger.log(
-                    `📡 Broadcasted ${eventName} to all clients in namespace`,
-                );
-                broadcastCount = sockets ? sockets.size : 1; // Approximate count
-            }
-
-            this.logger.log(
-                `✅ Successfully broadcasted ${eventName} to ${broadcastCount} client(s)`,
-            );
-            
-            if (broadcastCount === 0) {
-                this.logger.error(
-                    `❌ WARNING: Data received but NO clients received it! Event: ${eventName}, Instrument: ${instrumentKey}`,
-                );
-                const sockets = this.server?.sockets?.sockets;
-                const socketCount = sockets ? sockets.size : 0;
-                this.logger.error(
-                    `   Available sockets: ${socketCount}`,
-                );
-                this.logger.error(
-                    `   Subscriber socket IDs: ${Array.from(subscribers).join(', ')}`,
-                );
-                
-                // Last resort: Broadcast to all clients in namespace
-                this.logger.warn(
-                    `🆘 Last resort: Broadcasting ${eventName} to ALL clients in /market namespace`,
-                );
-                this.server.emit(eventName, payload);
-                this.logger.log(
-                    `📡 Broadcasted to all clients as last resort`,
-                );
             }
         });
-        this.logger.log('✅ DhanHQ market data listener registered');
     }
 
     /**
@@ -619,10 +397,6 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
         if (subscription) {
             subscription.instruments.delete(instrumentKey);
         }
-
-        this.logger.log(
-            `Client ${socketId} unsubscribed from ${instrumentKey}`,
-        );
     }
 
     /**

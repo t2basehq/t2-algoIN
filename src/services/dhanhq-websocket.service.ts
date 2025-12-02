@@ -118,18 +118,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     }
 
     async onModuleInit() {
-        this.logger.log('🚀 DhanHQ WebSocket Service initialized');
-        this.logger.log(
-            `📋 Configuration: URL=${this.wsConfig.url}, Version=${this.wsConfig.version}, AuthType=${this.wsConfig.authType}`,
-        );
-        this.logger.log(
-            `🔑 Credentials: TokenLength=${this.wsConfig.accessToken?.length || 0}, ClientID=${this.wsConfig.clientId ? 'Set' : 'Missing'}`,
-        );
-        this.logger.log(
-            '💡 WebSocket will connect automatically when first subscription is requested',
-        );
-        // Auto-connect on module init (optional - can be removed if manual connection preferred)
-        // await this.connect();
+        // Service initialized - logs removed for cleaner output
     }
 
     async onModuleDestroy() {
@@ -141,7 +130,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      */
     async connect(): Promise<void> {
         if (this.isConnected || this.isConnecting) {
-            this.logger.warn('WebSocket already connected or connecting');
             return;
         }
 
@@ -186,68 +174,21 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         try {
             const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.wsConfig.accessToken}&clientId=${this.wsConfig.clientId}&authType=${this.wsConfig.authType}`;
 
-            this.logger.log(
-                `Connecting to DhanHQ WebSocket: ${this.wsConfig.url}`,
-            );
-            this.logger.debug(
-                `Connection parameters: version=${this.wsConfig.version}, ` +
-                    `clientId=${this.wsConfig.clientId}, ` +
-                    `authType=${this.wsConfig.authType}, ` +
-                    `tokenLength=${this.wsConfig.accessToken?.length || 0}`,
-            );
-
             this.ws = new WebSocket(wsUrl);
 
             this.ws.on('open', () => {
-                this.logger.log('\n✅ WebSocket connected successfully!');
-                this.logger.log('⏳ Waiting for market data...\n');
+                this.logger.log('✅ WebSocket connected');
                 this.isConnected = true;
                 this.isConnecting = false;
-                this.resetReconnectAttempts(); // Reset on successful connection
+                this.resetReconnectAttempts();
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
-
-                // Note: Based on working example, we don't need to send Connect Feed request
-                // The connection is ready for subscriptions immediately
-                this.logger.log(
-                    '📊 Ready to receive market data. Waiting for subscription requests...',
-                );
             });
 
             this.ws.on('message', (data: WebSocket.Data) => {
                 if (!Buffer.isBuffer(data)) {
-                    this.logger.warn(
-                        '⚠️  Received non-binary message:',
-                        typeof data,
-                    );
-                    this.logger.warn('Raw data:', data);
                     return;
                 }
-
-                const buffer = data as Buffer;
-
-                // Log every message received (for debugging) - matching working example
-                this.logger.log(
-                    `\n📨 Message received: ${buffer.length} bytes`,
-                );
-
-                // Show first few bytes for debugging
-                if (buffer.length > 0) {
-                    const preview = Array.from(
-                        buffer.slice(0, Math.min(20, buffer.length)),
-                    )
-                        .map((b) => `0x${b.toString(16).padStart(2, '0')}`)
-                        .join(' ');
-                    this.logger.log(
-                        `   First bytes: ${preview}${buffer.length > 20 ? '...' : ''}`,
-                    );
-                    
-                    // Also log as hex string for easier debugging (for small messages)
-                    if (buffer.length <= 50) {
-                        this.logger.log(`   Full hex: ${buffer.toString('hex')}`);
-                    }
-                }
-
                 this.handleMessage(data);
             });
 
@@ -263,12 +204,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
                     this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
 
-                    this.logger.error(
-                        '⚠️  RATE LIMIT ERROR (429): Too many connection attempts. ' +
-                            'DhanHQ is rate limiting your connection requests. ' +
-                            'Please wait before trying again. ' +
-                            'Will retry after 2 minutes.',
-                    );
+                    this.logger.error('⚠️  Rate limited - waiting 2 minutes');
 
                     // Stop all reconnection attempts
                     this.clearReconnectTimer();
@@ -278,9 +214,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     setTimeout(() => {
                         this.isRateLimited = false;
                         this.rateLimitResetTime = null;
-                        this.logger.log(
-                            'Rate limit period expired. You can try connecting again.',
-                        );
+                    // Rate limit expired
                     }, 120000); // 2 minutes
 
                     this.notifyConnectionStatus(
@@ -292,18 +226,13 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     return; // Don't proceed with normal error handling
                 }
 
-                this.logger.error('\n❌ WebSocket error:', errorMessage);
-                this.logger.error('Error details:', error);
+                this.logger.error('❌ WebSocket error:', errorMessage);
                 this.notifyConnectionStatus('error', error);
                 // Don't reconnect on error - let the close handler handle it
             });
 
             this.ws.on('close', (code: number, reason: Buffer) => {
-                const reasonStr = reason.toString() || 'No reason provided';
-                this.logger.log(
-                    `\n🔌 WebSocket closed: Code ${code}, Reason: ${reasonStr}`,
-                );
-
+                this.logger.log('🔌 WebSocket disconnected');
                 this.isConnected = false;
                 this.isConnecting = false;
                 this.stopPingPong();
@@ -311,33 +240,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
                 // Handle code 1006 (Abnormal Closure) - usually auth failure
                 if (code === 1006) {
-                    this.logger.error(
-                        '❌ Abnormal closure - This usually indicates authentication failure.',
-                    );
-                    this.logger.error(
-                        '   Please check your ACCESS_TOKEN and CLIENT_ID are correct.',
-                    );
-                    // Increment attempts for 1006 errors BEFORE checking
                     this.reconnectAttempts++;
-
-                    if (this.reconnectAttempts === 1) {
-                        // First 1006 - log detailed info
-                        this.logger.error(
-                            `WebSocket closed with code 1006 (Abnormal Closure). ` +
-                                `This usually indicates authentication failure or server rejection. ` +
-                                `Please verify your credentials are correct. ` +
-                                `Token length: ${this.wsConfig.accessToken?.length || 0}, ` +
-                                `Client ID: ${this.wsConfig.clientId || 'missing'}`,
-                        );
-                    }
-
-                    // Stop after 3 attempts with 1006 (likely auth issue)
                     if (this.reconnectAttempts >= 3) {
-                        this.logger.error(
-                            `❌ STOPPING reconnection attempts after ${this.reconnectAttempts} failures. ` +
-                                `Connection keeps closing with code 1006 (likely authentication failure). ` +
-                                `Please check your DhanHQ credentials and token validity.`,
-                        );
+                        this.logger.error('❌ Authentication failed - stopping reconnection');
                         this.clearReconnectTimer();
                         this.notifyConnectionStatus(
                             'error',
@@ -345,16 +250,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                                 'Authentication failed - connection rejected by server after 3 attempts',
                             ),
                         );
-                        return; // Don't reconnect - STOP HERE
+                        return;
                     }
-
-                    // Continue with reconnection for first 2 attempts
-                    this.logger.warn(
-                        `Attempt ${this.reconnectAttempts}/3: Will retry connection in ${this.reconnectDelay * this.reconnectAttempts}ms...`,
-                    );
-                    // Call handleReconnect but tell it not to increment again
-                    this.handleReconnect(false); // false = don't increment, already done
-                    return; // Return early for 1006 errors
+                    this.handleReconnect(false);
+                    return;
                 }
 
                 // For other close codes, use normal reconnection logic
@@ -363,15 +262,13 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
             // Handle ping from server (keep connection alive)
             this.ws.on('ping', () => {
-                this.logger.log('🏓 Ping received from server');
                 // WebSocket library automatically sends pong
             });
 
             this.ws.on('pong', () => {
-                this.logger.log('🏓 Pong sent to server');
+                // Ping-pong handled automatically
             });
         } catch (error) {
-            this.logger.error('Failed to create WebSocket connection:', error);
             this.isConnecting = false;
             this.notifyConnectionStatus('error', error as Error);
             throw error;
@@ -390,7 +287,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 };
                 this.send(JSON.stringify(disconnectRequest));
             } catch (error) {
-                this.logger.error('Error sending disconnect request:', error);
+                // Silent error handling
             }
 
             this.ws.close();
@@ -400,7 +297,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.isConnected = false;
         this.stopPingPong();
         this.clearReconnectTimer();
-        this.logger.log('WebSocket disconnected');
     }
 
     /**
@@ -416,10 +312,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             throw new Error('WebSocket not connected. Call connect() first.');
         }
 
-        this.logger.log(
-            `🔔 Subscribing to ${instruments.length} instrument(s) with RequestCode: ${requestCode}`,
-        );
-
         // Split into batches of 100 (DhanHQ limit)
         const batchSize = 100;
         for (let i = 0; i < instruments.length; i += batchSize) {
@@ -428,7 +320,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             // Convert SecurityId to string (as per working example - DhanHQ expects string)
             const instrumentListForRequest = batch.map((inst) => ({
                 ExchangeSegment: inst.ExchangeSegment,
-                SecurityId: String(inst.SecurityId), // Convert to string as per working example
+                SecurityId: String(inst.SecurityId),
             }));
 
             const subscribeRequest = {
@@ -442,39 +334,15 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
                 this.subscribedInstruments.add(key);
                 this.logger.log(
-                    `  ✓ Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
+                    `🔔 Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
                 );
             });
 
-            this.logger.log(
-                `\n📤 Sending subscription request:`,
-                JSON.stringify(subscribeRequest, null, 2),
-            );
-
             this.send(JSON.stringify(subscribeRequest));
-            this.logger.log('✅ Subscription request sent!');
-            this.logger.log(
-                `✅ Subscription request sent for ${batch.length} instruments (batch ${Math.floor(i / batchSize) + 1})`,
-            );
-            this.logger.log(
-                `⏰ Waiting for market data... (Market must be open: NSE 9:15 AM - 3:30 PM IST)`,
-            );
         }
 
-        // Log summary of all subscribed instruments
         this.logger.log(
-            `📊 Total subscribed instruments: ${this.subscribedInstruments.size}`,
-        );
-        this.logger.log(
-            `📋 Subscribed instruments: ${Array.from(this.subscribedInstruments).join(', ')}`,
-        );
-        this.logger.log(`⏰ Waiting for market data from DhanHQ...`);
-        this.logger.warn(
-            `⚠️  NOTE: Market data will only arrive if:` +
-                `\n   1. Market is open (NSE: 9:15 AM - 3:30 PM IST)` +
-                `\n   2. SecurityId is correct and instrument exists` +
-                `\n   3. Instrument is actively trading` +
-                `\n   4. DhanHQ is sending data for this instrument`,
+            `✅ Subscribed to ${this.subscribedInstruments.size} instrument(s)`,
         );
     }
 
@@ -540,70 +408,34 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         const buffer = data as Buffer;
 
         if (buffer.length < 8) {
-            this.logger.warn(`⚠️  Message too short: ${buffer.length} bytes`);
-            this.logger.log('   Buffer content:', buffer.toString('hex'));
             return;
         }
 
         const responseCode = buffer.readUInt8(0);
 
-        this.logger.log(
-            `📦 Processing message - Response Code: ${responseCode}, Size: ${buffer.length} bytes`,
-        );
-
         try {
             switch (responseCode) {
-                case FeedResponseCode.TICKER: // 2
-                    this.logger.log('   → Parsing as TICKER packet');
+                case FeedResponseCode.TICKER:
                     this.parseTickerPacket(buffer);
                     break;
-                case FeedResponseCode.QUOTE: // 4
-                    this.logger.log('   → Parsing as QUOTE packet');
+                case FeedResponseCode.QUOTE:
                     this.parseQuotePacket(buffer);
                     break;
-                case FeedResponseCode.OI_DATA: // 5
-                    this.logger.log('   → Parsing as OI DATA packet');
+                case FeedResponseCode.OI_DATA:
                     this.parseOIDataPacket(buffer);
                     break;
-                case FeedResponseCode.PREV_CLOSE: // 6
-                    this.logger.log('   → Parsing as PREVIOUS CLOSE packet');
+                case FeedResponseCode.PREV_CLOSE:
                     this.parsePrevClosePacket(buffer);
                     break;
-                case FeedResponseCode.FULL: // 8
-                    this.logger.log(
-                        '   → FULL PACKET received (parsing basic info)',
-                    );
+                case FeedResponseCode.FULL:
                     this.parseFullPacket(buffer);
                     break;
-                case FeedResponseCode.DISCONNECT: // 50
-                    this.logger.log('   → Parsing as DISCONNECT packet');
+                case FeedResponseCode.DISCONNECT:
                     this.parseDisconnectPacket(buffer);
                     break;
-                default:
-                    this.logger.warn(
-                        `⚠️  Unknown response code: ${responseCode}`,
-                    );
-                    this.logger.log(
-                        '   Raw buffer (hex):',
-                        buffer.toString('hex'),
-                    );
-                    this.logger.log(
-                        '   Raw buffer (first 20 bytes):',
-                        Array.from(buffer.slice(0, 20))
-                            .map((b) => `0x${b.toString(16).padStart(2, '0')}`)
-                            .join(' '),
-                    );
-            }
-            
-            // Log that we processed a market data packet
-            if ([FeedResponseCode.TICKER, FeedResponseCode.QUOTE, FeedResponseCode.FULL].includes(responseCode)) {
-                this.logger.log(`✅ Market data packet processed (ResponseCode: ${responseCode})`);
             }
         } catch (error: any) {
-            this.logger.error('❌ Error parsing message:', error.message);
-            this.logger.error('   Response Code:', responseCode);
-            this.logger.error('   Buffer length:', buffer.length);
-            this.logger.error('   Buffer (hex):', buffer.toString('hex'));
+            // Silent error handling
         }
     }
 
@@ -642,10 +474,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             exchangeSegmentMap[exchangeSegmentByte] ||
             `UNKNOWN_${exchangeSegmentByte}`;
 
-        this.logger.log(
-            `📋 Parsed header: ResponseCode=${responseCode}, ExchangeSegmentByte=${exchangeSegmentByte} (${exchangeSegment}), SecurityId=${securityId}, MessageLength=${messageLength}`,
-        );
-
         return {
             responseCode,
             messageLength,
@@ -672,24 +500,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             lastTradeTime,
         };
 
-        // Pretty print matching working example format
-        this.logger.log('\n' + '='.repeat(60));
-        this.logger.log('📊 TICKER DATA RECEIVED');
-        this.logger.log('='.repeat(60));
-        this.logger.log(`Security ID: ${tickerData.securityId}`);
-        this.logger.log(`Exchange: ${tickerData.exchangeSegment}`);
-        this.logger.log(`Last Traded Price: ₹${tickerData.lastTradedPrice}`);
+        // Log LTP only
         this.logger.log(
-            `Last Trade Time: ${this.formatISTTime(lastTradeTime)} (IST)`,
+            `💹 [${tickerData.exchangeSegment}:${tickerData.securityId}] LTP: ₹${tickerData.lastTradedPrice}`,
         );
-        this.logger.log(`Received at: ${this.getCurrentISTTime()} (IST)`);
-        this.logger.log('='.repeat(60));
-        
-        // Compact readable summary
-        this.logger.log(
-            `💹 [${tickerData.exchangeSegment}:${tickerData.securityId}] LTP: ₹${tickerData.lastTradedPrice} | Time: ${this.formatISTTime(lastTradeTime)}`,
-        );
-        this.logger.log('='.repeat(60) + '\n');
 
         this.notifyMarketData(tickerData);
     }
@@ -728,36 +542,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             dayLow: parseFloat(dayLow.toFixed(2)),
         };
 
-        // Pretty print matching working example format
-        this.logger.log('\n' + '='.repeat(60));
-        this.logger.log('📈 QUOTE DATA RECEIVED');
-        this.logger.log('='.repeat(60));
+        // Log LTP only
         this.logger.log(
-            `Security ID: ${quoteData.securityId} | Exchange: ${quoteData.exchangeSegment}`,
+            `💹 [${quoteData.exchangeSegment}:${quoteData.securityId}] LTP: ₹${quoteData.lastTradedPrice}`,
         );
-        this.logger.log(
-            `Last Traded Price: ₹${quoteData.lastTradedPrice} | Qty: ${quoteData.lastTradedQuantity}`,
-        );
-        this.logger.log(
-            `Average Price: ₹${quoteData.averageTradePrice} | Volume: ${quoteData.volume.toLocaleString()}`,
-        );
-        this.logger.log(
-            `Buy Qty: ${quoteData.totalBuyQuantity.toLocaleString()} | Sell Qty: ${quoteData.totalSellQuantity.toLocaleString()}`,
-        );
-        this.logger.log(
-            `Day: Open ₹${quoteData.dayOpen} | High ₹${quoteData.dayHigh} | Low ₹${quoteData.dayLow} | Close ₹${quoteData.dayClose}`,
-        );
-        this.logger.log(
-            `Last Trade Time: ${this.formatISTTime(quoteData.lastTradeTime)} (IST)`,
-        );
-        this.logger.log(`Received at: ${this.getCurrentISTTime()} (IST)`);
-        this.logger.log('='.repeat(60));
-        
-        // Compact readable summary
-        this.logger.log(
-            `💹 [${quoteData.exchangeSegment}:${quoteData.securityId}] LTP: ₹${quoteData.lastTradedPrice} | Vol: ${quoteData.volume.toLocaleString()} | High: ₹${quoteData.dayHigh} | Low: ₹${quoteData.dayLow} | Change: ${((quoteData.lastTradedPrice - quoteData.dayClose) / quoteData.dayClose * 100).toFixed(2)}%`,
-        );
-        this.logger.log('='.repeat(60) + '\n');
 
         this.notifyMarketData(quoteData);
     }
@@ -818,36 +606,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             marketDepth,
         };
 
-        // Pretty print matching working example format
-        this.logger.log('\n' + '='.repeat(60));
-        this.logger.log('📊 FULL PACKET DATA');
-        this.logger.log('='.repeat(60));
+        // Log LTP only
         this.logger.log(
-            `Security ID: ${fullData.securityId} | Exchange: ${fullData.exchangeSegment}`,
+            `💹 [${fullData.exchangeSegment}:${fullData.securityId}] LTP: ₹${fullData.lastTradedPrice.toFixed(2)}`,
         );
-        this.logger.log(
-            `Last Traded Price: ₹${fullData.lastTradedPrice.toFixed(2)} | Qty: ${fullData.lastTradedQuantity}`,
-        );
-        this.logger.log(
-            `Volume: ${fullData.volume.toLocaleString()} | OI: ${fullData.openInterest.toLocaleString()}`,
-        );
-        this.logger.log(
-            `Day: Open ₹${fullData.dayOpen.toFixed(2)} | High ₹${fullData.dayHigh.toFixed(2)} | Low ₹${fullData.dayLow.toFixed(2)} | Close ₹${fullData.dayClose.toFixed(2)}`,
-        );
-        this.logger.log(
-            `Market Depth Levels: ${marketDepth.length} (showing basic info only)`,
-        );
-        this.logger.log(`Received at: ${this.getCurrentISTTime()} (IST)`);
-        this.logger.log('='.repeat(60));
-        
-        // Compact readable summary
-        const changePercent = fullData.dayClose > 0 
-            ? ((fullData.lastTradedPrice - fullData.dayClose) / fullData.dayClose * 100).toFixed(2)
-            : '0.00';
-        this.logger.log(
-            `💹 [${fullData.exchangeSegment}:${fullData.securityId}] LTP: ₹${fullData.lastTradedPrice.toFixed(2)} | Vol: ${fullData.volume.toLocaleString()} | OI: ${fullData.openInterest.toLocaleString()} | High: ₹${fullData.dayHigh.toFixed(2)} | Low: ₹${fullData.dayLow.toFixed(2)} | Change: ${changePercent}%`,
-        );
-        this.logger.log('='.repeat(60) + '\n');
 
         this.notifyMarketData(fullData);
     }
@@ -868,26 +630,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             prevOI,
         };
 
-        // Pretty print matching working example format
-        this.logger.log('\n' + '='.repeat(60));
-        this.logger.log('📅 PREVIOUS CLOSE DATA');
-        this.logger.log('='.repeat(60));
-        this.logger.log(
-            `Security ID: ${prevCloseData.securityId} | Exchange: ${prevCloseData.exchangeSegment}`,
-        );
-        this.logger.log(`Previous Close: ₹${prevCloseData.prevClose}`);
-        this.logger.log(
-            `Previous Open Interest: ${prevCloseData.prevOI.toLocaleString()}`,
-        );
-        this.logger.log(`Received at: ${this.getCurrentISTTime()} (IST)`);
-        this.logger.log('='.repeat(60));
-        
-        // Compact readable summary
-        this.logger.log(
-            `📅 [${prevCloseData.exchangeSegment}:${prevCloseData.securityId}] Prev Close: ₹${prevCloseData.prevClose} | Prev OI: ${prevCloseData.prevOI.toLocaleString()}`,
-        );
-        this.logger.log('='.repeat(60) + '\n');
-
         this.notifyMarketData(prevCloseData);
     }
 
@@ -905,25 +647,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             openInterest,
         };
 
-        // Pretty print matching working example format
-        this.logger.log('\n' + '='.repeat(60));
-        this.logger.log('📊 OPEN INTEREST DATA');
-        this.logger.log('='.repeat(60));
-        this.logger.log(
-            `Security ID: ${oiData.securityId} | Exchange: ${oiData.exchangeSegment}`,
-        );
-        this.logger.log(
-            `Open Interest: ${oiData.openInterest.toLocaleString()}`,
-        );
-        this.logger.log(`Received at: ${this.getCurrentISTTime()} (IST)`);
-        this.logger.log('='.repeat(60));
-        
-        // Compact readable summary
-        this.logger.log(
-            `📊 [${oiData.exchangeSegment}:${oiData.securityId}] Open Interest: ${oiData.openInterest.toLocaleString()}`,
-        );
-        this.logger.log('='.repeat(60) + '\n');
-
         this.notifyMarketData(oiData);
     }
 
@@ -939,9 +662,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             disconnectCode,
         };
 
-        // Pretty print matching working example format
-        this.logger.log('🔌 DISCONNECT PACKET:');
-        this.logger.log(JSON.stringify(disconnectData, null, 2));
         this.notifyMarketData(disconnectData as any);
     }
 
@@ -956,22 +676,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             | PrevClosePacketDto
             | OIDataPacketDto,
     ): void {
-        // Log the complete data object for debugging
-        this.logger.log(
-            `🔄 Broadcasting market data to ${this.marketDataCallbacks.size} callback(s)`,
-        );
-        this.logger.log(
-            `📊 Data: ResponseCode=${data.responseCode}, ExchangeSegment=${data.exchangeSegment}, SecurityId=${data.securityId}`,
-        );
-        if ('lastTradedPrice' in data) {
-            this.logger.log(`💰 LTP: ${data.lastTradedPrice}`);
-        }
-
         this.marketDataCallbacks.forEach((callback) => {
             try {
                 callback(data);
             } catch (error) {
-                this.logger.error('Error in market data callback:', error);
+                // Silent error handling
             }
         });
     }
@@ -997,8 +706,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      */
     private startPingPong(): void {
         // WebSocket library handles pong automatically
-        // Just log that we're ready to receive pings
-        this.logger.debug('Ping-pong mechanism active');
     }
 
     /**
@@ -1015,9 +722,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private handleReconnect(shouldIncrement: boolean = true): void {
         // Don't reconnect if we've hit max attempts
         if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-            this.logger.error(
-                `Max reconnection attempts (${this.maxReconnectAttempts}) reached. Stopping.`,
-            );
             return;
         }
 
@@ -1033,13 +737,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         const baseDelay = 10000; // 10 seconds minimum
         const delay = baseDelay * this.reconnectAttempts; // 10s, 20s, 30s...
 
-        this.logger.log(
-            `Attempting to reconnect in ${delay / 1000}s (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`,
-        );
+        // Reconnection in progress
 
         this.reconnectTimer = setTimeout(() => {
-            this.connect().catch((error) => {
-                this.logger.error('Reconnection failed:', error);
+            this.connect().catch(() => {
+                // Silent error handling
             });
         }, delay);
     }

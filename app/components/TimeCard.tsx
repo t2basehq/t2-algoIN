@@ -1,10 +1,20 @@
 'use client';
 
+import { useState, useEffect } from 'react';
+
 interface TimeCardProps {
   currentTime: string;
 }
 
 export default function TimeCard({ currentTime }: TimeCardProps) {
+  const [isMounted, setIsMounted] = useState(false);
+  const [displayTime, setDisplayTime] = useState('--:--:--');
+
+  useEffect(() => {
+    setIsMounted(true);
+    setDisplayTime(currentTime);
+  }, [currentTime]);
+
   return (
     <div className="card time-card">
       <div className="card-header">
@@ -13,7 +23,7 @@ export default function TimeCard({ currentTime }: TimeCardProps) {
       </div>
       <div className="card-content">
         <div className="time-display">
-          <div className="time-value">{currentTime}</div>
+          <div className="time-value">{isMounted ? displayTime : '--:--:--'}</div>
           <div className="time-label">IST (Indian Standard Time)</div>
         </div>
       </div>

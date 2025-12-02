@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
@@ -32,8 +32,15 @@ export function useMarketData() {
   const [isConnected, setIsConnected] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connecting');
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const addActivity = useCallback((message: string, type: Activity['type'] = 'info') => {
+    if (typeof window === 'undefined') return; // Skip on server
+    
     const now = new Date();
     const timeString = now.toLocaleTimeString('en-IN', {
       hour: '2-digit',
@@ -110,6 +117,9 @@ export function useMarketData() {
   }, []);
 
   useEffect(() => {
+    // Only run on client side
+    if (typeof window === 'undefined') return;
+
     // Initial load
     Promise.all([checkStatus(), updateMarketTime()]).then(() => {
       addActivity('System initialized and connected', 'success');
@@ -136,16 +146,16 @@ export function useMarketData() {
     };
   }, [checkStatus, updateMarketTime, addActivity]);
 
-  const formatTime = (dateString: string | null): string => {
-    if (!dateString) return '--:--:--';
-    const date = new Date(dateString);
+  const currentTime = useMemo(() => {
+    if (!marketTime?.istTime || !isMounted) return '--:--:--';
+    const date = new Date(marketTime.istTime);
     return date.toLocaleTimeString('en-IN', {
       hour12: false,
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
     });
-  };
+  }, [marketTime?.istTime, isMounted]);
 
   return {
     marketStatus,
@@ -153,7 +163,7 @@ export function useMarketData() {
     isConnected,
     connectionStatus,
     activities,
-    currentTime: formatTime(marketTime?.istTime || null),
+    currentTime,
     isMarketOpen: marketTime?.isMarketOpen || false,
   };
 }

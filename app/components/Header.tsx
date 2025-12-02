@@ -18,6 +18,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
     const [primaryInstrument, setPrimaryInstrument] =
         useState<PrimaryInstrument | null>(null);
     const [isLoadingInstrument, setIsLoadingInstrument] = useState(true);
+    const [isSubscriptionEnabled, setIsSubscriptionEnabled] = useState(true); // Default: enabled
 
     // Fetch primary instrument from backend (single source of truth)
     useEffect(() => {
@@ -50,17 +51,46 @@ export default function Header({ connectionStatus }: HeaderProps) {
 
     // Real-time market data from DhanHQ
     // Uses primary instrument from backend API
+    // Default: autoSubscribe is true (enabled by default) - but we control it via toggle
     const {
         marketData,
         isConnected: isMarketDataConnected,
         isSubscribed,
         connectionStatus: marketConnectionStatus,
+        subscribe,
+        unsubscribe,
     } = useDhanMarketData({
         symbol: primaryInstrument?.symbol,
         autoConnect: !!primaryInstrument?.symbol,
-        autoSubscribe: !!primaryInstrument?.symbol,
+        autoSubscribe: isSubscriptionEnabled && !!primaryInstrument?.symbol, // Only auto-subscribe if toggle is enabled
         requestCode: 15, // 15=Subscribe Ticker, 17=Subscribe Quote, 21=Subscribe Full, 23=Subscribe Market Depth
     });
+
+    // Handle subscription toggle - subscribe/unsubscribe based on toggle state
+    useEffect(() => {
+        if (!primaryInstrument?.symbol || !isMarketDataConnected) return;
+
+        // Small delay to ensure connection is fully established
+        const timeoutId = setTimeout(() => {
+            if (isSubscriptionEnabled) {
+                // Toggle is ON - ensure we're subscribed
+                if (!isSubscribed) {
+                    subscribe();
+                }
+            } else {
+                // Toggle is OFF - ensure we're unsubscribed
+                if (isSubscribed) {
+                    unsubscribe();
+                }
+            }
+        }, 100);
+
+        return () => clearTimeout(timeoutId);
+    }, [isSubscriptionEnabled, isMarketDataConnected, isSubscribed, primaryInstrument?.symbol, subscribe, unsubscribe]);
+
+    const handleToggleSubscription = () => {
+        setIsSubscriptionEnabled((prev) => !prev);
+    };
 
     // Log market data updates
     useEffect(() => {
@@ -159,11 +189,22 @@ export default function Header({ connectionStatus }: HeaderProps) {
             </div>
             <div className="header-right">
                 <div className="nifty-indicator">
-                    <span className="nifty-label">
-                        {isLoadingInstrument
-                            ? 'Loading...'
-                            : primaryInstrument?.name || 'NIFTY'}
-                    </span>
+                    <div className="nifty-header-row">
+                        <span className="nifty-label">
+                            {isLoadingInstrument
+                                ? 'Loading...'
+                                : primaryInstrument?.name || 'NIFTY'}
+                        </span>
+                        <label className="subscription-toggle">
+                            <input
+                                type="checkbox"
+                                checked={isSubscriptionEnabled}
+                                onChange={handleToggleSubscription}
+                                disabled={!isMarketDataConnected}
+                            />
+                            <span className="toggle-slider"></span>
+                        </label>
+                    </div>
                     <div className="nifty-value-container">
                         <span
                             className={`nifty-value ${
@@ -176,6 +217,8 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         >
                             {!isMarketDataConnected
                                 ? 'Connecting...'
+                                : !isSubscriptionEnabled
+                                  ? 'Paused'
                                 : !isSubscribed
                                   ? 'Subscribing...'
                                   : marketData?.data?.lastTradedPrice !== undefined && 
@@ -203,7 +246,12 @@ export default function Header({ connectionStatus }: HeaderProps) {
                             (Connecting...)
                         </span>
                     )}
-                    {isMarketDataConnected && !isSubscribed && (
+                    {isMarketDataConnected && !isSubscriptionEnabled && (
+                        <span className="market-data-status">
+                            (Subscription Paused)
+                        </span>
+                    )}
+                    {isMarketDataConnected && isSubscriptionEnabled && !isSubscribed && (
                         <span className="market-data-status">
                             (Subscribing...)
                         </span>
