@@ -42,3 +42,11 @@ export interface UserSettings {
   updated_at?: string;
 }
 
+export interface Profile {
+  id: string; // UUID, references auth.users(id)
+  dhan_access_token?: string;
+  dhan_client_id?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+

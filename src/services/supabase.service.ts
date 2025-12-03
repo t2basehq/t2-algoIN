@@ -10,7 +10,9 @@ import {
   TradingLog,
   SystemEvent,
   UserSettings,
+  Profile,
 } from '../common/types/database.types.js';
+import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 
 @Injectable()
 export class SupabaseService implements OnModuleInit {
@@ -51,16 +53,28 @@ export class SupabaseService implements OnModuleInit {
    */
   private async testConnection() {
     try {
-      const { error } = await this.client.from('system_events').select('count').limit(1);
-      if (error && error.code !== 'PGRST116') {
-        // PGRST116 means table doesn't exist, which is okay for first setup
-        this.logger.warn('Supabase connection test failed:', (error as any).message || String(error));
-      } else {
-        this.isConnected = true;
-        this.logger.log('Supabase connection established');
+      // Try a simple query to test connection
+      // We'll try profiles table first, then fallback to system_events
+      const { error: profilesError } = await this.client.from('profiles').select('count').limit(1);
+      if (profilesError && profilesError.code !== 'PGRST116' && profilesError.code !== '42P01') {
+        // PGRST116/P42P01 means table doesn't exist, which is okay for first setup
+        // Try system_events as fallback
+        const { error: eventsError } = await this.client.from('system_events').select('count').limit(1);
+        if (eventsError && eventsError.code !== 'PGRST116' && eventsError.code !== '42P01') {
+          this.logger.warn('Supabase connection test failed:', (eventsError as any).message || String(eventsError));
+          return;
+        }
       }
+      // If we get here, connection is working (even if tables don't exist yet)
+      this.isConnected = true;
+      this.logger.log('Supabase connection established');
     } catch (error) {
       this.logger.warn('Supabase connection test error:', error instanceof Error ? error.message : String(error));
+      // Still mark as connected if client exists - let actual queries fail if there's a real issue
+      if (this.client) {
+        this.isConnected = true;
+        this.logger.log('Supabase client available (connection test had warning)');
+      }
     }
   }
 
@@ -75,7 +89,9 @@ export class SupabaseService implements OnModuleInit {
    * Check if database is connected
    */
   isDatabaseConnected(): boolean {
-    return this.isConnected && !!this.client;
+    // If client exists, we consider it connected
+    // The actual queries will fail if there's a real connection issue
+    return !!this.client;
   }
 
   /**
@@ -331,6 +347,256 @@ export class SupabaseService implements OnModuleInit {
       }
     } catch (error) {
       this.logger.error('Error setting user setting:', error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  /**
+   * Get user profile by user ID
+   * Decrypts sensitive fields (dhan_access_token) before returning
+   */
+  async getProfile(userId: string): Promise<Profile | null> {
+    if (!this.isDatabaseConnected()) {
+      return null;
+    }
+
+    try {
+      const { data, error } = await this.client
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (error) {
+        if (error.code === 'PGRST116') {
+          // Not found, return null
+          return null;
+        }
+        this.logger.error('Failed to get profile:', (error as any).message || String(error));
+        return null;
+      }
+
+      if (!data) {
+        return null;
+      }
+
+      // Decrypt sensitive fields
+      const decryptedProfile: Profile = {
+        ...data,
+        dhan_access_token: data.dhan_access_token
+          ? await decrypt(data.dhan_access_token).catch((err) => {
+              this.logger.warn('Failed to decrypt access token, returning empty:', err);
+              return '';
+            })
+          : undefined,
+        // Client ID doesn't need encryption (less sensitive)
+        dhan_client_id: data.dhan_client_id,
+      };
+
+      return decryptedProfile;
+    } catch (error) {
+      this.logger.error('Error getting profile:', error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  /**
+   * Create or update user profile
+   * Encrypts sensitive fields (dhan_access_token) before saving
+   */
+  async upsertProfile(
+    userId: string,
+    profileData: {
+      dhan_access_token?: string;
+      dhan_client_id?: string;
+    },
+  ): Promise<Profile | null> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return null;
+    }
+
+    try {
+      // Prepare data for database (encrypt sensitive fields)
+      const dbData: any = {
+        id: userId,
+        updated_at: new Date().toISOString(),
+      };
+
+      // Encrypt access token if provided
+      if (profileData.dhan_access_token !== undefined) {
+        try {
+          if (profileData.dhan_access_token) {
+            dbData.dhan_access_token = await encrypt(profileData.dhan_access_token);
+            this.logger.debug('Access token encrypted successfully for upsert');
+          } else {
+            dbData.dhan_access_token = null;
+          }
+        } catch (encryptError) {
+          this.logger.error('Encryption error in upsert:', encryptError);
+          throw new Error('Failed to encrypt access token');
+        }
+      }
+
+      // Client ID doesn't need encryption (less sensitive)
+      if (profileData.dhan_client_id !== undefined) {
+        dbData.dhan_client_id = profileData.dhan_client_id || null;
+      }
+
+      // Set created_at if this is a new profile
+      const { data: existing, error: existingError } = await this.client
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .single();
+
+      // If profile doesn't exist, set created_at
+      if (existingError && existingError.code === 'PGRST116') {
+        dbData.created_at = new Date().toISOString();
+      } else if (!existing) {
+        dbData.created_at = new Date().toISOString();
+      }
+
+      const { data, error } = await this.client
+        .from('profiles')
+        .upsert(dbData, {
+          onConflict: 'id',
+        })
+        .select()
+        .single();
+
+      if (error) {
+        this.logger.error('Failed to upsert profile:', {
+          error: (error as any).message || String(error),
+          code: (error as any).code,
+          details: (error as any).details,
+          hint: (error as any).hint,
+        });
+        return null;
+      }
+
+      if (!data) {
+        this.logger.error('Upsert succeeded but no data returned');
+        return null;
+      }
+
+      // Return decrypted profile
+      const decryptedProfile = await this.getProfile(userId);
+      if (!decryptedProfile) {
+        this.logger.error('Failed to retrieve profile after upsert');
+      }
+      return decryptedProfile;
+    } catch (error) {
+      this.logger.error('Error upserting profile:', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Update user profile
+   * Encrypts sensitive fields (dhan_access_token) before saving
+   */
+  async updateProfile(
+    userId: string,
+    profileData: {
+      dhan_access_token?: string;
+      dhan_client_id?: string;
+    },
+  ): Promise<Profile | null> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return null;
+    }
+
+    try {
+      // First check if profile exists (without decryption for efficiency)
+      const { data: existing, error: checkError } = await this.client
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .single();
+
+      // If profile doesn't exist, create it
+      if (checkError && checkError.code === 'PGRST116') {
+        this.logger.log(`Profile not found for user ${userId}, creating new profile`);
+        return await this.upsertProfile(userId, profileData);
+      }
+
+      if (checkError) {
+        this.logger.error('Error checking profile existence:', (checkError as any).message || String(checkError));
+        // Continue anyway - might be a different error
+      }
+
+      // Prepare update data (encrypt sensitive fields)
+      const updateData: any = {
+        updated_at: new Date().toISOString(),
+      };
+
+      // Encrypt access token if provided
+      if (profileData.dhan_access_token !== undefined) {
+        try {
+          if (profileData.dhan_access_token) {
+            updateData.dhan_access_token = await encrypt(profileData.dhan_access_token);
+            this.logger.debug('Access token encrypted successfully');
+          } else {
+            updateData.dhan_access_token = null;
+          }
+        } catch (encryptError) {
+          this.logger.error('Encryption error:', encryptError);
+          throw new Error('Failed to encrypt access token');
+        }
+      }
+
+      // Client ID doesn't need encryption (less sensitive)
+      if (profileData.dhan_client_id !== undefined) {
+        updateData.dhan_client_id = profileData.dhan_client_id || null;
+      }
+
+      // Check if there's anything to update
+      if (Object.keys(updateData).length === 1 && updateData.updated_at) {
+        this.logger.warn('No fields to update, only updated_at');
+        // Still update to refresh timestamp, but return existing profile
+        return await this.getProfile(userId);
+      }
+
+      // Update existing profile
+      const { data: updatedData, error: updateError } = await this.client
+        .from('profiles')
+        .update(updateData)
+        .eq('id', userId)
+        .select()
+        .single();
+
+      if (updateError) {
+        this.logger.error('Failed to update profile:', {
+          error: (updateError as any).message || String(updateError),
+          code: (updateError as any).code,
+          details: (updateError as any).details,
+          hint: (updateError as any).hint,
+        });
+        return null;
+      }
+
+      if (!updatedData) {
+        this.logger.error('Update succeeded but no data returned');
+        // Try to fetch the profile anyway
+        return await this.getProfile(userId);
+      }
+
+      // Return decrypted profile
+      const decryptedProfile = await this.getProfile(userId);
+      if (!decryptedProfile) {
+        this.logger.error('Failed to retrieve updated profile after decryption');
+      }
+      return decryptedProfile;
+    } catch (error) {
+      this.logger.error('Error updating profile:', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       return null;
     }
   }

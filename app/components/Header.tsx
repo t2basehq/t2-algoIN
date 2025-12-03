@@ -4,8 +4,9 @@ import { useDhanMarketData } from '../hooks/useDhanMarketData';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useMarketData } from '../hooks/useMarketData';
+import { useAuth } from '../contexts/AuthContext';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 interface HeaderProps {
     connectionStatus: 'connected' | 'disconnected' | 'connecting';
@@ -23,8 +24,12 @@ export default function Header({ connectionStatus }: HeaderProps) {
         useState<PrimaryInstrument | null>(null);
     const [isLoadingInstrument, setIsLoadingInstrument] = useState(true);
     const [isSubscriptionEnabled, setIsSubscriptionEnabled] = useState(true); // Default: enabled
+    const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
     const { isKilled, isMounted: isKillSwitchMounted, openKillConfirm, openRestartConfirm } = useKillSwitch();
     const { isMarketOpen } = useMarketData();
+    const { user, isAuthenticated, signOut } = useAuth();
+    const router = useRouter();
+    const pathname = usePathname();
 
     // Fetch primary instrument from backend (single source of truth)
     useEffect(() => {
@@ -160,7 +165,54 @@ export default function Header({ connectionStatus }: HeaderProps) {
     const crudeoilPrice = useMemo(() => marketData?.data?.lastTradedPrice, [marketData?.data?.lastTradedPrice]);
     const isPriceLoading = useMemo(() => !marketData && isMarketDataConnected && isSubscribed, [marketData, isMarketDataConnected, isSubscribed]);
     const formattedPrice = useMemo(() => formatPrice(crudeoilPrice), [crudeoilPrice, formatPrice]);
-    const pathname = usePathname();
+
+    const handleSignOut = async () => {
+        try {
+            await signOut();
+            router.push('/login');
+        } catch (error) {
+            console.error('Error signing out:', error);
+        }
+    };
+
+    const getAvatarUrl = () => {
+        if (!user) return null;
+        
+        // Check multiple possible locations for avatar URL (Google OAuth stores it in different places)
+        const avatarUrl = 
+            user.user_metadata?.avatar_url ||
+            user.user_metadata?.picture ||
+            user.user_metadata?.avatar ||
+            user.identities?.[0]?.identity_data?.avatar_url ||
+            user.identities?.[0]?.identity_data?.picture ||
+            null;
+        
+        // Debug: Log user object structure if avatar not found (only in development)
+        if (!avatarUrl && process.env.NODE_ENV === 'development') {
+            console.log('[Header] User object:', {
+                hasUser: !!user,
+                userMetadata: user.user_metadata,
+                identities: user.identities,
+            });
+        }
+        
+        return avatarUrl;
+    };
+
+    const getUserInitials = () => {
+        if (!user) return '?';
+        const email = user.email || '';
+        const name = user.user_metadata?.full_name || user.user_metadata?.name || email;
+        if (name.includes(' ')) {
+            return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+        }
+        return name[0]?.toUpperCase() || '?';
+    };
+
+    const getUserDisplayName = () => {
+        if (!user) return 'User';
+        return user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'User';
+    };
 
     return (
         <header>
@@ -290,24 +342,114 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                     </svg>
                 </Link>
-                <Link 
-                    href="/profile" 
-                    className={`profile-icon-button ${pathname === '/profile' ? 'active' : ''}`}
-                >
-                    <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                {isAuthenticated ? (
+                    <div 
+                        className="user-menu"
+                        onMouseEnter={() => setIsUserMenuOpen(true)}
+                        onMouseLeave={() => setIsUserMenuOpen(false)}
                     >
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                        <circle cx="12" cy="7" r="4"></circle>
-                    </svg>
-                </Link>
+                        <Link 
+                            href="/profile" 
+                            className={`profile-icon-button ${pathname === '/profile' ? 'active' : ''}`}
+                            title={getUserDisplayName()}
+                        >
+                            <div className="user-avatar">
+                                {getAvatarUrl() ? (
+                                    <img 
+                                        src={getAvatarUrl()!} 
+                                        alt={getUserDisplayName()}
+                                        className="user-avatar-img"
+                                        onError={(e) => {
+                                            // Fallback to initials if image fails to load
+                                            const target = e.target as HTMLImageElement;
+                                            target.style.display = 'none';
+                                            const parent = target.parentElement;
+                                            if (parent && !parent.querySelector('.user-avatar-initials')) {
+                                                const initials = document.createElement('span');
+                                                initials.className = 'user-avatar-initials';
+                                                initials.textContent = getUserInitials();
+                                                parent.appendChild(initials);
+                                            }
+                                        }}
+                                    />
+                                ) : (
+                                    <span className="user-avatar-initials">{getUserInitials()}</span>
+                                )}
+                            </div>
+                        </Link>
+                        <div className={`user-menu-dropdown ${isUserMenuOpen ? 'open' : ''}`}>
+                            <div className="user-menu-header">
+                                <div className="user-menu-avatar">
+                                    {getAvatarUrl() ? (
+                                        <img 
+                                            src={getAvatarUrl()!} 
+                                            alt={getUserDisplayName()}
+                                            onError={(e) => {
+                                                // Fallback to initials if image fails to load
+                                                const target = e.target as HTMLImageElement;
+                                                target.style.display = 'none';
+                                                const parent = target.parentElement;
+                                                if (parent && !parent.querySelector('span')) {
+                                                    const initials = document.createElement('span');
+                                                    initials.textContent = getUserInitials();
+                                                    parent.appendChild(initials);
+                                                }
+                                            }}
+                                        />
+                                    ) : (
+                                        <span>{getUserInitials()}</span>
+                                    )}
+                                </div>
+                                <div className="user-menu-info">
+                                    <div className="user-menu-name">{getUserDisplayName()}</div>
+                                    <div className="user-menu-email">
+                                        {user?.email || 
+                                         user?.user_metadata?.email || 
+                                         user?.identities?.[0]?.identity_data?.email ||
+                                         'No email available'}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="user-menu-divider"></div>
+                            <Link href="/profile" className="user-menu-item">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                                    <circle cx="12" cy="7" r="4"></circle>
+                                </svg>
+                                <span>Profile</span>
+                            </Link>
+                            <button onClick={handleSignOut} className="user-menu-item user-menu-signout">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                                    <polyline points="16 17 21 12 16 7"></polyline>
+                                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                                </svg>
+                                <span>Sign Out</span>
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <Link 
+                        href="/login" 
+                        className={`profile-icon-button ${pathname === '/login' ? 'active' : ''}`}
+                        title="Sign In"
+                    >
+                        <svg
+                            width="20"
+                            height="20"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        >
+                            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                            <polyline points="10 17 15 12 10 7"></polyline>
+                            <line x1="15" y1="12" x2="3" y2="12"></line>
+                        </svg>
+                    </Link>
+                )}
             </div>
             </div>
         </header>
