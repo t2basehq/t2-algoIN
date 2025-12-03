@@ -3,6 +3,9 @@
 import { useDhanMarketData } from '../hooks/useDhanMarketData';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { useMarketData } from '../hooks/useMarketData';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 
 interface HeaderProps {
     connectionStatus: 'connected' | 'disconnected' | 'connecting';
@@ -21,6 +24,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
     const [isLoadingInstrument, setIsLoadingInstrument] = useState(true);
     const [isSubscriptionEnabled, setIsSubscriptionEnabled] = useState(true); // Default: enabled
     const { isKilled, isMounted: isKillSwitchMounted, openKillConfirm, openRestartConfirm } = useKillSwitch();
+    const { isMarketOpen } = useMarketData();
 
     // Fetch primary instrument from backend (single source of truth)
     useEffect(() => {
@@ -143,93 +147,78 @@ export default function Header({ connectionStatus }: HeaderProps) {
         }
     }, [connectionStatus]);
 
-    // Format price with 2 decimal places - memoized
+    // Format price with 2 decimal places and comma separators - memoized
     const formatPrice = useCallback((price: number | undefined): string => {
         if (price === undefined || price === null) return '--';
-        return price.toFixed(2);
+        return price.toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
     }, []);
 
     // Get price from market data - memoized to prevent unnecessary recalculations
     const crudeoilPrice = useMemo(() => marketData?.data?.lastTradedPrice, [marketData?.data?.lastTradedPrice]);
     const isPriceLoading = useMemo(() => !marketData && isMarketDataConnected && isSubscribed, [marketData, isMarketDataConnected, isSubscribed]);
     const formattedPrice = useMemo(() => formatPrice(crudeoilPrice), [crudeoilPrice, formatPrice]);
+    const pathname = usePathname();
 
     return (
         <header>
-            <div className="header-content">
-                <h1>📈 Trade Automation</h1>
-                <p className="subtitle">
-                    Indian Stock Market Automation Dashboard
-                </p>
-            </div>
-            <div className="header-right">
-                <div className="nifty-indicator">
-                    {/* Nifty label on left, value on right (value is clickable) */}
-                    <div className="nifty-data-row">
-                        <span className="nifty-label">
-                            {isLoadingInstrument
-                                ? 'Loading...'
-                                : primaryInstrument?.name || 'NIFTY'}
-                        </span>
-                        <div className="nifty-value-container">
-                            <button
-                                className={`nifty-value-button ${
-                                    !isSubscriptionEnabled
-                                        ? 'paused'
-                                        : priceChange.direction === 'up'
-                                          ? 'price-up'
-                                          : priceChange.direction === 'down'
-                                            ? 'price-down'
-                                            : ''
-                                }`}
-                                onClick={handleToggleSubscription}
-                                disabled={!isMarketDataConnected}
-                                title={!isSubscriptionEnabled ? 'Click to resume' : 'Click to pause'}
-                            >
-                                {!isMarketDataConnected
-                                    ? 'Connecting...'
-                                    : !isSubscriptionEnabled
-                                      ? 'Paused'
-                                    : !isSubscribed
-                                      ? 'Subscribing...'
-                                      : crudeoilPrice !== undefined && crudeoilPrice !== null
-                                        ? formattedPrice
-                                        : isPriceLoading
-                                          ? 'Loading...'
-                                          : '--'}
-                            </button>
-                            {priceChange.value > 0 && isSubscriptionEnabled && (
-                                <span
-                                    className={`price-change ${
-                                        priceChange.direction === 'up'
-                                            ? 'change-up'
-                                            : 'change-down'
-                                    }`}
-                                >
-                                    {priceChange.direction === 'up' ? '↑' : '↓'}{' '}
-                                    {priceChange.value.toFixed(2)}%
-                                </span>
-                            )}
+            <div className="header-inner">
+                <div className="header-content">
+                    <div className="logo-container">
+                        <div className="logo-circle">
+                            <span className="logo-text">T2</span>
                         </div>
                     </div>
-                    
-                    {/* Status messages */}
-                    {!isMarketDataConnected && (
-                        <span className="market-data-status">
-                            (Connecting...)
+                    <div className="nifty-indicator">
+                        <span className="nifty-label">Nifty 50</span>
+                        <span className={`nifty-value ${
+                            !isMarketDataConnected
+                                ? ''
+                                : !isSubscriptionEnabled
+                                  ? 'paused'
+                                  : priceChange.direction === 'up'
+                                    ? 'price-up'
+                                    : priceChange.direction === 'down'
+                                      ? 'price-down'
+                                      : ''
+                        }`}>
+                            {!isMarketDataConnected
+                                ? <span className="nifty-loader"></span>
+                                : !isSubscriptionEnabled
+                                  ? 'Paused'
+                                  : !isSubscribed
+                                    ? <span className="nifty-loader"></span>
+                                    : crudeoilPrice !== undefined && crudeoilPrice !== null
+                                      ? formattedPrice
+                                      : isPriceLoading
+                                        ? <span className="nifty-loader"></span>
+                                        : '--'}
                         </span>
-                    )}
-                    {isMarketDataConnected && !isSubscriptionEnabled && (
-                        <span className="market-data-status">
-                            (Subscription Paused)
-                        </span>
-                    )}
-                    {isMarketDataConnected && isSubscriptionEnabled && !isSubscribed && (
-                        <span className="market-data-status">
-                            (Subscribing...)
-                        </span>
-                    )}
+                    </div>
+                    <nav className="header-nav">
+                        <Link 
+                            href="/" 
+                            className={`nav-link ${pathname === '/' ? 'active' : ''}`}
+                        >
+                            Home
+                        </Link>
+                        <Link 
+                            href="/trade" 
+                            className={`nav-link ${pathname === '/trade' ? 'active' : ''}`}
+                        >
+                            Trade
+                        </Link>
+                    </nav>
                 </div>
+                <div className="header-right">
+                    <div className="market-status-indicator">
+                        <span className={`market-status-dot ${isMarketOpen ? 'market-open' : 'market-closed'}`}></span>
+                        <span className="market-status-text">
+                            {isMarketOpen ? 'Market Open' : 'Market Closed'}
+                        </span>
+                    </div>
                 <div className="status-indicator">
                     <span
                         className={`status-dot ${
@@ -283,6 +272,43 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         </button>
                     )}
                 </div>
+                <Link 
+                    href="/notifications" 
+                    className={`notification-icon-button ${pathname === '/notifications' ? 'active' : ''}`}
+                >
+                    <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    >
+                        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                    </svg>
+                </Link>
+                <Link 
+                    href="/profile" 
+                    className={`profile-icon-button ${pathname === '/profile' ? 'active' : ''}`}
+                >
+                    <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    >
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                        <circle cx="12" cy="7" r="4"></circle>
+                    </svg>
+                </Link>
+            </div>
             </div>
         </header>
     );

@@ -58,39 +58,43 @@ export default function Home() {
   // Prevent hydration mismatch by not rendering time-dependent content until mounted
   if (!isMounted) {
     return (
-      <div className="container">
+      <>
         <Header connectionStatus="connecting" />
+        <div className="container">
+          <main>
+            <div className="dashboard-grid">
+              <MarketStatusCard
+                exchange={marketStatus?.exchange}
+                marketHours={marketHours}
+                isMarketOpen={undefined}
+              />
+              <TimeCard currentTime="--:--:--" />
+              <PortfolioCard />
+            </div>
+            <ActivityCard activities={[]} />
+          </main>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Header connectionStatus={connectionStatus} />
+      <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
         <main>
           <div className="dashboard-grid">
             <MarketStatusCard
               exchange={marketStatus?.exchange}
               marketHours={marketHours}
-              isMarketOpen={undefined}
+              isMarketOpen={isMarketOpen}
             />
-            <TimeCard currentTime="--:--:--" />
+            <TimeCard currentTime={currentTime} />
             <PortfolioCard />
           </div>
-          <ActivityCard activities={[]} />
+          <ActivityCard activities={activities} />
         </main>
       </div>
-    );
-  }
-
-  return (
-    <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
-      <Header connectionStatus={connectionStatus} />
-      <main>
-        <div className="dashboard-grid">
-          <MarketStatusCard
-            exchange={marketStatus?.exchange}
-            marketHours={marketHours}
-            isMarketOpen={isMarketOpen}
-          />
-          <TimeCard currentTime={currentTime} />
-          <PortfolioCard />
-        </div>
-        <ActivityCard activities={activities} />
-      </main>
       
       {/* Confirmation Dialogs - Rendered at page level for proper centering */}
       <ConfirmationDialog
@@ -114,7 +118,7 @@ export default function Home() {
         onConfirm={handleRestartConfirm}
         onCancel={closeRestartConfirm}
       />
-    </div>
+    </>
   );
 }
 
