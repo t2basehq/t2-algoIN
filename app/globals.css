@@ -450,6 +450,18 @@ header::before {
     color: var(--warning-color);
 }
 
+.nifty-loader {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--border-color);
+    border-top-color: var(--primary-color);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    vertical-align: middle;
+    margin: 0 2px;
+}
+
 /* Subscription Toggle Switch */
 .subscription-toggle {
     position: relative;

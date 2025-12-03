@@ -185,15 +185,15 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                       : ''
                         }`}>
                             {!isMarketDataConnected
-                                ? 'Connecting...'
+                                ? <span className="nifty-loader"></span>
                                 : !isSubscriptionEnabled
                                   ? 'Paused'
                                   : !isSubscribed
-                                    ? 'Subscribing...'
+                                    ? <span className="nifty-loader"></span>
                                     : crudeoilPrice !== undefined && crudeoilPrice !== null
                                       ? formattedPrice
                                       : isPriceLoading
-                                        ? 'Loading...'
+                                        ? <span className="nifty-loader"></span>
                                         : '--'}
                         </span>
                     </div>
