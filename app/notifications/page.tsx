@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
+import PageLayout from '../components/PageLayout';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 
 export default function NotificationsPage() {
@@ -46,14 +47,16 @@ export default function NotificationsPage() {
     return (
       <>
         <Header connectionStatus="connecting" />
-        <div className="container">
-          <main>
-            <div className="notifications-content">
-              <h1>Notifications</h1>
-              <p>Loading...</p>
-            </div>
-          </main>
-        </div>
+        <PageLayout>
+          <div className="container">
+            <main>
+              <div className="notifications-content">
+                <h1>Notifications</h1>
+                <p>Loading...</p>
+              </div>
+            </main>
+          </div>
+        </PageLayout>
       </>
     );
   }
@@ -61,14 +64,16 @@ export default function NotificationsPage() {
   return (
     <>
       <Header connectionStatus={connectionStatus} />
-      <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
-        <main>
-          <div className="notifications-content">
-            <h1>Notifications</h1>
-            <p>Notifications page content will be implemented here.</p>
-          </div>
-        </main>
-      </div>
+      <PageLayout>
+        <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
+          <main>
+            <div className="notifications-content">
+              <h1>Notifications</h1>
+              <p>Notifications page content will be implemented here.</p>
+            </div>
+          </main>
+        </div>
+      </PageLayout>
       
       <ConfirmationDialog
         isOpen={showKillConfirm}

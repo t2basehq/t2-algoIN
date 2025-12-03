@@ -12,6 +12,7 @@ import { MarketWebSocketModule } from './websocket/market.module.js';
 import { SystemModule } from './system/system.module.js';
 import { ApiModule } from './api/api.module.js';
 import { PortfolioModule } from './portfolio/portfolio.module.js';
+import { ProfileModule } from './profile/profile.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
@@ -35,6 +36,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     SystemModule,
     ApiModule,
     PortfolioModule,
+    ProfileModule, // User profile management
   ],
   controllers: [AppController],
   providers: [
