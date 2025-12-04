@@ -5,6 +5,7 @@ import { useMarketData } from '../hooks/useMarketData';
 import { useOrdersData } from '../hooks/useOrdersData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
+import NotificationBar from '../components/NotificationBar';
 import PageLayout from '../components/PageLayout';
 import PositionCard from '../components/PositionCard';
 import ActivityCard from '../components/ActivityCard';
@@ -84,6 +85,7 @@ export default function TradePage() {
   return (
     <>
       <Header connectionStatus={connectionStatus} />
+      <NotificationBar />
       <PageLayout>
         <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
           <main>

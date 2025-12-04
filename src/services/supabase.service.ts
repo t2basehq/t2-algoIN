@@ -11,6 +11,7 @@ import {
   SystemEvent,
   UserSettings,
   Profile,
+  Notification,
 } from '../common/types/database.types.js';
 import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 
@@ -18,6 +19,7 @@ import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 export class SupabaseService implements OnModuleInit {
   private readonly logger = new Logger(SupabaseService.name);
   private client: SupabaseClient;
+  private serviceRoleClient: SupabaseClient | null = null;
   private isConnected = false;
 
   constructor() {
@@ -36,6 +38,26 @@ export class SupabaseService implements OnModuleInit {
           persistSession: false,
         },
       });
+      
+      // Create service role client for backend operations that need to bypass RLS
+      if (supabaseConfig.serviceRoleKey) {
+        this.serviceRoleClient = createClient(
+          supabaseConfig.url,
+          supabaseConfig.serviceRoleKey,
+          {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false,
+            },
+          },
+        );
+        this.logger.log('Supabase service role client initialized');
+      } else {
+        this.logger.warn(
+          'Supabase service role key not configured. Some backend operations may fail.',
+        );
+      }
+      
       this.logger.log('Supabase client initialized');
     } catch (error) {
       this.logger.error('Failed to initialize Supabase client', error);
@@ -598,6 +620,243 @@ export class SupabaseService implements OnModuleInit {
         stack: error instanceof Error ? error.stack : undefined,
       });
       return null;
+    }
+  }
+
+  /**
+   * Create a new notification for a user
+   * Uses service role client to bypass RLS for backend operations
+   */
+  async createNotification(
+    userId: string,
+    notificationData: {
+      message: string;
+      type: 'info' | 'success' | 'warning' | 'error';
+      title?: string;
+      metadata?: Record<string, any>;
+    },
+  ): Promise<Notification | null> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return null;
+    }
+
+    // Use service role client if available (bypasses RLS)
+    // Otherwise fall back to regular client
+    const clientToUse = this.serviceRoleClient || this.client;
+
+    if (!this.serviceRoleClient) {
+      this.logger.warn(
+        'Service role client not available. Notification creation may fail due to RLS.',
+      );
+    }
+
+    try {
+      const { data, error } = await clientToUse
+        .from('notifications')
+        .insert({
+          user_id: userId,
+          message: notificationData.message,
+          type: notificationData.type,
+          title: notificationData.title || null,
+          metadata: notificationData.metadata || null,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        this.logger.error('Failed to create notification:', error);
+        return null;
+      }
+
+      this.logger.log(`Notification created successfully for user ${userId}`);
+      return data as Notification;
+    } catch (error) {
+      this.logger.error('Error creating notification:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Get notifications for a user
+   */
+  async getNotifications(
+    userId: string,
+    options?: {
+      limit?: number;
+      offset?: number;
+      isRead?: boolean;
+      type?: 'info' | 'success' | 'warning' | 'error';
+    },
+  ): Promise<Notification[]> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return [];
+    }
+
+    try {
+      let query = this.client
+        .from('notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (options?.isRead !== undefined) {
+        query = query.eq('is_read', options.isRead);
+      }
+
+      if (options?.type) {
+        query = query.eq('type', options.type);
+      }
+
+      if (options?.limit) {
+        query = query.limit(options.limit);
+      }
+
+      if (options?.offset) {
+        query = query.range(
+          options.offset,
+          options.offset + (options.limit || 50) - 1,
+        );
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        this.logger.error('Failed to get notifications:', error);
+        return [];
+      }
+
+      return (data || []) as Notification[];
+    } catch (error) {
+      this.logger.error('Error getting notifications:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Mark notification as read
+   */
+  async markNotificationAsRead(
+    notificationId: string,
+    userId: string,
+  ): Promise<Notification | null> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return null;
+    }
+
+    try {
+      const { data, error } = await this.client
+        .from('notifications')
+        .update({
+          is_read: true,
+          read_at: new Date().toISOString(),
+        })
+        .eq('id', notificationId)
+        .eq('user_id', userId) // Ensure user owns the notification
+        .select()
+        .single();
+
+      if (error) {
+        this.logger.error('Failed to mark notification as read:', error);
+        return null;
+      }
+
+      return data as Notification;
+    } catch (error) {
+      this.logger.error('Error marking notification as read:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Mark all notifications as read for a user
+   */
+  async markAllNotificationsAsRead(userId: string): Promise<boolean> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return false;
+    }
+
+    try {
+      const { error } = await this.client
+        .from('notifications')
+        .update({
+          is_read: true,
+          read_at: new Date().toISOString(),
+        })
+        .eq('user_id', userId)
+        .eq('is_read', false);
+
+      if (error) {
+        this.logger.error('Failed to mark all notifications as read:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      this.logger.error('Error marking all notifications as read:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Delete a notification
+   */
+  async deleteNotification(
+    notificationId: string,
+    userId: string,
+  ): Promise<boolean> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return false;
+    }
+
+    try {
+      const { error } = await this.client
+        .from('notifications')
+        .delete()
+        .eq('id', notificationId)
+        .eq('user_id', userId); // Ensure user owns the notification
+
+      if (error) {
+        this.logger.error('Failed to delete notification:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      this.logger.error('Error deleting notification:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Get unread notification count for a user
+   */
+  async getUnreadNotificationCount(userId: string): Promise<number> {
+    if (!this.isDatabaseConnected()) {
+      this.logger.error('Database not connected');
+      return 0;
+    }
+
+    try {
+      const { count, error } = await this.client
+        .from('notifications')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('is_read', false);
+
+      if (error) {
+        this.logger.error('Failed to get unread notification count:', error);
+        return 0;
+      }
+
+      return count || 0;
+    } catch (error) {
+      this.logger.error('Error getting unread notification count:', error);
+      return 0;
     }
   }
 }

@@ -5,8 +5,6 @@ import { useDhanProfile } from '../hooks/useDhanProfile';
 
 export default function DhanAPIKeys() {
   const { profileData, isLoading, error, refreshProfile } = useDhanProfile();
-  const [activeTab, setActiveTab] = useState<'generate' | 'trading' | 'data'>('generate');
-  const [tokenType, setTokenType] = useState<'access-token' | 'api-key'>('access-token');
   const [copiedToken, setCopiedToken] = useState(false);
 
   const handleCopyToken = async (token: string) => {
@@ -36,53 +34,7 @@ export default function DhanAPIKeys() {
     <div className="dhan-api-keys-card">
       {/* Progress Indicator */}
       <div className="dhan-progress-indicator">
-        <div className="dhan-progress-label">Steps to be followed:</div>
-        <div className="dhan-progress-steps">
-          <div className="dhan-progress-step completed">
-            <span className="dhan-step-check">✓</span>
-            <span className="dhan-step-label">Token Generation</span>
-          </div>
-          <div className="dhan-progress-connector"></div>
-          <div className="dhan-progress-step completed">
-            <span className="dhan-step-check">✓</span>
-            <span className="dhan-step-label">Data APIs</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Navigation Tabs and Toggle */}
-      <div className="dhan-tabs-container">
-        <div className="dhan-tabs">
-          <button
-            className={`dhan-tab ${activeTab === 'generate' ? 'active' : ''}`}
-            onClick={() => setActiveTab('generate')}
-          >
-            Generate Access Token / API Key
-          </button>
-          <button
-            className={`dhan-tab ${activeTab === 'trading' ? 'active' : ''}`}
-            onClick={() => setActiveTab('trading')}
-          >
-            Trading APIs
-          </button>
-          <button
-            className={`dhan-tab ${activeTab === 'data' ? 'active' : ''}`}
-            onClick={() => setActiveTab('data')}
-          >
-            Data APIs
-          </button>
-        </div>
-        <div className="dhan-token-toggle">
-          <span className="dhan-toggle-label">Access Token</span>
-          <div 
-            className="dhan-toggle-switch"
-            onClick={() => setTokenType(tokenType === 'access-token' ? 'api-key' : 'access-token')}
-          >
-            <div className={`dhan-toggle-indicator ${tokenType === 'access-token' ? 'active' : ''}`}></div>
-          </div>
-          <span className="dhan-toggle-connector">—</span>
-          <span className="dhan-toggle-label">API Key</span>
-        </div>
+        <div className="dhan-progress-label">Generate Token from Dhan paste it here</div>
       </div>
 
       {/* Table Section */}
@@ -100,7 +52,6 @@ export default function DhanAPIKeys() {
           <table className="dhan-api-table">
             <thead>
               <tr>
-                <th>Application Name</th>
                 <th>Access Token</th>
                 <th>Time to Expiry</th>
                 <th>Status</th>
@@ -109,9 +60,6 @@ export default function DhanAPIKeys() {
             </thead>
             <tbody>
               <tr>
-                <td className="dhan-app-name">
-                  {profileData?.applicationName || 'Day40'}
-                </td>
                 <td className="dhan-token-cell">
                   <span className="dhan-token-text">
                     {truncateToken(profileData?.accessToken)}

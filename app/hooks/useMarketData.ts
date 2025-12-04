@@ -153,7 +153,8 @@ export function useMarketData() {
       clearInterval(statusInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [checkStatus, updateMarketTime, addActivity, isKilled]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKilled]); // Only depend on isKilled, callbacks are stable
 
   const currentTime = useMemo(() => {
     if (!marketTime?.istTime || !isMounted) return '--:--:--';

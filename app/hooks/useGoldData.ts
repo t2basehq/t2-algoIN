@@ -113,7 +113,8 @@ export function useGoldData() {
                 handleVisibilityChange,
             );
         };
-    }, [fetchGoldData]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []); // fetchGoldData is stable (no dependencies), so we can omit it
 
     // Format price with Indian number formatting
     const formatPrice = (price: number | null | undefined): string => {

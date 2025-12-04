@@ -8,8 +8,7 @@ import { ProfileController } from './profile.controller.js';
 import { DatabaseModule } from '../database/database.module.js';
 
 @Module({
-  imports: [DatabaseModule],
-  controllers: [ProfileController],
+    imports: [DatabaseModule],
+    controllers: [ProfileController],
 })
 export class ProfileModule {}
-

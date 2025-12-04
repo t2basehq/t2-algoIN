@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useAuth } from './AuthContext';
 
 interface KillSwitchContextType {
     isKilled: boolean;
@@ -23,6 +24,7 @@ const KILLSWITCH_STORAGE_KEY = 'trade-automation-killswitch-state';
 export function KillSwitchProvider({ children }: { children: ReactNode }) {
     // Track if component has mounted on client to prevent hydration mismatches
     const [isMounted, setIsMounted] = useState(false);
+    const { session } = useAuth();
     
     // Always start with false during SSR, then load from localStorage after mount
     const [isKilled, setIsKilled] = useState<boolean>(false);
@@ -85,19 +87,45 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
         setIsProcessing(true);
         try {
             // Call backend API to restart all connections
+            const headers: HeadersInit = {
+                'Content-Type': 'application/json',
+            };
+
+            // Add authentication token if available
+            if (session?.access_token) {
+                headers['Authorization'] = `Bearer ${session.access_token}`;
+            }
+
             const response = await fetch('/api/v1/system/restart', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers,
             });
 
             if (!response.ok) {
                 throw new Error('Failed to restart connections');
             }
 
+            const result = await response.json();
+
             setIsKilled(false);
             setShowRestartConfirm(false);
+
+            // Dispatch custom event to notify NotificationBar with notification data and delay
+            if (result.notification) {
+                console.log('[KillSwitch] Dispatching system-restarted event with notification:', result.notification.id, 'delay:', result.delay);
+                // Use requestAnimationFrame to ensure DOM is ready and event listener is set up
+                requestAnimationFrame(() => {
+                    window.dispatchEvent(new CustomEvent('system-restarted', {
+                        detail: { 
+                            timestamp: new Date().toISOString(),
+                            notification: result.notification,
+                            delay: result.delay || 10000 // Use delay from API or default to 10 seconds
+                        }
+                    }));
+                });
+            } else {
+                console.log('[KillSwitch] System restarted but no notification received');
+            }
         } catch (error) {
             throw error;
         } finally {
