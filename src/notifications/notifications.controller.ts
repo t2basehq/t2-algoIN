@@ -166,17 +166,25 @@ export class NotificationsController {
         },
       );
 
+      // Always return success, even if notifications array is empty
+      // Empty array means no notifications found, not an error
       return {
         success: true,
-        data: notifications,
+        data: notifications || [],
         timestamp: new Date().toISOString(),
       };
-    } catch (error) {
-      this.logger.error('Error fetching notifications:', error);
-      throw new HttpException(
-        'Failed to fetch notifications',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+    } catch (error: any) {
+      const errorMessage = error?.message || error?.toString() || 'Unknown error';
+      this.logger.error(`Error fetching notifications: ${errorMessage}`, error);
+      
+      // Return empty array instead of throwing error to prevent 500
+      // This allows the frontend to handle empty state gracefully
+      return {
+        success: true,
+        data: [],
+        message: 'Unable to fetch notifications at this time',
+        timestamp: new Date().toISOString(),
+      };
     }
   }
 

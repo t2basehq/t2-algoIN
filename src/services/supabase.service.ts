@@ -694,6 +694,11 @@ export class SupabaseService implements OnModuleInit {
       return [];
     }
 
+    if (!this.client) {
+      this.logger.error('Supabase client not available');
+      return [];
+    }
+
     try {
       let query = this.client
         .from('notifications')
@@ -728,8 +733,10 @@ export class SupabaseService implements OnModuleInit {
       }
 
       return (data || []) as Notification[];
-    } catch (error) {
-      this.logger.error('Error getting notifications:', error);
+    } catch (error: any) {
+      // Catch all errors including network errors, database connection errors, etc.
+      const errorMessage = error?.message || error?.toString() || 'Unknown error';
+      this.logger.error(`Error getting notifications: ${errorMessage}`, error);
       return [];
     }
   }
