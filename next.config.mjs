@@ -3,7 +3,8 @@ const nextConfig = {
   reactStrictMode: true,
   // Use static export for production builds
   output: process.env.NODE_ENV === 'production' ? 'export' : undefined,
-  distDir: 'out',
+  // Only use custom distDir in production, use default .next in development
+  distDir: process.env.NODE_ENV === 'production' ? 'out' : '.next',
   // Proxy API requests to NestJS backend (development only)
   async rewrites() {
     // Only use rewrites in development (not available with static export)

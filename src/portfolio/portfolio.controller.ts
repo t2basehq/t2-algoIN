@@ -2,7 +2,7 @@
  * Portfolio API Controller
  */
 
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, HttpException, HttpStatus, Logger, Req } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
@@ -10,8 +10,10 @@ import {
     ApiResponse,
     ApiOkResponse,
 } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { PortfolioService } from '../services/portfolio.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
+import { SupabaseService } from '../services/supabase.service.js';
 
 interface PortfolioResponseDto {
     success: boolean;
@@ -32,12 +34,28 @@ interface PortfolioResponseDto {
         }>;
     };
     timestamp: string;
+    notification?: any;
+}
+
+interface PortfolioErrorResponseDto {
+    success: boolean;
+    error: {
+        message: string;
+        stack?: string;
+    };
+    timestamp: string;
+    notification?: any;
 }
 
 @ApiTags('Portfolio')
 @Controller('api/v1/portfolio')
 export class PortfolioController {
-    constructor(private readonly portfolioService: PortfolioService) {}
+    private readonly logger = new Logger(PortfolioController.name);
+    
+    constructor(
+        private readonly portfolioService: PortfolioService,
+        private readonly supabaseService: SupabaseService,
+    ) {}
 
     /**
      * GET /api/v1/portfolio/positions
@@ -63,13 +81,93 @@ export class PortfolioController {
         status: 503,
         description: 'DhanHQ access token not configured',
     })
-    async getPositions(): Promise<PortfolioResponseDto> {
-        const data = await this.portfolioService.getPositions();
-        return {
-            success: true,
-            data,
-            timestamp: new Date().toISOString(),
-        };
+    async getPositions(
+        @Req() request: Request,
+    ): Promise<PortfolioResponseDto | PortfolioErrorResponseDto> {
+        // Extract user ID if available (from optional auth)
+        const userId = (request as any).userId || (request as any).user?.id;
+        
+        try {
+            const data = await this.portfolioService.getPositions();
+            return {
+                success: true,
+                data,
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error: any) {
+            // Check if it's a 401 authentication error from DhanHQ
+            const isAuthError =
+                error.status === HttpStatus.BAD_GATEWAY &&
+                error.message &&
+                (error.message.includes('Invalid_Authentication') ||
+                    error.message.includes('DH-901') ||
+                    error.message.includes(
+                        'Client ID or user generated access token is invalid or expired',
+                    ));
+
+            let createdNotification = null;
+            if (isAuthError && userId) {
+                // Create notification for the user
+                try {
+                    createdNotification =
+                        await this.supabaseService.createNotification(userId, {
+                            message:
+                                'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
+                            type: 'error',
+                            title: 'DhanHQ Authentication Error',
+                            metadata: {
+                                source: 'portfolio',
+                                action: 'token_expired',
+                                errorCode: 'DH-901',
+                                timestamp: new Date().toISOString(),
+                                redirectRoute: '/profile', // Store redirect route in metadata
+                            },
+                        });
+
+                    if (createdNotification) {
+                        this.logger.log(
+                            `Notification created for user ${userId} due to DhanHQ auth error`,
+                        );
+                    }
+                } catch (notifError) {
+                    this.logger.error(
+                        'Failed to create notification for auth error:',
+                        notifError,
+                    );
+                }
+            }
+
+            // Re-throw the error with notification if it's an auth error
+            if (isAuthError) {
+                // Always include notification in response for auth errors
+                // Include the notification ID if it was created in the database
+                const errorResponse: PortfolioErrorResponseDto = {
+                    success: false,
+                    error: {
+                        message: error.message,
+                        stack: error.stack,
+                    },
+                    timestamp: new Date().toISOString(),
+                    notification: {
+                        id: createdNotification?.id,
+                        message:
+                            'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
+                        type: 'error',
+                        title: 'DhanHQ Authentication Error',
+                        created_at: createdNotification?.created_at || new Date().toISOString(),
+                        redirectRoute: '/profile', // Redirect to profile page to update credentials
+                    },
+                };
+                
+                throw new HttpException(
+                    errorResponse,
+                    HttpStatus.BAD_GATEWAY,
+                );
+            }
+
+            // Re-throw original error if not auth error
+            throw error;
+        }
     }
 }
 
@@ -80,7 +178,12 @@ export class PortfolioController {
 @ApiTags('Portfolio')
 @Controller('api/v1')
 export class PositionsController {
-    constructor(private readonly portfolioService: PortfolioService) {}
+    private readonly logger = new Logger(PositionsController.name);
+    
+    constructor(
+        private readonly portfolioService: PortfolioService,
+        private readonly supabaseService: SupabaseService,
+    ) {}
 
     /**
      * GET /api/v1/positions
@@ -107,12 +210,92 @@ export class PositionsController {
         status: 503,
         description: 'DhanHQ access token not configured',
     })
-    async getPositions(): Promise<PortfolioResponseDto> {
-        const data = await this.portfolioService.getPositions();
-        return {
-            success: true,
-            data,
-            timestamp: new Date().toISOString(),
-        };
+    async getPositions(
+        @Req() request: Request,
+    ): Promise<PortfolioResponseDto | PortfolioErrorResponseDto> {
+        // Extract user ID if available (from optional auth)
+        const userId = (request as any).userId || (request as any).user?.id;
+        
+        try {
+            const data = await this.portfolioService.getPositions();
+            return {
+                success: true,
+                data,
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error: any) {
+            // Check if it's a 401 authentication error from DhanHQ
+            const isAuthError =
+                error.status === HttpStatus.BAD_GATEWAY &&
+                error.message &&
+                (error.message.includes('Invalid_Authentication') ||
+                    error.message.includes('DH-901') ||
+                    error.message.includes(
+                        'Client ID or user generated access token is invalid or expired',
+                    ));
+
+            let createdNotification = null;
+            if (isAuthError && userId) {
+                // Create notification for the user
+                try {
+                    createdNotification =
+                        await this.supabaseService.createNotification(userId, {
+                            message:
+                                'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
+                            type: 'error',
+                            title: 'DhanHQ Authentication Error',
+                            metadata: {
+                                source: 'portfolio',
+                                action: 'token_expired',
+                                errorCode: 'DH-901',
+                                timestamp: new Date().toISOString(),
+                                redirectRoute: '/profile', // Store redirect route in metadata
+                            },
+                        });
+
+                    if (createdNotification) {
+                        this.logger.log(
+                            `Notification created for user ${userId} due to DhanHQ auth error`,
+                        );
+                    }
+                } catch (notifError) {
+                    this.logger.error(
+                        'Failed to create notification for auth error:',
+                        notifError,
+                    );
+                }
+            }
+
+            // Re-throw the error with notification if it's an auth error
+            if (isAuthError) {
+                // Always include notification in response for auth errors
+                // Include the notification ID if it was created in the database
+                const errorResponse: PortfolioErrorResponseDto = {
+                    success: false,
+                    error: {
+                        message: error.message,
+                        stack: error.stack,
+                    },
+                    timestamp: new Date().toISOString(),
+                    notification: {
+                        id: createdNotification?.id,
+                        message:
+                            'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
+                        type: 'error',
+                        title: 'DhanHQ Authentication Error',
+                        created_at: createdNotification?.created_at || new Date().toISOString(),
+                        redirectRoute: '/profile', // Redirect to profile page to update credentials
+                    },
+                };
+                
+                throw new HttpException(
+                    errorResponse,
+                    HttpStatus.BAD_GATEWAY,
+                );
+            }
+
+            // Re-throw original error if not auth error
+            throw error;
+        }
     }
 }

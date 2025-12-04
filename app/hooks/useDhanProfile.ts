@@ -8,6 +8,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useDhanCredentials } from './useDhanCredentials';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 interface DhanProfileData {
   applicationName?: string;
@@ -68,10 +69,18 @@ export function useDhanProfile(): UseDhanProfileReturn {
           throw new Error('Unauthorized. Please sign in again.');
         }
         const errorData = await response.json().catch(() => ({}));
+        
+        // Check for notification in error response
+        extractAndDispatchNotification(errorData, 'dhan-profile-api');
+        
         throw new Error(errorData.message || `HTTP ${response.status}`);
       }
 
-      const result = await response.json();
+      const result = await response.json() as { data?: any; notification?: any };
+      
+      // Check for notification in successful response
+      extractAndDispatchNotification(result, 'dhan-profile-api');
+      
       const data = result.data || {};
       
       // Transform the API response to match our UI structure

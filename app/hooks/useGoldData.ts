@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api/v1/market';
 
@@ -69,10 +70,23 @@ export function useGoldData() {
             clearTimeout(timeoutId);
 
             if (!response.ok) {
+                // Try to extract notification from error response
+                try {
+                    const errorText = await response.text();
+                    const errorData = JSON.parse(errorText);
+                    extractAndDispatchNotification(errorData, 'gold-data-api');
+                } catch {
+                    // Ignore parsing errors
+                }
                 throw new Error(`HTTP ${response.status}`);
             }
 
-            const apiResponse = (await response.json()) as GoldApiResponse;
+            const apiResponse = (await response.json()) as GoldApiResponse & {
+                notification?: any;
+            };
+
+            // Check for notification in successful response
+            extractAndDispatchNotification(apiResponse, 'gold-data-api');
 
             if (apiResponse.success) {
                 setGoldData(apiResponse.data);

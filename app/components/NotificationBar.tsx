@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '../contexts/AuthContext';
 
 interface Notification {
@@ -10,10 +11,13 @@ interface Notification {
   title?: string;
   timestamp?: string;
   created_at?: string;
+  hasDelay?: boolean; // Track if notification has auto-hide delay
+  redirectRoute?: string | null; // Optional route to redirect when notification is clicked
 }
 
 export default function NotificationBar() {
   const { session } = useAuth();
+  const router = useRouter();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [isVisible, setIsVisible] = useState(false);
   const [isAnimating, setIsAnimating] = useState(false);
@@ -69,6 +73,8 @@ export default function NotificationBar() {
             title: n.title,
             timestamp: n.created_at || n.timestamp,
             created_at: n.created_at,
+            hasDelay: false, // Notifications from database don't have delay by default
+            redirectRoute: n.metadata?.redirectRoute || n.redirectRoute || null, // Extract redirectRoute from metadata or direct field
           }));
           
           console.log('[NotificationBar] Processed notifications:', fetchedNotifications);
@@ -80,15 +86,28 @@ export default function NotificationBar() {
               const fetchedIds = new Set(fetchedNotifications.map(n => n.id));
               
               // Keep existing notifications that aren't in the fetched list (they might be newly added via events)
+              // Preserve their hasDelay property
               const existingNotInFetched = prev.filter(n => !fetchedIds.has(n.id));
               
               // Combine: fetched notifications first (most recent), then existing ones
               const merged = [...fetchedNotifications, ...existingNotInFetched];
               
               // Remove duplicates by ID (in case same notification exists in both)
-              const unique = merged.filter((n, index, self) => 
-                index === self.findIndex((t) => t.id === n.id)
-              );
+              // When merging, prefer existing notification's hasDelay if it exists
+              const unique = merged.filter((n, index, self) => {
+                const firstIndex = self.findIndex((t) => t.id === n.id);
+                if (firstIndex !== index) {
+                  // Duplicate found - merge hasDelay property (prefer true if either has it)
+                  const existing = self[firstIndex];
+                  if (existing.hasDelay === true || n.hasDelay === true) {
+                    existing.hasDelay = true;
+                  } else if (existing.hasDelay === false || n.hasDelay === false) {
+                    existing.hasDelay = false;
+                  }
+                  return false; // Remove this duplicate
+                }
+                return true;
+              });
               
               console.log('[NotificationBar] Merged notifications:', unique.length);
               return unique;
@@ -98,11 +117,16 @@ export default function NotificationBar() {
             setNotifications(fetchedNotifications);
           }
           
-          // Don't set visibility here - let the auto-hide effect handle it
+          // Ensure visibility is set when notifications are fetched
+          // The auto-hide effect will handle showing/hiding based on notification properties
           if (fetchedNotifications.length > 0) {
             console.log('[NotificationBar] ✅ Fetched', fetchedNotifications.length, 'notifications');
+            // The auto-hide effect will detect these as new notifications (since isInitialLoad is true)
+            // and will show them automatically
           } else {
             console.log('[NotificationBar] No notifications found');
+            // If no notifications, ensure bar is hidden
+            setIsVisible(false);
           }
         } else {
           console.log('[NotificationBar] Response format issue:', {
@@ -203,12 +227,13 @@ export default function NotificationBar() {
     });
 
     // If there are notifications and we have new ones, show the bar and set timer
-    if (hasNewNotifications) {
+    // OR if it's initial load and we have notifications, show them
+    if (hasNewNotifications || (isInitialLoad && notifications.length > 0)) {
       // IMPORTANT: Update prevNotificationIdsRef IMMEDIATELY to prevent showing again
       // This ensures that if the effect runs again with the same notifications, they won't be detected as "new"
       prevNotificationIdsRef.current = currentIds;
       
-      // Mark that initial load is complete BEFORE showing (so it doesn't trigger again)
+      // Mark that initial load is complete AFTER showing (so notifications are shown on initial load)
       if (isInitialLoad) {
         isInitialLoadRef.current = false;
       }
@@ -224,32 +249,81 @@ export default function NotificationBar() {
       setIsVisible(true);
       setIsAnimating(false); // Reset animation state for new appearance
       
-      // Get delay value (use stored delay from API or default to 10 seconds)
-      const delay = notificationDelayRef.current;
-      const delayInSeconds = delay / 1000;
-      console.log(`[NotificationBar] ✅ New notification(s) detected, showing bar and setting auto-hide timer for ${delayInSeconds} seconds (${delay}ms)`);
+      // Check if any of the new notifications have delay (should auto-hide)
+      const newNotifications = notifications.filter(n => !prevIds.has(n.id));
+      const hasNotificationsWithDelay = newNotifications.some(n => n.hasDelay === true);
+      const hasNotificationsWithoutDelay = newNotifications.some(n => n.hasDelay === false);
       
-      // Set timer to hide after the delay specified by API
-      hideTimerRef.current = setTimeout(() => {
-        console.log(`[NotificationBar] ⏰ Starting hide animation, will hide after animation completes (after ${delayInSeconds} seconds)`);
-        setIsAnimating(true); // Trigger disappear animation
+      // Check if there are any notifications without delay in the entire list
+      const hasAnyNoDelayNotifications = notifications.some(n => n.hasDelay === false);
+      
+      // Only set auto-hide timer if ALL notifications have delay (or delay is true)
+      // If any notification doesn't have delay, don't auto-hide (stay visible)
+      if (hasNotificationsWithDelay && !hasAnyNoDelayNotifications) {
+        // Get delay value (use stored delay from API or default to 10 seconds)
+        const delay = notificationDelayRef.current;
+        const delayInSeconds = delay / 1000;
+        console.log(`[NotificationBar] ✅ New notification(s) with delay detected, showing bar and setting auto-hide timer for ${delayInSeconds} seconds (${delay}ms)`);
         
-        // Hide after animation completes (300ms)
-        setTimeout(() => {
-          console.log(`[NotificationBar] ⏰ Auto-hiding notification bar after ${delayInSeconds} seconds`);
-          setIsVisible(false);
-          setIsAnimating(false);
+        // Set timer to hide after the delay specified by API
+        hideTimerRef.current = setTimeout(() => {
+          // Before hiding, check current notifications state
+          // Don't hide if there are notifications without delay
+          setNotifications((current) => {
+            const stillHasNoDelayNotifications = current.some(n => n.hasDelay === false);
+            if (stillHasNoDelayNotifications) {
+              console.log('[NotificationBar] ⏰ Skipping auto-hide - notifications without delay are present');
+              // Clear timer since we're not hiding
+              if (hideTimerRef.current) {
+                clearTimeout(hideTimerRef.current);
+                hideTimerRef.current = null;
+              }
+              return current; // Don't change state
+            }
+            
+            // All notifications have delay, proceed with hide animation
+            console.log(`[NotificationBar] ⏰ Starting hide animation, will hide after animation completes (after ${delayInSeconds} seconds)`);
+            setIsAnimating(true); // Trigger disappear animation
+            
+            // Hide after animation completes (300ms)
+            setTimeout(() => {
+              console.log(`[NotificationBar] ⏰ Auto-hiding notification bar after ${delayInSeconds} seconds`);
+              setIsVisible(false);
+              setIsAnimating(false);
+              hideTimerRef.current = null;
+            }, 300); // Animation duration
+            
+            return current; // Return current state (no change needed)
+          });
+        }, delay); // Use delay from API
+      } else {
+        // Has notifications without delay - don't auto-hide
+        if (hasNotificationsWithoutDelay) {
+          console.log('[NotificationBar] ✅ New notification(s) without delay detected, showing bar (will stay until manually closed)');
+        } else {
+          console.log('[NotificationBar] ✅ New notification(s) detected, showing bar (no auto-hide - mixed or no delay info)');
+        }
+        // Clear any existing timer since we don't want to auto-hide
+        if (hideTimerRef.current) {
+          clearTimeout(hideTimerRef.current);
           hideTimerRef.current = null;
-        }, 300); // Animation duration
-      }, delay); // Use delay from API
+        }
+      }
     } else {
       // No new notifications - update the ref to current IDs to prevent false positives
       // This ensures that if polling finds the same notifications, they won't trigger the bar again
       prevNotificationIdsRef.current = currentIds;
       
+      // If notifications exist but none are new, ensure visibility is maintained
+      // This is important when navigating back to the page - existing notifications should still be visible
+      if (notifications.length > 0 && !isVisible) {
+        console.log('[NotificationBar] Notifications exist but bar is hidden, showing it');
+        setIsVisible(true);
+        setIsAnimating(false);
+      }
+      
       // If notifications exist but none are new, don't change anything
       // Let the existing timer continue running if it exists
-      // Don't show the bar again if it's already hidden
     }
 
     // Cleanup timer on unmount
@@ -266,14 +340,15 @@ export default function NotificationBar() {
       // Reset initial load flag for new session
       isInitialLoadRef.current = true;
       prevNotificationIdsRef.current = new Set();
-      // Reset visibility state
-      setIsVisible(false);
-      setIsAnimating(false);
+      // Don't reset visibility state here - let the auto-hide effect handle it
+      // This ensures notifications are shown when fetched
       
       // Initial fetch with a small delay to ensure everything is ready
       // Show loading state only on initial fetch
-      const initialTimeout = setTimeout(() => {
-        fetchNotifications(false, true); // Replace on initial fetch, show loading
+      const initialTimeout = setTimeout(async () => {
+        await fetchNotifications(false, true); // Replace on initial fetch, show loading
+        // After fetching, ensure notifications are visible if they exist
+        // The auto-hide effect will handle the rest
       }, 500);
       
       // Poll for new notifications every 5 seconds (reduced frequency)
@@ -326,6 +401,7 @@ export default function NotificationBar() {
         }
         
         // Add notification directly to state immediately
+        // Mark as having delay since it came from restart API (which includes delay)
         const newNotification: Notification = {
           id: notificationData.id,
           message: notificationData.message,
@@ -333,6 +409,8 @@ export default function NotificationBar() {
           title: notificationData.title,
           timestamp: notificationData.created_at || notificationData.timestamp,
           created_at: notificationData.created_at,
+          hasDelay: true, // Restart API notifications have delay
+          redirectRoute: notificationData.redirectRoute || null, // Preserve redirect route if present
         };
         
         // Add notification directly to state immediately
@@ -376,6 +454,91 @@ export default function NotificationBar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.access_token, fetchNotifications]); // Include fetchNotifications in deps
 
+  // Listen for API notification events (from positions API, etc.)
+  useEffect(() => {
+    if (!session?.access_token) {
+      console.log('[NotificationBar] No session, skipping API notification listener');
+      return;
+    }
+
+    console.log('[NotificationBar] Setting up API notification event listener');
+
+    const handleApiNotification = (event: Event) => {
+      console.log('[NotificationBar] 🔔 API notification event received:', event);
+      const customEvent = event as CustomEvent;
+      const notificationData = customEvent.detail?.notification;
+      const source = customEvent.detail?.source || 'unknown';
+      
+      console.log('[NotificationBar] Event detail:', customEvent.detail);
+      console.log('[NotificationBar] Notification data:', notificationData);
+      console.log('[NotificationBar] Source:', source);
+      
+      if (notificationData) {
+        console.log('[NotificationBar] ✅ Processing API notification:', notificationData);
+        
+        // Generate a unique ID if not provided
+        const notificationId = notificationData.id || 
+          `api-notif-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        
+        console.log('[NotificationBar] Generated notification ID:', notificationId);
+        
+        // Add notification directly to state immediately
+        // Mark as NO delay since it came from API error response (no delay field)
+        const newNotification: Notification = {
+          id: notificationId,
+          message: notificationData.message || 'Notification received',
+          type: notificationData.type || 'error',
+          title: notificationData.title,
+          timestamp: notificationData.created_at || notificationData.timestamp || new Date().toISOString(),
+          created_at: notificationData.created_at || notificationData.timestamp,
+          hasDelay: false, // API error notifications don't have delay - stay until closed
+          redirectRoute: notificationData.redirectRoute || null, // Preserve redirect route from API
+        };
+        
+        console.log('[NotificationBar] Created notification object:', newNotification);
+        
+        // Add notification directly to state immediately
+        setNotifications((prev) => {
+          console.log('[NotificationBar] Current notifications count:', prev.length);
+          
+          // Check if notification already exists to avoid duplicates
+          const exists = prev.some(n => 
+            n.id === newNotification.id || 
+            (n.message === newNotification.message && n.title === newNotification.title)
+          );
+          
+          if (exists) {
+            console.log('[NotificationBar] ⚠️ API notification already exists, skipping');
+            return prev;
+          }
+          
+          // Add new notification at the beginning of the array
+          console.log('[NotificationBar] ✅ Adding API notification to state (no auto-hide)');
+          const updated = [newNotification, ...prev];
+          console.log('[NotificationBar] Updated notifications count:', updated.length);
+          return updated;
+        });
+        
+        // Show the bar immediately (no auto-hide for notifications without delay)
+        console.log('[NotificationBar] Setting visibility to true');
+        setIsVisible(true);
+        setIsAnimating(false);
+      } else {
+        console.warn('[NotificationBar] ⚠️ API notification event received but notification data is missing');
+        console.warn('[NotificationBar] Event detail:', customEvent.detail);
+      }
+    };
+
+    // Listen for API notification event
+    console.log('[NotificationBar] Adding event listener for api-notification');
+    window.addEventListener('api-notification', handleApiNotification);
+
+    return () => {
+      console.log('[NotificationBar] Removing API notification event listener');
+      window.removeEventListener('api-notification', handleApiNotification);
+    };
+  }, [session?.access_token]);
+
   const handleClose = async (id: string) => {
     // Mark as read when closing
     await markAsRead(id);
@@ -386,6 +549,16 @@ export default function NotificationBar() {
       return updated;
     });
   };
+
+  const handleNotificationClick = useCallback((notification: Notification) => {
+    // If notification has a redirect route, navigate to it
+    if (notification.redirectRoute) {
+      console.log(`[NotificationBar] Redirecting to: ${notification.redirectRoute}`);
+      router.push(notification.redirectRoute);
+      // Optionally mark as read when redirecting
+      markAsRead(notification.id);
+    }
+  }, [router]);
 
   // Debug: Log render state
   useEffect(() => {
@@ -434,22 +607,56 @@ export default function NotificationBar() {
           notifications.map((notification) => (
             <div
               key={notification.id}
-              className={`notification-item notification-${notification.type}`}
-              style={{ display: 'flex' }}
+              className={`notification-item notification-${notification.type} ${notification.redirectRoute ? 'notification-clickable' : ''}`}
+              style={{ 
+                display: 'flex',
+                cursor: notification.redirectRoute ? 'pointer' : 'default',
+                alignItems: 'center',
+                position: 'relative'
+              }}
+              onClick={() => handleNotificationClick(notification)}
             >
-              <div className="notification-content">
+              <div className="notification-content" style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                flex: 1,
+                textAlign: 'center',
+                width: '100%'
+              }}>
                 {notification.title && (
                   <span className="notification-title" style={{ fontWeight: 600, marginRight: '0.5rem' }}>
                     {notification.title}:
                   </span>
                 )}
-                <span className="notification-message">
+                <span className="notification-message" style={{ textAlign: 'center' }}>
                   {notification.message}
+                  {notification.redirectRoute && (
+                    <span style={{ 
+                      marginLeft: '0.75rem', 
+                      fontSize: '0.875rem', 
+                      color: '#3b82f6',
+                      fontWeight: 600,
+                      textDecoration: 'underline',
+                      cursor: 'pointer'
+                    }}>
+                      → Click here to go to {notification.redirectRoute}
+                    </span>
+                  )}
                 </span>
               </div>
               <button
                 className="notification-close"
-                onClick={() => handleClose(notification.id)}
+                style={{ 
+                  position: 'absolute',
+                  right: '0.5rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)'
+                }}
+                onClick={(e) => {
+                  e.stopPropagation(); // Prevent triggering notification click
+                  handleClose(notification.id);
+                }}
                 aria-label="Close notification"
               >
                 <svg

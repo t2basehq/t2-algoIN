@@ -12,6 +12,18 @@ import {
 import { Request, Response } from 'express';
 import { logger } from '../../utils/logger.js';
 
+interface ExceptionMessage {
+    notification?: any;
+    success?: boolean;
+    error?: {
+        message?: string;
+        stack?: string;
+    };
+    message?: string;
+    timestamp?: string;
+    [key: string]: any;
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
     catch(exception: unknown, host: ArgumentsHost) {
@@ -38,22 +50,39 @@ export class HttpExceptionFilter implements ExceptionFilter {
             logger.error('Error:', exception);
         }
 
-        const errorResponse = {
+        // If message is an object, preserve its structure (including notification field)
+        const messageObj = typeof message === 'object' && message !== null ? message as ExceptionMessage : null;
+        const notification = messageObj?.notification || null;
+        const success = messageObj?.success !== undefined ? messageObj.success : false;
+
+        const errorResponse: any = {
             error: {
                 message:
                     typeof message === 'string'
                         ? message
-                        : (message as any).message || message,
+                        : (messageObj?.error?.message || 
+                           (messageObj?.message) || 
+                           (typeof message === 'object' ? JSON.stringify(message) : message)),
                 ...(process.env.NODE_ENV === 'development' && {
                     stack:
                         exception instanceof Error
                             ? exception.stack
                             : undefined,
                 }),
+                ...(messageObj?.error?.stack && {
+                    stack: messageObj.error.stack,
+                }),
             },
-            timestamp: new Date().toISOString(),
+            ...(success !== undefined && { success }),
+            ...(messageObj?.timestamp && { timestamp: messageObj.timestamp }),
+            ...(!messageObj?.timestamp && { timestamp: new Date().toISOString() }),
             path: request.url,
         };
+
+        // Preserve notification field if it exists in the exception response
+        if (notification) {
+            errorResponse.notification = notification;
+        }
 
         response.status(status).json(errorResponse);
     }

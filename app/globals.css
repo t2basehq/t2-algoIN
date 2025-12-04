@@ -250,13 +250,15 @@ body::before {
 .notification-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     gap: 1rem;
     padding: 0.625rem 1rem;
+    padding-right: 3rem; /* Space for close button */
     border-radius: 6px;
     font-size: 0.875rem;
     font-weight: 500;
     animation: slideDown 0.3s ease-out;
+    position: relative;
 }
 
 .notification-item.notification-info {
@@ -287,6 +289,17 @@ body::before {
     flex: 1;
     display: flex;
     align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+
+.notification-item.notification-clickable {
+    transition: all var(--transition-fast);
+}
+
+.notification-item.notification-clickable:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
 .notification-message {
@@ -306,6 +319,11 @@ body::before {
     transition: all var(--transition-fast);
     opacity: 0.7;
     flex-shrink: 0;
+    position: absolute;
+    right: 0.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
 }
 
 .notification-close:hover {

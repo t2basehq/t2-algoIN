@@ -74,85 +74,75 @@ export default function LoginPage() {
     // Show configuration error if Supabase is not set up
     if (!isSupabaseConfigured()) {
         return (
-            <>
-                <Header connectionStatus={connectionStatus} />
-                <div className="container">
-                    <main>
-                        <div className="login-container">
-                            <div className="login-card">
-                                <div className="login-header">
-                                    <div className="logo-circle-large">
-                                        <span className="logo-text">T2</span>
-                                    </div>
-                                    <h1>Configuration Required</h1>
-                                    <p className="login-subtitle">
-                                        Supabase is not configured
-                                    </p>
+            <div className="container">
+                <main>
+                    <div className="login-container">
+                        <div className="login-card">
+                            <div className="login-header">
+                                <div className="logo-circle-large">
+                                    <span className="logo-text">T2</span>
                                 </div>
-                                <div className="login-error">
-                                    <svg
-                                        width="20"
-                                        height="20"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
+                                <h1>Configuration Required</h1>
+                                <p className="login-subtitle">
+                                    Supabase is not configured
+                                </p>
+                            </div>
+                            <div className="login-error">
+                                <svg
+                                    width="20"
+                                    height="20"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                >
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <line x1="12" y1="8" x2="12" y2="12"></line>
+                                    <line
+                                        x1="12"
+                                        y1="16"
+                                        x2="12.01"
+                                        y2="16"
+                                    ></line>
+                                </svg>
+                                <div>
+                                    <p
+                                        style={{
+                                            marginBottom: '0.5rem',
+                                            fontWeight: '600',
+                                        }}
                                     >
-                                        <circle cx="12" cy="12" r="10"></circle>
-                                        <line
-                                            x1="12"
-                                            y1="8"
-                                            x2="12"
-                                            y2="12"
-                                        ></line>
-                                        <line
-                                            x1="12"
-                                            y1="16"
-                                            x2="12.01"
-                                            y2="16"
-                                        ></line>
-                                    </svg>
-                                    <div>
-                                        <p
-                                            style={{
-                                                marginBottom: '0.5rem',
-                                                fontWeight: '600',
-                                            }}
-                                        >
-                                            Missing environment variables:
-                                        </p>
-                                        <ul
-                                            style={{
-                                                marginLeft: '1.5rem',
-                                                marginTop: '0.5rem',
-                                            }}
-                                        >
-                                            <li>NEXT_PUBLIC_SUPABASE_URL</li>
-                                            <li>
-                                                NEXT_PUBLIC_SUPABASE_ANON_KEY
-                                            </li>
-                                        </ul>
-                                        <p
-                                            style={{
-                                                marginTop: '1rem',
-                                                fontSize: '0.9rem',
-                                            }}
-                                        >
-                                            Please add these to your{' '}
-                                            <code>.env</code> file and restart
-                                            the server. See{' '}
-                                            <code>GOOGLE_AUTH_SETUP.md</code>{' '}
-                                            for instructions.
-                                        </p>
-                                    </div>
+                                        Missing environment variables:
+                                    </p>
+                                    <ul
+                                        style={{
+                                            marginLeft: '1.5rem',
+                                            marginTop: '0.5rem',
+                                        }}
+                                    >
+                                        <li>NEXT_PUBLIC_SUPABASE_URL</li>
+                                        <li>NEXT_PUBLIC_SUPABASE_ANON_KEY</li>
+                                    </ul>
+                                    <p
+                                        style={{
+                                            marginTop: '1rem',
+                                            fontSize: '0.9rem',
+                                        }}
+                                    >
+                                        Please add these to your{' '}
+                                        <code>.env</code> file and restart the
+                                        server. See{' '}
+                                        <code>GOOGLE_AUTH_SETUP.md</code> for
+                                        instructions.
+                                    </p>
                                 </div>
                             </div>
                         </div>
-                    </main>
-                </div>
-            </>
+                    </div>
+                </main>
+            </div>
         );
     }
 

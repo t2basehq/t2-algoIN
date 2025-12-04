@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
@@ -72,10 +73,22 @@ export function useMarketData() {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
+        // Try to extract notification from error response
+        try {
+          const errorText = await response.text();
+          const errorData = JSON.parse(errorText);
+          extractAndDispatchNotification(errorData, 'market-status-api');
+        } catch {
+          // Ignore parsing errors
+        }
         throw new Error(`HTTP ${response.status}`);
       }
 
-      const data = await response.json() as { market: MarketStatus };
+      const data = await response.json() as { market: MarketStatus; notification?: any };
+      
+      // Check for notification in successful response
+      extractAndDispatchNotification(data, 'market-status-api');
+      
       setMarketStatus(data.market);
       setIsConnected(true);
       setConnectionStatus('connected');
@@ -105,10 +118,22 @@ export function useMarketData() {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
+        // Try to extract notification from error response
+        try {
+          const errorText = await response.text();
+          const errorData = JSON.parse(errorText);
+          extractAndDispatchNotification(errorData, 'market-time-api');
+        } catch {
+          // Ignore parsing errors
+        }
         throw new Error(`HTTP ${response.status}`);
       }
 
-      const data = await response.json() as MarketTime;
+      const data = await response.json() as MarketTime & { notification?: any };
+      
+      // Check for notification in successful response
+      extractAndDispatchNotification(data, 'market-time-api');
+      
       setMarketTime(data);
     } catch (error: any) {
       // Silently handle abort errors

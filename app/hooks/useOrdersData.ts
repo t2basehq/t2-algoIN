@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update orders every 30 seconds
@@ -92,24 +93,33 @@ export function useOrdersData() {
                     if (!response.ok) {
                         const errorText = await response.text();
                         let errorMessage = `HTTP ${response.status}`;
+                        let errorData: any = null;
                         try {
-                            const errorData = JSON.parse(errorText);
+                            errorData = JSON.parse(errorText);
                             errorMessage =
+                                errorData.error?.message ||
                                 errorData.message ||
                                 errorData.error ||
                                 errorMessage;
+                            
+                            // Check if error response contains a notification
+                            extractAndDispatchNotification(errorData, 'orders-api');
                         } catch {
                             errorMessage = errorText || errorMessage;
                         }
                         throw new Error(errorMessage);
                     }
 
-                    // Backend returns: { success: true, data: OrdersData, timestamp: string }
+                    // Backend returns: { success: true, data: OrdersData, timestamp: string, notification?: any }
                     const responseData = (await response.json()) as {
                         success: boolean;
                         data: OrdersData;
                         timestamp: string;
+                        notification?: any;
                     };
+
+                    // Check for notification in successful response
+                    extractAndDispatchNotification(responseData, 'orders-api');
 
                     if (!responseData.success || !responseData.data) {
                         throw new Error(

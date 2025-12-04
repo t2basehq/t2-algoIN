@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update portfolio every 30 seconds
@@ -90,26 +91,66 @@ export function usePortfolioData() {
                     clearTimeout(timeoutId);
 
                     if (!response.ok) {
-                        const errorText = await response.text();
+                        let errorText: string = '';
+                        let errorData: any = null;
                         let errorMessage = `HTTP ${response.status}`;
+                        
                         try {
-                            const errorData = JSON.parse(errorText);
-                            errorMessage =
-                                errorData.message ||
-                                errorData.error ||
-                                errorMessage;
-                        } catch {
-                            errorMessage = errorText || errorMessage;
+                            // Clone the response to read it multiple times if needed
+                            const responseClone = response.clone();
+                            errorText = await responseClone.text();
+                            console.log('[usePortfolioData] Error response status:', response.status);
+                            console.log('[usePortfolioData] Error response text:', errorText);
+                            
+                            try {
+                                errorData = JSON.parse(errorText);
+                                console.log('[usePortfolioData] Parsed error data:', errorData);
+                                
+                                errorMessage =
+                                    errorData.error?.message ||
+                                    errorData.message ||
+                                    (typeof errorData.error === 'string' ? errorData.error : null) ||
+                                    errorMessage;
+                                
+                                // Check if error response contains a notification
+                                console.log('[usePortfolioData] Checking for notification in error response...');
+                                const notification = extractAndDispatchNotification(errorData, 'portfolio-api');
+                                if (notification) {
+                                    console.log('[usePortfolioData] ✅ Notification extracted and dispatched');
+                                } else {
+                                    console.log('[usePortfolioData] No notification found in error response');
+                                }
+                            } catch (parseError) {
+                                console.error('[usePortfolioData] Failed to parse error JSON:', parseError);
+                                console.error('[usePortfolioData] Error text that failed to parse:', errorText);
+                                errorMessage = errorText || errorMessage;
+                            }
+                        } catch (textError) {
+                            console.error('[usePortfolioData] Failed to read error response:', textError);
                         }
+                        
                         throw new Error(errorMessage);
                     }
 
-                    // Backend returns: { success: true, data: PortfolioData, timestamp: string }
+                    // Backend returns: { success: true, data: PortfolioData, timestamp: string, notification?: any }
                     const responseData = (await response.json()) as {
                         success: boolean;
                         data: PortfolioData;
                         timestamp: string;
+                        notification?: any;
                     };
+
+                    console.log('[usePortfolioData] Success response received:', {
+                        success: responseData.success,
+                        hasData: !!responseData.data,
+                        hasNotification: !!responseData.notification,
+                    });
+
+                    // Check for notification in successful response
+                    const notification = extractAndDispatchNotification(responseData, 'portfolio-api');
+                    if (notification) {
+                        console.log('[usePortfolioData] ✅ Notification extracted from success response');
+                    }
 
                     if (!responseData.success || !responseData.data) {
                         throw new Error(
