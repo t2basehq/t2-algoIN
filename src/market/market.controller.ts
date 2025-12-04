@@ -109,7 +109,7 @@ export class MarketController {
     @ApiOperation({
         summary: 'Search instruments',
         description:
-            'Fetches instruments from DhanHQ for the specified exchange segment and filters them based on the provided criteria (symbol, name, securityId, tradingSymbol). Uses the authenticated user\'s DhanHQ access token from their profile.',
+            "Fetches instruments from DhanHQ for the specified exchange segment and filters them based on the provided criteria (symbol, name, securityId, tradingSymbol, displayname). Uses the authenticated user's DhanHQ access token from their profile.",
     })
     @ApiParam({
         name: 'exchangeSegment',
@@ -127,7 +127,8 @@ export class MarketController {
     })
     @ApiResponse({
         status: 400,
-        description: 'Invalid request parameters or DhanHQ access token not found',
+        description:
+            'Invalid request parameters or DhanHQ access token not found',
     })
     @ApiResponse({
         status: 401,
@@ -179,7 +180,7 @@ export class MarketController {
     })
     getPrimaryInstrument() {
         const primaryInstrument = getPrimaryInstrument();
-        
+
         return {
             success: true,
             data: primaryInstrument,

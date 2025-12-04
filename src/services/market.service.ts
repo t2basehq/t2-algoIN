@@ -258,10 +258,11 @@ export class MarketService {
       if (filters.instrument) {
         const instrumentKeyLower = filters.instrument.toLowerCase();
         filteredInstruments = filteredInstruments.filter((inst) => {
-          // Search across multiple fields: tradingSymbol, symbol, name, and other common fields
+          // Search across multiple fields: tradingSymbol, symbol, name, displayname, and other common fields
           const tradingSymbol = inst.tradingSymbol?.toLowerCase() || '';
           const symbol = inst.symbol?.toLowerCase() || '';
           const name = inst.name?.toLowerCase() || '';
+          const displayName = (inst as any).displayname?.toLowerCase() || '';
           const instrumentName = (inst as any).instrumentname?.toLowerCase() || '';
           const instrumentType = (inst as any).instrumenttype?.toLowerCase() || '';
           
@@ -269,6 +270,7 @@ export class MarketService {
             tradingSymbol.includes(instrumentKeyLower) ||
             symbol.includes(instrumentKeyLower) ||
             name.includes(instrumentKeyLower) ||
+            displayName.includes(instrumentKeyLower) ||
             instrumentName.includes(instrumentKeyLower) ||
             instrumentType.includes(instrumentKeyLower)
           );
@@ -309,6 +311,15 @@ export class MarketService {
           // Exact match on symbolname field only (case-insensitive)
           const symbolname = (inst as any).symbolname?.toLowerCase() || '';
           return symbolname === symbolnameLower;
+        });
+      }
+
+      if (filters.displayname) {
+        const displaynameLower = filters.displayname.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) => {
+          // Case-insensitive partial match on displayname field
+          const displayname = (inst as any).displayname?.toLowerCase() || '';
+          return displayname.includes(displaynameLower);
         });
       }
 
