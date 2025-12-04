@@ -2,16 +2,20 @@
  * Orders API Controller
  */
 
-import { Controller, Get, Patch, Body, Param } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
     ApiOperation,
     ApiResponse,
     ApiOkResponse,
+    ApiBearerAuth,
 } from '@nestjs/swagger';
 import { OrdersService } from '../services/orders.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
+import { UseGuards } from '@nestjs/common';
+import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
+import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 
 interface OrdersResponseDto {
     success: boolean;
@@ -85,6 +89,57 @@ export class OrdersController {
         return {
             success: true,
             data,
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * POST /api/v1/orders/sync
+     * Fetch orders from DhanHQ API and save BUY orders to trade_orders table
+     */
+    @Post('sync')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
+    @Throttle({ default: { limit: 10, ttl: 60000 } }) // 10 requests per minute
+    @ApiOperation({
+        summary: 'Sync orders from DhanHQ',
+        description:
+            'Fetches orders from DhanHQ API, filters BUY orders, and saves/updates them in the trade_orders table.',
+    })
+    @ApiOkResponse({
+        description: 'Orders synced successfully',
+        type: Object,
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Invalid or missing authentication token',
+    })
+    @ApiResponse({
+        status: 400,
+        description: 'DhanHQ access token not found in profile',
+    })
+    @ApiResponse({
+        status: 502,
+        description: 'DhanHQ API error',
+    })
+    async syncOrders(
+        @CurrentUserId() userId: string,
+    ): Promise<{
+        success: boolean;
+        data: {
+            totalFetched: number;
+            buyOrdersCount: number;
+            savedCount: number;
+            updatedCount: number;
+        };
+        message: string;
+        timestamp: string;
+    }> {
+        const result = await this.ordersService.syncOrdersFromDhan(userId);
+        return {
+            success: true,
+            data: result,
+            message: `Successfully synced ${result.buyOrdersCount} BUY orders. ${result.savedCount} new orders saved, ${result.updatedCount} orders updated.`,
             timestamp: new Date().toISOString(),
         };
     }

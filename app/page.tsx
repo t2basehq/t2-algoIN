@@ -14,6 +14,7 @@ import PortfolioCard from './components/PortfolioCard';
 import ActivityCard from './components/ActivityCard';
 import ConfirmationDialog from './components/ConfirmationDialog';
 import ProtectedRoute from './components/ProtectedRoute';
+import ConnectionBanner from './components/ConnectionBanner';
 
 function HomeContent() {
     const [isMounted, setIsMounted] = useState(false);
@@ -110,6 +111,7 @@ function HomeContent() {
 
     return (
         <>
+            <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
             <NotificationBar />
             <PageLayout>

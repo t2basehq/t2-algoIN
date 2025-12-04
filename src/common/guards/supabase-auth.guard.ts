@@ -79,7 +79,18 @@ export class SupabaseAuthGuard implements CanActivate {
             } = await this.supabaseClient.auth.getUser(token);
 
             if (error) {
-                this.logger.warn(`Token verification failed: ${error.message}`);
+                // Handle expired tokens more gracefully (common case, not an error)
+                const isExpired = error.message.includes('expired') || 
+                                 error.message.includes('token is expired');
+                
+                if (isExpired) {
+                    // Expired tokens are expected - log at debug level only
+                    this.logger.debug(`Token expired: ${error.message}`);
+                } else {
+                    // Other token errors are logged as warnings
+                    this.logger.warn(`Token verification failed: ${error.message}`);
+                }
+                
                 throw new UnauthorizedException(
                     `Invalid token: ${error.message}`,
                 );
@@ -97,10 +108,14 @@ export class SupabaseAuthGuard implements CanActivate {
             this.logger.debug(`User authenticated: ${user.id} (${user.email})`);
             return true;
         } catch (error) {
+            // If it's already an UnauthorizedException, just re-throw it
+            // Don't log it again as an error since we've already logged it above
             if (error instanceof UnauthorizedException) {
                 throw error;
             }
-            this.logger.error('Error verifying token:', error);
+            
+            // Only log unexpected errors with full stack trace
+            this.logger.error('Unexpected error verifying token:', error);
             throw new UnauthorizedException('Token verification failed');
         }
     }

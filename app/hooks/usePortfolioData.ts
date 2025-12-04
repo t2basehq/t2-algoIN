@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
@@ -45,6 +46,7 @@ interface PortfolioData {
 
 export function usePortfolioData() {
     const { isKilled } = useKillSwitch();
+    const { session } = useAuth();
     const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -67,6 +69,13 @@ export function usePortfolioData() {
                 return null;
             }
 
+            // Check if user is authenticated
+            if (!session?.access_token) {
+                setError('Not authenticated. Please sign in.');
+                setIsLoading(false);
+                return null;
+            }
+
             try {
                 if (showLoading) {
                     setIsLoading(true);
@@ -81,6 +90,7 @@ export function usePortfolioData() {
                     const fetchOptions: RequestInit = {
                         signal: controller.signal,
                         headers: {
+                            'Authorization': `Bearer ${session.access_token}`,
                             'Cache-Control': 'no-cache',
                             'Content-Type': 'application/json',
                         },
@@ -168,15 +178,25 @@ export function usePortfolioData() {
                 }
             } catch (error: any) {
                 if (error.name !== 'AbortError') {
-                    const errorMessage =
-                        error.message || 'Failed to fetch portfolio positions';
+                    let errorMessage = error.message || 'Failed to fetch portfolio positions';
+                    
+                    // Provide more helpful error messages
+                    if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
+                        errorMessage = 'Cannot connect to backend API. Please ensure the server is running on http://localhost:3000';
+                    } else if (error.message?.includes('HTTP 404')) {
+                        errorMessage = 'API endpoint not found. Please check if the backend server is running.';
+                    } else if (error.message?.includes('HTTP 500')) {
+                        errorMessage = 'Server error. Please check the backend logs.';
+                    }
+                    
+                    console.error('[usePortfolioData] fetchPortfolio error:', errorMessage, error);
                     setError(errorMessage);
                     setIsLoading(false);
                 }
                 return null;
             }
         },
-        [isMounted, isKilled],
+        [isMounted, isKilled, session?.access_token],
     );
 
     useEffect(() => {
@@ -190,40 +210,46 @@ export function usePortfolioData() {
             return;
         }
 
-        // Initial load
-        fetchPortfolio(true).catch(() => {
-            // Silently handle errors - error state is already set in fetchPortfolio
-        });
+        // Only fetch if user is authenticated
+        if (session?.access_token) {
+            // Initial load
+            fetchPortfolio(true).catch(() => {
+                // Silently handle errors - error state is already set in fetchPortfolio
+            });
 
-        // Set up interval
-        const interval = setInterval(() => {
-            if (!isKilled) {
-                fetchPortfolio(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        }, UPDATE_INTERVAL);
+            // Set up interval
+            const interval = setInterval(() => {
+                if (!isKilled && session?.access_token) {
+                    fetchPortfolio(false).catch(() => {
+                        // Silently handle errors
+                    });
+                }
+            }, UPDATE_INTERVAL);
 
-        // Handle visibility change
-        const handleVisibilityChange = () => {
-            if (!document.hidden && !isKilled) {
-                fetchPortfolio(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        };
+            // Handle visibility change
+            const handleVisibilityChange = () => {
+                if (!document.hidden && !isKilled && session?.access_token) {
+                    fetchPortfolio(false).catch(() => {
+                        // Silently handle errors
+                    });
+                }
+            };
 
-        document.addEventListener('visibilitychange', handleVisibilityChange);
+            document.addEventListener('visibilitychange', handleVisibilityChange);
 
-        return () => {
-            clearInterval(interval);
-            document.removeEventListener(
-                'visibilitychange',
-                handleVisibilityChange,
-            );
-        };
+            return () => {
+                clearInterval(interval);
+                document.removeEventListener(
+                    'visibilitychange',
+                    handleVisibilityChange,
+                );
+            };
+        } else {
+            // User not authenticated - set loading to false
+            setIsLoading(false);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMounted, isKilled]);
+    }, [isMounted, isKilled, session?.access_token]);
 
     const formatCurrency = (value: number): string => {
         return new Intl.NumberFormat('en-IN', {

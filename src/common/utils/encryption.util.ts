@@ -103,3 +103,4 @@ export async function decrypt(encryptedText: string): Promise<string> {
         throw new Error('Failed to decrypt data');
     }
 }
+

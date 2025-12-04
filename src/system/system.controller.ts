@@ -71,17 +71,54 @@ export class SystemController {
     })
     getStats(): SystemStatsResponseDto {
         const cacheStats = this.cacheService.getStats();
+        const wsStatus = this.dhanWebSocketService.getConnectionStatus();
 
         return {
             success: true,
             data: {
                 cache: cacheStats,
+                websocket: {
+                    connected: wsStatus.connected,
+                    subscribedCount: wsStatus.subscribedCount,
+                },
                 process: {
                     uptime: process.uptime(),
                     memory: process.memoryUsage(),
                     cpu: process.cpuUsage(),
                 },
             },
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * GET /api/v1/system/websocket/status
+     * Get WebSocket connection status
+     */
+    @Get('websocket/status')
+    @ApiOperation({
+        summary: 'Get WebSocket connection status',
+        description:
+            'Returns the current status of the DhanHQ WebSocket connection including connection state and subscription count.',
+    })
+    @ApiOkResponse({
+        description: 'WebSocket status retrieved successfully',
+        schema: {
+            type: 'object',
+            properties: {
+                success: { type: 'boolean' },
+                connected: { type: 'boolean' },
+                subscribedCount: { type: 'number' },
+                timestamp: { type: 'string' },
+            },
+        },
+    })
+    getWebSocketStatus() {
+        const status = this.dhanWebSocketService.getConnectionStatus();
+        return {
+            success: true,
+            connected: status.connected,
+            subscribedCount: status.subscribedCount,
             timestamp: new Date().toISOString(),
         };
     }
@@ -127,6 +164,71 @@ export class SystemController {
     }
 
     /**
+     * POST /api/v1/system/websocket/connect
+     * Manually trigger WebSocket connection (for testing)
+     */
+    @Post('websocket/connect')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
+    @ApiOperation({
+        summary: 'Manually connect WebSocket',
+        description:
+            'Manually triggers a connection to the DhanHQ WebSocket using the authenticated user\'s credentials. Useful for testing and debugging.',
+    })
+    @ApiOkResponse({
+        description: 'WebSocket connection initiated',
+        schema: {
+            type: 'object',
+            properties: {
+                success: { type: 'boolean' },
+                message: { type: 'string' },
+                status: { type: 'object' },
+                timestamp: { type: 'string' },
+            },
+        },
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Authentication required',
+    })
+    async connectWebSocket(@CurrentUserId() userId: string) {
+        try {
+            const statusBefore = this.dhanWebSocketService.getConnectionStatus();
+            if (statusBefore.connected) {
+                return {
+                    success: true,
+                    message: 'WebSocket already connected',
+                    status: statusBefore,
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            await this.dhanWebSocketService.connect(userId);
+
+            // Wait a bit for connection to establish
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+
+            const statusAfter = this.dhanWebSocketService.getConnectionStatus();
+            return {
+                success: true,
+                message: statusAfter.connected
+                    ? 'WebSocket connection established'
+                    : 'WebSocket connection attempt made (check status)',
+                status: statusAfter,
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error: any) {
+            this.logger.error('Failed to connect WebSocket:', error);
+            return {
+                success: false,
+                message: error.message || 'Failed to connect WebSocket',
+                status: this.dhanWebSocketService.getConnectionStatus(),
+                timestamp: new Date().toISOString(),
+            };
+        }
+    }
+
+    /**
      * POST /api/v1/system/restart
      * Restart all WebSocket and API connections
      */
@@ -158,7 +260,7 @@ export class SystemController {
     async restartConnections(@CurrentUserId() userId: string) {
         try {
             // Reconnect DhanHQ WebSocket
-            await this.dhanWebSocketService.connect();
+            await this.dhanWebSocketService.connect(userId);
 
             // Create notification immediately
             const notification = await this.supabaseService.createNotification(

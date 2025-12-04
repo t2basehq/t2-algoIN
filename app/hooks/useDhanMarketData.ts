@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { useAuth } from '../contexts/AuthContext';
 
 /**
  * Market data from DhanHQ
@@ -93,6 +94,7 @@ export function useDhanMarketData(
     } = options;
 
     const { isKilled } = useKillSwitch();
+    const { user } = useAuth();
 
     const [marketData, setMarketData] = useState<MarketData | null>(null);
     const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>({
@@ -165,8 +167,9 @@ export function useDhanMarketData(
             reconnectAttemptsRef.current = 0;
 
             // Auto-subscribe if enabled
-            if (autoSubscribe) {
+            if (autoSubscribe && user?.id) {
                 const subscribeData: any = {
+                    userId: user.id, // Include user ID for authentication
                     requestCode: requestCode,
                 };
 
@@ -287,6 +290,7 @@ export function useDhanMarketData(
         autoSubscribe,
         getSocketUrl,
         isKilled,
+        user?.id,
     ]);
 
     /**
@@ -323,7 +327,14 @@ export function useDhanMarketData(
             const subscribeRequestCode =
                 subscribeOptions?.requestCode || requestCode;
 
+            // Include user ID for authentication
+            if (!user?.id) {
+                console.warn('Cannot subscribe: User not authenticated');
+                return;
+            }
+
             const subscribeData: any = {
+                userId: user.id, // Include user ID for authentication
                 requestCode: subscribeRequestCode,
             };
 
@@ -339,7 +350,7 @@ export function useDhanMarketData(
 
             socket.emit('subscribe', subscribeData);
         },
-        [symbol, exchangeSegment, securityId, requestCode],
+        [symbol, exchangeSegment, securityId, requestCode, user?.id],
     );
 
     /**

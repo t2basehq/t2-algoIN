@@ -2,18 +2,20 @@
  * Portfolio API Controller
  */
 
-import { Controller, Get, HttpException, HttpStatus, Logger, Req } from '@nestjs/common';
+import { Controller, Get, HttpException, HttpStatus, Logger, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
     ApiOperation,
     ApiResponse,
     ApiOkResponse,
+    ApiBearerAuth,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
 import { PortfolioService } from '../services/portfolio.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
+import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 
 interface PortfolioResponseDto {
     success: boolean;
@@ -49,6 +51,8 @@ interface PortfolioErrorResponseDto {
 
 @ApiTags('Portfolio')
 @Controller('api/v1/portfolio')
+@UseGuards(SupabaseAuthGuard)
+@ApiBearerAuth()
 export class PortfolioController {
     private readonly logger = new Logger(PortfolioController.name);
     
@@ -67,28 +71,29 @@ export class PortfolioController {
     @ApiOperation({
         summary: 'Get portfolio positions',
         description:
-            'Returns the current portfolio positions from DhanHQ API including total value, P&L, and individual positions.',
+            'Returns the current portfolio positions from DhanHQ API including total value, P&L, and individual positions. Uses the authenticated user\'s DhanHQ access token from their profile.',
     })
     @ApiOkResponse({
         description: 'Portfolio positions retrieved successfully',
         type: Object,
     })
     @ApiResponse({
+        status: 400,
+        description: 'DhanHQ access token not found in user profile',
+    })
+    @ApiResponse({
         status: 502,
         description: 'DhanHQ API error',
     })
     @ApiResponse({
-        status: 503,
-        description: 'DhanHQ access token not configured',
+        status: 401,
+        description: 'Unauthorized - Authentication required',
     })
     async getPositions(
-        @Req() request: Request,
+        @CurrentUserId() userId: string,
     ): Promise<PortfolioResponseDto | PortfolioErrorResponseDto> {
-        // Extract user ID if available (from optional auth)
-        const userId = (request as any).userId || (request as any).user?.id;
-        
         try {
-            const data = await this.portfolioService.getPositions();
+            const data = await this.portfolioService.getPositions(userId);
             return {
                 success: true,
                 data,
@@ -177,6 +182,8 @@ export class PortfolioController {
  */
 @ApiTags('Portfolio')
 @Controller('api/v1')
+@UseGuards(SupabaseAuthGuard)
+@ApiBearerAuth()
 export class PositionsController {
     private readonly logger = new Logger(PositionsController.name);
     
@@ -196,28 +203,29 @@ export class PositionsController {
     @ApiOperation({
         summary: 'Get portfolio positions (alias)',
         description:
-            'Alias endpoint for /api/v1/portfolio/positions. Returns the current portfolio positions from DhanHQ API.',
+            'Alias endpoint for /api/v1/portfolio/positions. Returns the current portfolio positions from DhanHQ API. Uses the authenticated user\'s DhanHQ access token from their profile.',
     })
     @ApiOkResponse({
         description: 'Portfolio positions retrieved successfully',
         type: Object,
     })
     @ApiResponse({
+        status: 400,
+        description: 'DhanHQ access token not found in user profile',
+    })
+    @ApiResponse({
         status: 502,
         description: 'DhanHQ API error',
     })
     @ApiResponse({
-        status: 503,
-        description: 'DhanHQ access token not configured',
+        status: 401,
+        description: 'Unauthorized - Authentication required',
     })
     async getPositions(
-        @Req() request: Request,
+        @CurrentUserId() userId: string,
     ): Promise<PortfolioResponseDto | PortfolioErrorResponseDto> {
-        // Extract user ID if available (from optional auth)
-        const userId = (request as any).userId || (request as any).user?.id;
-        
         try {
-            const data = await this.portfolioService.getPositions();
+            const data = await this.portfolioService.getPositions(userId);
             return {
                 success: true,
                 data,

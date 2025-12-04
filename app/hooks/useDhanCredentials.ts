@@ -43,13 +43,20 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
             setIsLoading(true);
             setError(null);
 
+            // Add timeout to prevent hanging
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+
             const response = await fetch(`${API_BASE}/dhan-credentials`, {
                 method: 'GET',
                 headers: {
                     Authorization: `Bearer ${session.access_token}`,
                     'Content-Type': 'application/json',
                 },
+                signal: controller.signal,
             });
+
+            clearTimeout(timeoutId);
 
             if (!response.ok) {
                 if (response.status === 401) {
@@ -67,10 +74,15 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
                 throw new Error(data.message || 'Failed to fetch credentials');
             }
         } catch (err: any) {
-            const errorMessage =
-                err.message || 'Failed to fetch DhanHQ credentials';
-            setError(errorMessage);
-            console.error('Error fetching credentials:', err);
+            if (err.name === 'AbortError') {
+                setError('Request timeout. Please check your connection.');
+                console.error('Request timeout fetching credentials');
+            } else {
+                const errorMessage =
+                    err.message || 'Failed to fetch DhanHQ credentials';
+                setError(errorMessage);
+                console.error('Error fetching credentials:', err);
+            }
         } finally {
             setIsLoading(false);
         }
@@ -90,6 +102,10 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
                 setIsLoading(true);
                 setError(null);
 
+                // Add timeout to prevent hanging
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+
                 const response = await fetch(`${API_BASE}/dhan-credentials`, {
                     method: 'PUT',
                     headers: {
@@ -97,7 +113,10 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify(newCredentials),
+                    signal: controller.signal,
                 });
+
+                clearTimeout(timeoutId);
 
                 if (!response.ok) {
                     if (response.status === 401) {
@@ -128,10 +147,15 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
                     );
                 }
             } catch (err: any) {
-                const errorMessage =
-                    err.message || 'Failed to update DhanHQ credentials';
-                setError(errorMessage);
-                console.error('Error updating credentials:', err);
+                if (err.name === 'AbortError') {
+                    setError('Request timeout. Please check your connection.');
+                    console.error('Request timeout updating credentials');
+                } else {
+                    const errorMessage =
+                        err.message || 'Failed to update DhanHQ credentials';
+                    setError(errorMessage);
+                    console.error('Error updating credentials:', err);
+                }
                 return false;
             } finally {
                 setIsLoading(false);
@@ -158,3 +182,4 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
         refreshCredentials: fetchCredentials,
     };
 }
+

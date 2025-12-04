@@ -2,18 +2,21 @@
  * Legacy API Controller - Backward compatibility endpoints
  */
 
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
     ApiOperation,
     ApiResponse,
     ApiOkResponse,
+    ApiBearerAuth,
 } from '@nestjs/swagger';
 import { MarketService } from '../services/market.service.js';
 import { CacheService } from '../services/cache.service.js';
 import { PortfolioService, PortfolioSummary } from '../services/portfolio.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
+import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
+import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import {
     LegacyStatusResponseDto,
     LegacyMarketTimeResponseDto,
@@ -126,23 +129,33 @@ export class ApiController {
      * Legacy portfolio endpoint - uses lenient limiter for frequent updates
      */
     @Get('portfolio')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
     @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
     @CacheTTL(10) // Cache for 10 seconds
     @ApiOperation({
         summary: 'Get portfolio positions (Legacy)',
         description:
-            'Legacy endpoint for backward compatibility. Returns current portfolio positions. Use /api/v1/portfolio/positions for the new endpoint.',
+            'Legacy endpoint for backward compatibility. Returns current portfolio positions using the authenticated user\'s DhanHQ access token. Use /api/v1/portfolio/positions for the new endpoint.',
         deprecated: true,
     })
     @ApiOkResponse({
         description: 'Portfolio positions retrieved successfully',
     })
     @ApiResponse({
+        status: 400,
+        description: 'DhanHQ access token not found in user profile',
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Authentication required',
+    })
+    @ApiResponse({
         status: 429,
         description: 'Too many requests - Rate limit exceeded',
     })
-    async getPortfolio(): Promise<{ portfolio: PortfolioSummary; timestamp: string }> {
-        const data = await this.portfolioService.getPositions();
+    async getPortfolio(@CurrentUserId() userId: string): Promise<{ portfolio: PortfolioSummary; timestamp: string }> {
+        const data = await this.portfolioService.getPositions(userId);
         return {
             portfolio: data,
             timestamp: new Date().toISOString(),

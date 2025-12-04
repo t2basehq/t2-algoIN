@@ -146,8 +146,18 @@ export function useOrdersData() {
                 }
             } catch (error: any) {
                 if (error.name !== 'AbortError') {
-                    const errorMessage =
-                        error.message || 'Failed to fetch orders';
+                    let errorMessage = error.message || 'Failed to fetch orders';
+                    
+                    // Provide more helpful error messages
+                    if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
+                        errorMessage = 'Cannot connect to backend API. Please ensure the server is running on http://localhost:3000';
+                    } else if (error.message?.includes('HTTP 404')) {
+                        errorMessage = 'API endpoint not found. Please check if the backend server is running.';
+                    } else if (error.message?.includes('HTTP 500')) {
+                        errorMessage = 'Server error. Please check the backend logs.';
+                    }
+                    
+                    console.error('[useOrdersData] fetchOrders error:', errorMessage, error);
                     setError(errorMessage);
                     setIsLoading(false);
                 }

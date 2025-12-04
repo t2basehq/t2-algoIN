@@ -5,6 +5,7 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { SupabaseService } from './supabase.service.js';
 import { logger } from '../utils/logger.js';
+import { config } from '../config/config.js';
 
 export interface OrdersSummary {
     totalOrders: number;
@@ -296,6 +297,249 @@ export class OrdersService {
             );
             throw new HttpException(
                 `Failed to update order: ${error.message}`,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
+    /**
+     * Fetch orders from DhanHQ API and save BUY orders to trade_orders table
+     */
+    async syncOrdersFromDhan(userId: string): Promise<{
+        totalFetched: number;
+        buyOrdersCount: number;
+        savedCount: number;
+        updatedCount: number;
+    }> {
+        logger.info(`Syncing orders from DhanHQ API for user: ${userId}`);
+
+        if (!userId) {
+            logger.error('User ID is required to sync orders');
+            throw new HttpException(
+                'User ID is required. Please authenticate first.',
+                HttpStatus.UNAUTHORIZED,
+            );
+        }
+
+        // Get user's profile to retrieve access token
+        const profile = await this.supabaseService.getProfile(userId);
+
+        if (!profile || !profile.dhan_access_token) {
+            logger.error(
+                `DhanHQ access token not found for user ${userId}. Please set credentials in profile.`,
+            );
+            throw new HttpException(
+                'DhanHQ access token not found. Please set your credentials in the profile settings.',
+                HttpStatus.BAD_REQUEST,
+            );
+        }
+
+        const accessToken = profile.dhan_access_token;
+
+        if (!this.supabaseService.isDatabaseConnected()) {
+            logger.error('Database not connected');
+            throw new HttpException(
+                'Database not connected. Please check Supabase configuration.',
+                HttpStatus.SERVICE_UNAVAILABLE,
+            );
+        }
+
+        try {
+            // Fetch orders from DhanHQ API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
+            logger.info(`Fetching orders from DhanHQ API: ${apiUrl}`);
+
+            const response = await fetch(apiUrl, {
+                method: 'GET',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error: ${response.status} - ${errorText}`,
+                );
+                throw new HttpException(
+                    `DhanHQ API error: ${response.status} - ${errorText}`,
+                    HttpStatus.BAD_GATEWAY,
+                );
+            }
+
+            const ordersData: any = await response.json();
+            logger.info(`Received orders data from DhanHQ API`);
+
+            // Handle different response formats
+            let orders: any[] = [];
+            if (Array.isArray(ordersData)) {
+                orders = ordersData;
+            } else if (ordersData?.data && Array.isArray(ordersData.data)) {
+                orders = ordersData.data;
+            } else if (ordersData?.orders && Array.isArray(ordersData.orders)) {
+                orders = ordersData.orders;
+            } else {
+                logger.warn('Unexpected orders response format:', ordersData);
+                orders = [];
+            }
+
+            logger.info(`Total orders fetched from DhanHQ: ${orders.length}`);
+
+            // Filter only BUY orders
+            const buyOrders = orders.filter(
+                (order) =>
+                    order.transactionType === 'BUY' ||
+                    order.transaction_type === 'BUY',
+            );
+
+            logger.info(`Filtered BUY orders: ${buyOrders.length}`);
+
+            if (buyOrders.length === 0) {
+                return {
+                    totalFetched: orders.length,
+                    buyOrdersCount: 0,
+                    savedCount: 0,
+                    updatedCount: 0,
+                };
+            }
+
+            // Get database client
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                throw new HttpException(
+                    'Database client not available',
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                );
+            }
+
+            let savedCount = 0;
+            let updatedCount = 0;
+
+            // Process each BUY order
+            for (const order of buyOrders) {
+                try {
+                    // Map DhanHQ order fields to database fields
+                    const orderId =
+                        order.orderId ||
+                        order.order_id ||
+                        order.exchangeOrderId ||
+                        order.exchange_order_id ||
+                        '';
+
+                    if (!orderId) {
+                        logger.warn('Skipping order without orderId:', order);
+                        continue;
+                    }
+
+                    // Check if order already exists
+                    const { data: existingOrder } = await client
+                        .from('trade_orders')
+                        .select('order_id')
+                        .eq('order_id', orderId)
+                        .single();
+
+                    const orderData: any = {
+                        order_id: orderId,
+                        transaction_type: 'BUY',
+                        order_status:
+                            order.orderStatus ||
+                            order.order_status ||
+                            order.status ||
+                            'UNKNOWN',
+                        exchange_segment:
+                            order.exchangeSegment ||
+                            order.exchange_segment ||
+                            null,
+                        order_type: order.orderType || order.order_type || null,
+                        trading_symbol:
+                            order.tradingSymbol ||
+                            order.trading_symbol ||
+                            order.symbol ||
+                            null,
+                        securityid:
+                            order.securityId ||
+                            order.security_id ||
+                            order.securityid ||
+                            null,
+                        quantity: order.quantity || 0,
+                        price: order.price || null,
+                        filled_qty:
+                            order.filledQuantity ||
+                            order.filled_quantity ||
+                            order.filled_qty ||
+                            0,
+                        avg_trading_price:
+                            order.averagePrice ||
+                            order.average_price ||
+                            order.avg_trading_price ||
+                            null,
+                    };
+
+                    if (existingOrder) {
+                        // Update existing order
+                        const { error: updateError } = await client
+                            .from('trade_orders')
+                            .update(orderData)
+                            .eq('order_id', orderId);
+
+                        if (updateError) {
+                            logger.error(
+                                `Error updating order ${orderId}:`,
+                                updateError,
+                            );
+                        } else {
+                            updatedCount++;
+                            logger.debug(`Updated order: ${orderId}`);
+                        }
+                    } else {
+                        // Insert new order
+                        const { error: insertError } = await client
+                            .from('trade_orders')
+                            .insert(orderData);
+
+                        if (insertError) {
+                            logger.error(
+                                `Error inserting order ${orderId}:`,
+                                insertError,
+                            );
+                        } else {
+                            savedCount++;
+                            logger.debug(`Saved new order: ${orderId}`);
+                        }
+                    }
+                } catch (orderError: any) {
+                    logger.error(
+                        `Error processing order: ${orderError.message}`,
+                        orderError,
+                    );
+                    // Continue with next order
+                }
+            }
+
+            logger.info(
+                `Orders sync completed. Total: ${orders.length}, BUY: ${buyOrders.length}, Saved: ${savedCount}, Updated: ${updatedCount}`,
+            );
+
+            return {
+                totalFetched: orders.length,
+                buyOrdersCount: buyOrders.length,
+                savedCount,
+                updatedCount,
+            };
+        } catch (error: any) {
+            if (error instanceof HttpException) {
+                logger.error(`Orders sync error: ${error.message}`);
+                throw error;
+            }
+
+            logger.error(
+                `Unexpected error syncing orders: ${error.message}`,
+                error,
+            );
+            throw new HttpException(
+                `Failed to sync orders: ${error.message}`,
                 HttpStatus.INTERNAL_SERVER_ERROR,
             );
         }

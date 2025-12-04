@@ -4,15 +4,21 @@ import { useState, useEffect } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useOrdersData } from '../hooks/useOrdersData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
 import NotificationBar from '../components/NotificationBar';
 import PageLayout from '../components/PageLayout';
 import PositionCard from '../components/PositionCard';
 import ActivityCard from '../components/ActivityCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
+import ConnectionBanner from '../components/ConnectionBanner';
 
 export default function TradePage() {
   const [isMounted, setIsMounted] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const { session } = useAuth();
+  
   const {
     connectionStatus,
     activities,
@@ -53,6 +59,44 @@ export default function TradePage() {
     }
   };
 
+  const handleSyncAndRefresh = async () => {
+    if (!session?.access_token) {
+      setSyncError('Not authenticated. Please sign in.');
+      return;
+    }
+
+    setIsSyncing(true);
+    setSyncError(null);
+
+    try {
+      // First, sync orders from DhanHQ API
+      const syncResponse = await fetch('/api/v1/orders/sync', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!syncResponse.ok) {
+        const errorData = await syncResponse.json().catch(() => ({}));
+        const errorMessage = errorData.message || errorData.error?.message || `HTTP ${syncResponse.status}`;
+        throw new Error(errorMessage);
+      }
+
+      const syncResult = await syncResponse.json();
+      console.log('[TradePage] Orders synced successfully:', syncResult);
+
+      // Then, refetch orders from database
+      await refetchOrders();
+    } catch (error: any) {
+      console.error('[TradePage] Sync error:', error);
+      setSyncError(error.message || 'Failed to sync orders from DhanHQ');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   useEffect(() => {
     setIsMounted(true);
   }, []);
@@ -84,6 +128,7 @@ export default function TradePage() {
 
   return (
     <>
+      <ConnectionBanner />
       <Header connectionStatus={connectionStatus} />
       <NotificationBar />
       <PageLayout>
@@ -95,12 +140,12 @@ export default function TradePage() {
                 <div className="positions-header">
                   <h2>Orders</h2>
                   <button
-                    onClick={() => refetchOrders()}
-                    disabled={ordersLoading}
+                    onClick={handleSyncAndRefresh}
+                    disabled={ordersLoading || isSyncing}
                     className="refresh-button"
-                    title="Refresh orders"
+                    title="Sync from DhanHQ and refresh orders"
                   >
-                    {ordersLoading ? (
+                    {ordersLoading || isSyncing ? (
                       <span className="button-spinner"></span>
                     ) : (
                       '🔄'
@@ -108,25 +153,58 @@ export default function TradePage() {
                   </button>
                 </div>
                 
-                {ordersLoading ? (
+                {syncError && (
+                  <div className="sync-error" style={{
+                    padding: '8px 12px',
+                    marginBottom: '12px',
+                    backgroundColor: '#fee',
+                    border: '1px solid #fcc',
+                    borderRadius: '4px',
+                    color: '#c33',
+                    fontSize: '14px',
+                  }}>
+                    Sync Error: {syncError}
+                    <button
+                      onClick={() => setSyncError(null)}
+                      style={{
+                        marginLeft: '8px',
+                        padding: '2px 8px',
+                        background: 'transparent',
+                        border: '1px solid #c33',
+                        borderRadius: '4px',
+                        color: '#c33',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+                
+                {ordersLoading || isSyncing ? (
                   <div className="positions-loading">
                     <div className="spinner"></div>
+                    {isSyncing && (
+                      <p style={{ marginTop: '12px', textAlign: 'center', color: '#666' }}>
+                        Syncing orders from DhanHQ...
+                      </p>
+                    )}
                   </div>
                 ) : ordersError ? (
                   <div className="positions-error">
                     <span>Error: {ordersError}</span>
                     <button
-                      onClick={() => refetchOrders()}
-                      disabled={ordersLoading}
+                      onClick={handleSyncAndRefresh}
+                      disabled={ordersLoading || isSyncing}
                       className="retry-button"
                     >
-                      {ordersLoading ? (
+                      {ordersLoading || isSyncing ? (
                         <>
                           <span className="button-spinner"></span>
-                          <span>Retrying...</span>
+                          <span>{isSyncing ? 'Syncing...' : 'Retrying...'}</span>
                         </>
                       ) : (
-                        'Retry'
+                        'Sync & Retry'
                       )}
                     </button>
                   </div>
@@ -136,19 +214,19 @@ export default function TradePage() {
                     <h3 className="empty-state-title">No orders placed in Dhan</h3>
                     <p className="empty-state-message">There are no orders to display at the moment.</p>
                     <button
-                      onClick={() => refetchOrders()}
-                      disabled={ordersLoading}
+                      onClick={handleSyncAndRefresh}
+                      disabled={ordersLoading || isSyncing}
                       className="empty-state-refresh-button"
                     >
-                      {ordersLoading ? (
+                      {ordersLoading || isSyncing ? (
                         <>
                           <span className="button-spinner"></span>
-                          <span>Refreshing...</span>
+                          <span>{isSyncing ? 'Syncing...' : 'Refreshing...'}</span>
                         </>
                       ) : (
                         <>
                           <span>🔄</span>
-                          <span>Refresh for new data</span>
+                          <span>Sync from DhanHQ</span>
                         </>
                       )}
                     </button>

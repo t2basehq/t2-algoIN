@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useDhanMarketData } from '../hooks/useDhanMarketData';
 
 interface Order {
     orderId: string;
@@ -73,6 +74,11 @@ export default function PositionCard({
     const [isSaving, setIsSaving] = useState<boolean>(false);
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+    const [primaryInstrument, setPrimaryInstrument] = useState<{
+        symbol: string;
+        ExchangeSegment: string;
+        SecurityId: number;
+    } | null>(null);
     
     const tradingSymbol =
         order.tradingsymbol ||
@@ -84,6 +90,73 @@ export default function PositionCard({
     const price = order.price || 0;
     const orderStatus = order.orderStatus || 'UNKNOWN';
     const statusColorClass = getOrderStatusColor(orderStatus);
+
+    // Fetch primary instrument (Nifty) configuration
+    useEffect(() => {
+        const fetchPrimaryInstrument = async () => {
+            try {
+                const response = await fetch('/api/v1/market/primary-instrument');
+                if (response.ok) {
+                    const result = await response.json();
+                    if (result.success && result.data) {
+                        setPrimaryInstrument({
+                            symbol: result.data.symbol || 'NIFTY',
+                            ExchangeSegment: result.data.ExchangeSegment || 'IDX_I',
+                            SecurityId: result.data.SecurityId || 13,
+                        });
+                    }
+                }
+            } catch (error) {
+                // Fallback to default Nifty config
+                setPrimaryInstrument({
+                    symbol: 'NIFTY',
+                    ExchangeSegment: 'IDX_I',
+                    SecurityId: 13,
+                });
+            }
+        };
+        fetchPrimaryInstrument();
+    }, []);
+
+    // Subscribe to Nifty market data - connect/subscribe when modal opens
+    const {
+        marketData: niftyData,
+        isConnected: isNiftyConnected,
+        connect: connectNifty,
+        subscribe: subscribeNifty,
+        unsubscribe: unsubscribeNifty,
+        disconnect: disconnectNifty,
+    } = useDhanMarketData({
+        symbol: primaryInstrument?.symbol,
+        autoConnect: false, // Manual control
+        autoSubscribe: false, // Manual control
+        requestCode: 15, // Ticker data
+    });
+
+    // Connect and subscribe to Nifty when modal opens
+    useEffect(() => {
+        if (isUpdateModalOpen && primaryInstrument?.symbol) {
+            let subscribeTimer: NodeJS.Timeout | null = null;
+            
+            // Small delay to ensure hook is ready
+            const connectTimer = setTimeout(() => {
+                connectNifty();
+                subscribeTimer = setTimeout(() => {
+                    subscribeNifty();
+                }, 500);
+            }, 100);
+            
+            return () => {
+                clearTimeout(connectTimer);
+                if (subscribeTimer) {
+                    clearTimeout(subscribeTimer);
+                }
+                // Cleanup: unsubscribe and disconnect when modal closes
+                unsubscribeNifty();
+                disconnectNifty();
+            };
+        }
+    }, [isUpdateModalOpen, primaryInstrument?.symbol, connectNifty, subscribeNifty, unsubscribeNifty, disconnectNifty]);
 
     const handleUpdateClick = () => {
         // Initialize form with empty values
@@ -230,6 +303,51 @@ export default function PositionCard({
                                 <span className="swing-order-id-label">Order ID:</span>
                                 <span className="swing-order-id-value">{order.orderId}</span>
                             </div>
+                            
+                            {/* Nifty Market Data Display */}
+                            {primaryInstrument && (
+                                <div className="nifty-display" style={{
+                                    padding: '12px',
+                                    marginBottom: '16px',
+                                    backgroundColor: '#f5f5f5',
+                                    borderRadius: '6px',
+                                    border: '1px solid #e0e0e0',
+                                }}>
+                                    <div style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                    }}>
+                                        <div>
+                                            <span style={{
+                                                fontSize: '14px',
+                                                fontWeight: '600',
+                                                color: '#333',
+                                            }}>
+                                                {primaryInstrument.symbol}
+                                            </span>
+                                            {!isNiftyConnected && (
+                                                <span style={{
+                                                    fontSize: '12px',
+                                                    color: '#999',
+                                                    marginLeft: '8px',
+                                                }}>
+                                                    (Connecting...)
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div style={{
+                                            fontSize: '18px',
+                                            fontWeight: '700',
+                                            color: '#2563eb',
+                                        }}>
+                                            {niftyData?.data?.lastTradedPrice
+                                                ? formatCurrency(niftyData.data.lastTradedPrice)
+                                                : '--'}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             
                             <div className="swing-inputs">
                                 <div className="swing-input-group">

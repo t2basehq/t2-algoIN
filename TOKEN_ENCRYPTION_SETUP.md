@@ -102,3 +102,4 @@ To verify encryption is working:
 - **Use strong key** in production (32+ random characters)
 - **Client ID is not encrypted** - it's less sensitive (just a numeric ID)
 
+

@@ -4540,3 +4540,71 @@ input:focus {
         max-width: 150px;
     }
 }
+
+/* ============================================
+   CONNECTION BANNER
+   ============================================ */
+
+.connection-banner {
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    background: linear-gradient(135deg, var(--danger-color) 0%, #dc2626 100%);
+    border-bottom: 2px solid var(--danger-color);
+    box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+    animation: slideDown 0.3s ease-out;
+}
+
+.connection-banner-content {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 24px;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+.connection-banner-icon {
+    font-size: 1.5rem;
+    flex-shrink: 0;
+    animation: pulse 2s ease-in-out infinite;
+}
+
+.connection-banner-text {
+    flex: 1;
+    color: var(--text-primary);
+}
+
+.connection-banner-text strong {
+    display: block;
+    font-size: 1rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.connection-banner-text p {
+    font-size: 0.875rem;
+    margin: 0;
+    opacity: 0.95;
+    line-height: 1.5;
+}
+
+@keyframes slideDown {
+    from {
+        transform: translateY(-100%);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.6;
+    }
+}

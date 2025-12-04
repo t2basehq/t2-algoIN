@@ -39,6 +39,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
             message = exception.getResponse();
         }
 
+        // If message is an object, preserve its structure (including notification field)
+        const messageObj = typeof message === 'object' && message !== null ? message as ExceptionMessage : null;
+
         // Don't log 404 errors for common system requests (Chrome DevTools, favicon, etc.)
         const isSystemRequest =
             status === HttpStatus.NOT_FOUND &&
@@ -46,12 +49,21 @@ export class HttpExceptionFilter implements ExceptionFilter {
                 request.url === '/favicon.ico' ||
                 request.url.includes('chrome-devtools'));
 
-        if (!isSystemRequest) {
-            logger.error('Error:', exception);
-        }
+        // Don't log 401 errors for expired tokens (expected behavior, not an error)
+        const isExpiredToken =
+            status === HttpStatus.UNAUTHORIZED &&
+            (typeof message === 'string'
+                ? message.includes('expired') || message.includes('token is expired')
+                : (messageObj?.error?.message?.includes('expired') ||
+                   messageObj?.error?.message?.includes('token is expired') ||
+                   messageObj?.message?.includes('expired')));
 
-        // If message is an object, preserve its structure (including notification field)
-        const messageObj = typeof message === 'object' && message !== null ? message as ExceptionMessage : null;
+        if (!isSystemRequest && !isExpiredToken) {
+            logger.error('Error:', exception);
+        } else if (isExpiredToken) {
+            // Log expired tokens at debug level only (expected behavior)
+            logger.debug(`Token expired for ${request.url}`);
+        }
         const notification = messageObj?.notification || null;
         const success = messageObj?.success !== undefined ? messageObj.success : false;
 

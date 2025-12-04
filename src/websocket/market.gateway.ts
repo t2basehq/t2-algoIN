@@ -97,6 +97,7 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     async handleSubscribe(
         @MessageBody()
         data: {
+            userId?: string; // User ID for authentication
             symbol?: string;
             exchangeSegment?: string;
             securityId?: number;
@@ -146,11 +147,19 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             const requestCode =
                 data.requestCode || FeedRequestCode.SUBSCRIBE_TICKER; // Default to Ticker (15)
 
+            // Ensure userId is provided
+            if (!data.userId) {
+                client.emit('error', {
+                    message: 'User ID is required. Please provide userId in the subscribe message.',
+                });
+                return;
+            }
+
             // Ensure DhanHQ connection is established
             const status = this.dhanWebSocketService.getConnectionStatus();
             if (!status.connected) {
                 try {
-                    await this.dhanWebSocketService.connect();
+                    await this.dhanWebSocketService.connect(data.userId);
 
                     // Wait for connection to be fully established
                     let attempts = 0;

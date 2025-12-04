@@ -2,7 +2,7 @@
  * Market API Controller v1
  */
 
-import { Controller, Get, Post, Body, Param } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
@@ -11,6 +11,7 @@ import {
     ApiOkResponse,
     ApiParam,
     ApiBody,
+    ApiBearerAuth,
 } from '@nestjs/swagger';
 import { MarketService } from '../services/market.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
@@ -23,6 +24,8 @@ import {
     SearchInstrumentsResponseDto,
 } from '../common/dto/instrument-search.dto.js';
 import { getPrimaryInstrument } from '../common/constants/instruments.constants.js';
+import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
+import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 
 @ApiTags('Market')
 @Controller('api/v1/market')
@@ -99,12 +102,14 @@ export class MarketController {
      * Search and filter instruments from DhanHQ
      */
     @Post('instruments/:exchangeSegment')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
     @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
     @CacheTTL(300) // Cache for 5 minutes (instrument list doesn't change frequently)
     @ApiOperation({
         summary: 'Search instruments',
         description:
-            'Fetches instruments from DhanHQ for the specified exchange segment and filters them based on the provided criteria (symbol, name, securityId, tradingSymbol).',
+            'Fetches instruments from DhanHQ for the specified exchange segment and filters them based on the provided criteria (symbol, name, securityId, tradingSymbol). Uses the authenticated user\'s DhanHQ access token from their profile.',
     })
     @ApiParam({
         name: 'exchangeSegment',
@@ -122,7 +127,11 @@ export class MarketController {
     })
     @ApiResponse({
         status: 400,
-        description: 'Invalid request parameters',
+        description: 'Invalid request parameters or DhanHQ access token not found',
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Authentication required',
     })
     @ApiResponse({
         status: 502,
@@ -133,10 +142,12 @@ export class MarketController {
         description: 'Too many requests - Rate limit exceeded',
     })
     async searchInstruments(
+        @CurrentUserId() userId: string,
         @Param('exchangeSegment') exchangeSegment: string,
         @Body() filters: SearchInstrumentsRequestDto,
     ): Promise<SearchInstrumentsResponseDto> {
         const instruments = await this.marketService.searchInstruments(
+            userId,
             exchangeSegment,
             filters,
         );

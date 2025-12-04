@@ -155,3 +155,4 @@ After adding URLs, test by:
 - [Supabase Auth Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
 - [Supabase URL Configuration](https://supabase.com/docs/guides/auth/url-configuration)
 
+

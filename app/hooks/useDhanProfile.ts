@@ -56,24 +56,63 @@ export function useDhanProfile(): UseDhanProfileReturn {
       setIsLoading(true);
       setError(null);
 
+      // Add timeout to prevent hanging
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+
       const response = await fetch(`${API_BASE}/dhan-profile`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
         },
+        signal: controller.signal,
       });
+
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         if (response.status === 401) {
-          throw new Error('Unauthorized. Please sign in again.');
+          setError('Unauthorized. Please sign in again.');
+          setIsLoading(false);
+          return;
         }
-        const errorData = await response.json().catch(() => ({}));
         
-        // Check for notification in error response
-        extractAndDispatchNotification(errorData, 'dhan-profile-api');
+        // Try to extract error message and notification from error response
+        let errorText: string = '';
+        let errorData: any = null;
+        let errorMessage = `HTTP ${response.status}`;
         
-        throw new Error(errorData.message || `HTTP ${response.status}`);
+        try {
+          // Clone the response to read it multiple times if needed
+          const responseClone = response.clone();
+          errorText = await responseClone.text();
+          
+          try {
+            errorData = JSON.parse(errorText);
+            
+            // Extract error message from various possible locations
+            errorMessage =
+              errorData.error?.message ||
+              errorData.message ||
+              (typeof errorData.error === 'string' ? errorData.error : null) ||
+              errorMessage;
+            
+            // Check if error response contains a notification
+            extractAndDispatchNotification(errorData, 'dhan-profile-api');
+          } catch (parseError) {
+            // If JSON parsing fails, use the text as error message
+            errorMessage = errorText || errorMessage;
+          }
+        } catch (textError) {
+          // If reading response fails, use default error message
+          errorMessage = `HTTP ${response.status}`;
+        }
+        
+        // Set error state instead of throwing to prevent console errors
+        setError(errorMessage);
+        setIsLoading(false);
+        return;
       }
 
       const result = await response.json() as { data?: any; notification?: any };
@@ -124,10 +163,31 @@ export function useDhanProfile(): UseDhanProfileReturn {
       };
 
       setProfileData(transformedData);
+      setError(null); // Clear any previous errors on success
     } catch (err: any) {
+      // Only handle unexpected errors here (network errors, etc.)
+      // HTTP errors are already handled above
+      if (err.name === 'AbortError') {
+        setError('Request timeout. Please check your connection.');
+        console.error('[useDhanProfile] Request timeout');
+        // Set default data if API fails but we have credentials
+        if (credentials?.dhan_access_token) {
+          setProfileData({
+            timeToExpiry: 'N/A',
+            status: 'Active',
+          });
+        }
+        setIsLoading(false);
+        return;
+      }
+      
       const errorMessage = err.message || 'Failed to fetch DhanHQ profile';
       setError(errorMessage);
-      console.error('Error fetching Dhan profile:', err);
+      
+      // Only log unexpected errors, not HTTP errors which are already handled
+      if (!err.message?.includes('HTTP')) {
+        console.error('[useDhanProfile] Unexpected error:', err);
+      }
       
       // Set default data if API fails but we have credentials
       if (credentials?.dhan_access_token) {

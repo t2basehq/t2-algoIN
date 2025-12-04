@@ -18,16 +18,28 @@ export default function LoginPage() {
     const hasRedirected = useRef(false);
 
     // Redirect if already authenticated - but only once and if not already on home
+    // Add a small delay to prevent redirect loops during sign out
     useEffect(() => {
+        // Don't redirect if we're still loading (might be in the middle of sign out)
+        if (authLoading) {
+            return;
+        }
+
         if (
-            !authLoading &&
             isAuthenticated &&
             pathname === '/login' &&
             !hasRedirected.current
         ) {
-            hasRedirected.current = true;
-            // Use replace to avoid adding to history stack
-            router.replace('/');
+            // Add a small delay to ensure auth state is stable (prevents sign out loops)
+            const timeoutId = setTimeout(() => {
+                // Double-check auth state after delay
+                if (isAuthenticated && !hasRedirected.current) {
+                    hasRedirected.current = true;
+                    router.replace('/');
+                }
+            }, 500); // 500ms delay to allow sign out to complete
+
+            return () => clearTimeout(timeoutId);
         } else if (!isAuthenticated) {
             // Reset redirect flag when not authenticated
             hasRedirected.current = false;

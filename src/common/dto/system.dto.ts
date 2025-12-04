@@ -66,9 +66,20 @@ export class ProcessStatsDto {
   };
 }
 
+export class WebSocketStatsDto {
+  @ApiProperty({ example: true, description: 'WebSocket connection status' })
+  connected: boolean;
+
+  @ApiProperty({ example: 2, description: 'Number of subscribed instruments' })
+  subscribedCount: number;
+}
+
 export class SystemStatsDataDto {
   @ApiProperty({ type: CacheStatsDto, description: 'Cache statistics' })
   cache: CacheStatsDto;
+
+  @ApiProperty({ type: WebSocketStatsDto, description: 'WebSocket connection statistics', required: false })
+  websocket?: WebSocketStatsDto;
 
   @ApiProperty({ type: ProcessStatsDto, description: 'Process statistics' })
   process: ProcessStatsDto;

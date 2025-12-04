@@ -30,20 +30,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Only initialize auth if Supabase is configured
         if (!isSupabaseConfigured()) {
             console.warn(
-                'Supabase not configured. Authentication features will not work.',
+                '[AuthContext] Supabase not configured. Authentication features will not work. Allowing access without authentication.',
             );
+            // Set loading to false immediately and allow access
             setLoading(false);
+            setUser(null);
+            setSession(null);
             return;
         }
 
         let mounted = true;
         let isInitialLoad = true;
         let sessionChecked = false;
+        let loadingResolved = false;
+
+        // Add timeout to prevent infinite loading
+        // Reduced to 2 seconds for very fast feedback
+        // If Supabase is slow, we don't want to block the entire site
+        const AUTH_TIMEOUT = 2000; // 2 seconds - very aggressive
+        const timeoutId = setTimeout(() => {
+            if (mounted && !loadingResolved) {
+                console.warn('[AuthContext] Session check timeout (2s), setting loading to false - Supabase may be slow or unresponsive');
+                loadingResolved = true;
+                setLoading(false);
+                isInitialLoad = false;
+                sessionChecked = true;
+            }
+        }, AUTH_TIMEOUT);
 
         // Get initial session and refresh user data
         supabase.auth
             .getSession()
             .then(async ({ data: { session } }) => {
+                clearTimeout(timeoutId);
                 if (!mounted) return;
                 sessionChecked = true;
 
@@ -64,9 +83,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 // Refresh user data to ensure we have the latest metadata (including avatar)
                 if (session?.user) {
                     try {
+                        // Add timeout for getUser call as well
+                        const getUserPromise = supabase.auth.getUser();
+                        const getUserTimeout = setTimeout(() => {
+                            console.warn('[AuthContext] getUser timeout, skipping refresh');
+                        }, 5000);
+                        
                         const {
                             data: { user: refreshedUser },
-                        } = await supabase.auth.getUser();
+                        } = await getUserPromise;
+                        clearTimeout(getUserTimeout);
+                        
                         if (refreshedUser && mounted) {
                             setUser((prevUser) => {
                                 // Only update if user data actually changed
@@ -86,13 +113,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 }
 
                 if (mounted) {
+                    loadingResolved = true;
                     setLoading(false);
                     isInitialLoad = false;
                 }
             })
             .catch((error) => {
+                clearTimeout(timeoutId);
                 console.error('Error getting session:', error);
                 if (mounted) {
+                    loadingResolved = true;
                     setLoading(false);
                     isInitialLoad = false;
                     sessionChecked = true;
@@ -156,12 +186,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             if (mounted) {
+                loadingResolved = true;
                 setLoading(false);
                 isInitialLoad = false;
             }
         });
 
         return () => {
+            clearTimeout(timeoutId);
             mounted = false;
             subscription.unsubscribe();
         };
@@ -179,10 +211,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         try {
             setLoading(true);
-            // Explicitly set redirectTo to current origin
-            // This tells Supabase where to redirect after OAuth
+            // Explicitly set redirectTo to the auth callback page
+            // This ensures Supabase redirects to the correct handler after OAuth
             // Supabase will validate this against the Redirect URLs list in dashboard
-            const redirectUrl = window.location.origin;
+            const redirectUrl = `${window.location.origin}/auth/callback`;
 
             console.log(
                 '[Auth] Initiating Google OAuth with redirectTo:',
@@ -197,8 +229,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             });
 
             if (error) throw error;
-            // Note: User will be redirected to Google, then back to the app
-            // The session will be automatically handled by Supabase
+            // Note: User will be redirected to Google, then back to /auth/callback
+            // The callback page will handle the session exchange and redirect to home
         } catch (error) {
             console.error('Error signing in with Google:', error);
             setLoading(false);
@@ -209,10 +241,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const signOut = async () => {
         try {
             setLoading(true);
+            // Clear user and session state immediately to prevent redirect loops
+            setUser(null);
+            setSession(null);
+            
             const { error } = await supabase.auth.signOut();
             if (error) throw error;
+            
+            // Ensure state is cleared even if signOut succeeds
+            setUser(null);
+            setSession(null);
+            setLoading(false);
         } catch (error) {
             console.error('Error signing out:', error);
+            // Still clear state on error to prevent being stuck
+            setUser(null);
+            setSession(null);
             setLoading(false);
             throw error;
         }

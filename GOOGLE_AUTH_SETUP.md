@@ -133,3 +133,4 @@ After setting up authentication:
 - [Google OAuth Setup](https://supabase.com/docs/guides/auth/social-login/auth-google)
 - [Next.js Environment Variables](https://nextjs.org/docs/basic-features/environment-variables)
 
+

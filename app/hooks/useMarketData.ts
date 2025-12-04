@@ -81,7 +81,9 @@ export function useMarketData() {
         } catch {
           // Ignore parsing errors
         }
-        throw new Error(`HTTP ${response.status}`);
+        const errorMsg = `Failed to fetch market status: HTTP ${response.status}`;
+        console.error('[useMarketData]', errorMsg);
+        throw new Error(errorMsg);
       }
 
       const data = await response.json() as { market: MarketStatus; notification?: any };
@@ -95,9 +97,11 @@ export function useMarketData() {
       return data;
     } catch (error: any) {
       if (error.name !== 'AbortError') {
+        const errorMessage = error.message || 'Failed to connect to API. Make sure the backend server is running.';
+        console.error('[useMarketData] checkStatus error:', errorMessage, error);
         setConnectionStatus('disconnected');
         setIsConnected(false);
-        addActivity('Connection error', 'error');
+        addActivity(errorMessage, 'error');
       }
       return null;
     }
@@ -126,7 +130,9 @@ export function useMarketData() {
         } catch {
           // Ignore parsing errors
         }
-        throw new Error(`HTTP ${response.status}`);
+        const errorMsg = `Failed to fetch market time: HTTP ${response.status}`;
+        console.error('[useMarketData]', errorMsg);
+        throw new Error(errorMsg);
       }
 
       const data = await response.json() as MarketTime & { notification?: any };
@@ -136,7 +142,10 @@ export function useMarketData() {
       
       setMarketTime(data);
     } catch (error: any) {
-      // Silently handle abort errors
+      // Only log non-abort errors
+      if (error.name !== 'AbortError') {
+        console.error('[useMarketData] updateMarketTime error:', error.message || error);
+      }
     }
   }, []);
 
@@ -151,13 +160,21 @@ export function useMarketData() {
       return;
     }
 
-    // Initial load
-    Promise.all([checkStatus(), updateMarketTime()]).then(() => {
-      // Only show success message if killswitch is still not active
-      if (!isKilled) {
-        addActivity('System initialized and connected', 'success');
-      }
-    });
+    // Initial load with error handling
+    Promise.all([checkStatus(), updateMarketTime()])
+      .then((results) => {
+        // Only show success message if both calls succeeded and killswitch is still not active
+        const statusSuccess = results[0] !== null;
+        if (!isKilled && statusSuccess) {
+          addActivity('System initialized and connected', 'success');
+        } else if (!statusSuccess) {
+          addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
+        }
+      })
+      .catch((error) => {
+        console.error('[useMarketData] Initial load error:', error);
+        addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
+      });
 
     // Set up intervals
     const timeInterval = setInterval(updateMarketTime, UPDATE_INTERVALS.TIME);

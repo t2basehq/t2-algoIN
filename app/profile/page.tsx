@@ -11,6 +11,7 @@ import PageLayout from '../components/PageLayout';
 import DhanAPIKeys from '../components/DhanAPIKeys';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ProtectedRoute from '../components/ProtectedRoute';
+import ConnectionBanner from '../components/ConnectionBanner';
 
 function ProfilePageContent() {
     const { connectionStatus } = useMarketData();
@@ -117,6 +118,7 @@ function ProfilePageContent() {
 
     return (
         <>
+            <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
             <NotificationBar />
             <PageLayout>

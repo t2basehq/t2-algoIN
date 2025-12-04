@@ -12,3 +12,4 @@ import { DatabaseModule } from '../database/database.module.js';
     controllers: [ProfileController],
 })
 export class ProfileModule {}
+

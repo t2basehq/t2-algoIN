@@ -5,6 +5,7 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { config } from '../config/config.js';
 import { logger } from '../utils/logger.js';
+import { SupabaseService } from './supabase.service.js';
 
 interface DhanPosition {
     dhanClientId?: string;
@@ -71,21 +72,36 @@ export interface PortfolioSummary {
 export class PortfolioService {
     private dhanConfig = config.dhan;
 
-    /**
-     * Fetch positions from DhanHQ API
-     */
-    async getPositions(): Promise<PortfolioSummary> {
-        logger.info('Fetching portfolio positions from DhanHQ API...');
+    constructor(private readonly supabaseService: SupabaseService) {}
 
-        if (!this.dhanConfig.accessToken) {
-            logger.error(
-                'DhanHQ access token not configured. Please set DHANHQ_ACCESS_TOKEN environment variable.',
-            );
+    /**
+     * Fetch positions from DhanHQ API using user's profile token
+     */
+    async getPositions(userId: string): Promise<PortfolioSummary> {
+        logger.info(`Fetching portfolio positions from DhanHQ API for user: ${userId}`);
+
+        if (!userId) {
+            logger.error('User ID is required to fetch portfolio positions');
             throw new HttpException(
-                'DhanHQ access token not configured. Please set DHANHQ_ACCESS_TOKEN environment variable.',
-                HttpStatus.SERVICE_UNAVAILABLE,
+                'User ID is required. Please authenticate first.',
+                HttpStatus.UNAUTHORIZED,
             );
         }
+
+        // Get user's profile to retrieve access token
+        const profile = await this.supabaseService.getProfile(userId);
+
+        if (!profile || !profile.dhan_access_token) {
+            logger.error(
+                `DhanHQ access token not found for user ${userId}. Please set credentials in profile.`,
+            );
+            throw new HttpException(
+                'DhanHQ access token not found. Please set your credentials in the profile settings.',
+                HttpStatus.BAD_REQUEST,
+            );
+        }
+
+        const accessToken = profile.dhan_access_token;
 
         try {
             const apiUrl = `${this.dhanConfig.baseUrl}/v2/positions`;
@@ -94,7 +110,7 @@ export class PortfolioService {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json',
-                    'access-token': this.dhanConfig.accessToken,
+                    'access-token': accessToken,
                 },
             });
 
