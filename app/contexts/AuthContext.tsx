@@ -37,15 +37,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         let mounted = true;
+        let isInitialLoad = true;
+        let sessionChecked = false;
 
         // Get initial session and refresh user data
         supabase.auth
             .getSession()
             .then(async ({ data: { session } }) => {
                 if (!mounted) return;
+                sessionChecked = true;
 
-                setSession(session);
-                setUser(session?.user ?? null);
+                // Only update if session actually changed to prevent unnecessary re-renders
+                setSession((prevSession) => {
+                    if (prevSession?.access_token === session?.access_token) {
+                        return prevSession;
+                    }
+                    return session;
+                });
+                setUser((prevUser) => {
+                    if (prevUser?.id === session?.user?.id) {
+                        return prevUser;
+                    }
+                    return session?.user ?? null;
+                });
 
                 // Refresh user data to ensure we have the latest metadata (including avatar)
                 if (session?.user) {
@@ -54,7 +68,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                             data: { user: refreshedUser },
                         } = await supabase.auth.getUser();
                         if (refreshedUser && mounted) {
-                            setUser(refreshedUser);
+                            setUser((prevUser) => {
+                                // Only update if user data actually changed
+                                if (
+                                    prevUser?.id === refreshedUser.id &&
+                                    prevUser?.updated_at ===
+                                        refreshedUser.updated_at
+                                ) {
+                                    return prevUser;
+                                }
+                                return refreshedUser;
+                            });
                         }
                     } catch (error) {
                         console.error('Error refreshing user data:', error);
@@ -63,12 +87,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
                 if (mounted) {
                     setLoading(false);
+                    isInitialLoad = false;
                 }
             })
             .catch((error) => {
                 console.error('Error getting session:', error);
                 if (mounted) {
                     setLoading(false);
+                    isInitialLoad = false;
+                    sessionChecked = true;
                 }
             });
 
@@ -78,9 +105,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } = supabase.auth.onAuthStateChange(async (event, session) => {
             if (!mounted) return;
 
-            // Only update state if component is still mounted
-            setSession(session);
-            setUser(session?.user ?? null);
+            // Skip initial session event if we already handled it in getSession
+            // This prevents duplicate state updates
+            if (
+                isInitialLoad &&
+                (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')
+            ) {
+                // Only skip if we've already checked the session
+                if (sessionChecked) {
+                    return;
+                }
+            }
+
+            // Only update state if session actually changed
+            setSession((prevSession) => {
+                if (prevSession?.access_token === session?.access_token) {
+                    return prevSession;
+                }
+                return session;
+            });
+            setUser((prevUser) => {
+                if (prevUser?.id === session?.user?.id) {
+                    return prevUser;
+                }
+                return session?.user ?? null;
+            });
 
             // Refresh user data to ensure we have the latest metadata (including avatar)
             if (session?.user) {
@@ -89,7 +138,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                         data: { user: refreshedUser },
                     } = await supabase.auth.getUser();
                     if (refreshedUser && mounted) {
-                        setUser(refreshedUser);
+                        setUser((prevUser) => {
+                            // Only update if user data actually changed
+                            if (
+                                prevUser?.id === refreshedUser.id &&
+                                prevUser?.updated_at ===
+                                    refreshedUser.updated_at
+                            ) {
+                                return prevUser;
+                            }
+                            return refreshedUser;
+                        });
                     }
                 } catch (error) {
                     console.error('Error refreshing user data:', error);
@@ -98,6 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
             if (mounted) {
                 setLoading(false);
+                isInitialLoad = false;
             }
         });
 

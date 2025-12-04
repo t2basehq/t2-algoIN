@@ -7,31 +7,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function GET(request: NextRequest) {
-  const requestUrl = new URL(request.url);
-  const origin = requestUrl.origin;
-  
-  // Extract the code and other parameters from the URL
-  const code = requestUrl.searchParams.get('code');
-  const error = requestUrl.searchParams.get('error');
-  const errorDescription = requestUrl.searchParams.get('error_description');
+    const requestUrl = new URL(request.url);
+    const origin = requestUrl.origin;
 
-  // If there's an error, redirect to login with error message
-  if (error) {
-    const errorMessage = errorDescription || error;
-    return NextResponse.redirect(
-      new URL(`/login?error=${encodeURIComponent(errorMessage)}`, origin)
-    );
-  }
+    // Extract the code and other parameters from the URL
+    const code = requestUrl.searchParams.get('code');
+    const error = requestUrl.searchParams.get('error');
+    const errorDescription = requestUrl.searchParams.get('error_description');
 
-  // If we have a code, redirect to home (the client-side AuthContext will handle the session)
-  // The code will be in the URL and Supabase client will automatically exchange it
-  if (code) {
-    // Redirect to home with the code in the URL
-    // The AuthContext will detect the code and exchange it for a session
-    return NextResponse.redirect(new URL(`/?code=${code}`, origin));
-  }
+    // If there's an error, redirect to login with error message
+    if (error) {
+        const errorMessage = errorDescription || error;
+        return NextResponse.redirect(
+            new URL(`/login?error=${encodeURIComponent(errorMessage)}`, origin),
+        );
+    }
 
-  // Default redirect to home
-  return NextResponse.redirect(new URL('/', origin));
+    // If we have a code, redirect to home without the code parameter
+    // Supabase client will automatically detect and exchange the code from the session
+    // We don't need to pass it in the URL as Supabase handles it internally
+    if (code) {
+        // Redirect to home without query parameters to prevent refresh loops
+        // The AuthContext will handle the session exchange automatically
+        return NextResponse.redirect(new URL('/', origin));
+    }
+
+    // Default redirect to home
+    return NextResponse.redirect(new URL('/', origin));
 }
-

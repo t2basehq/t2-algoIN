@@ -208,7 +208,8 @@ export default function Header({ connectionStatus }: HeaderProps) {
     const handleSignOut = async () => {
         try {
             await signOut();
-            router.push('/login');
+            // Use replace to avoid adding to history stack and prevent back navigation issues
+            router.replace('/login');
         } catch (error) {
             console.error('Error signing out:', error);
         }
