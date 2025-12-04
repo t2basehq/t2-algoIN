@@ -1,0 +1,228 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
+
+const API_BASE = '/api';
+const UPDATE_INTERVAL = 30000; // Update orders every 30 seconds
+
+interface Order {
+    orderId: string;
+    orderStatus: string;
+    orderType?: string;
+    exchangeOrderId?: string;
+    exchangeSegment?: string;
+    productType?: string;
+    securityId?: string;
+    symbol: string;
+    tradingsymbol?: string;
+    tradingSymbol?: string;
+    transactionType?: string;
+    quantity: number;
+    disclosedQuantity?: number;
+    price?: number;
+    triggerPrice?: number;
+    validity?: string;
+    variety?: string;
+    exchange?: string;
+    orderDateTime?: string;
+    orderEntryTime?: string;
+    orderModifyTime?: string;
+    orderCancelTime?: string;
+    filledQuantity?: number;
+    pendingQuantity?: number;
+    cancelledQuantity?: number;
+    averagePrice?: number;
+    message?: string;
+    [key: string]: any;
+}
+
+interface OrdersData {
+    totalOrders: number;
+    orders: Order[];
+}
+
+export function useOrdersData() {
+    const { isKilled } = useKillSwitch();
+    const [ordersData, setOrdersData] = useState<OrdersData | null>(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [isMounted, setIsMounted] = useState(false);
+
+    // Set mounted flag only on client side to avoid hydration issues
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
+
+    const fetchOrders = useCallback(
+        async (showLoading = true) => {
+            // Early return if not in browser or not mounted
+            if (typeof window === 'undefined' || !isMounted) {
+                return null;
+            }
+
+            // Don't fetch if killswitch is active
+            if (isKilled) {
+                return null;
+            }
+
+            try {
+                if (showLoading) {
+                    setIsLoading(true);
+                }
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+
+                // Use the orders API endpoint
+                const url = `${API_BASE}/v1/orders`;
+
+                try {
+                    const fetchOptions: RequestInit = {
+                        signal: controller.signal,
+                        headers: {
+                            'Cache-Control': 'no-cache',
+                            'Content-Type': 'application/json',
+                        },
+                        method: 'GET',
+                    };
+
+                    const response = await fetch(url, fetchOptions);
+                    clearTimeout(timeoutId);
+
+                    if (!response.ok) {
+                        const errorText = await response.text();
+                        let errorMessage = `HTTP ${response.status}`;
+                        try {
+                            const errorData = JSON.parse(errorText);
+                            errorMessage =
+                                errorData.message ||
+                                errorData.error ||
+                                errorMessage;
+                        } catch {
+                            errorMessage = errorText || errorMessage;
+                        }
+                        throw new Error(errorMessage);
+                    }
+
+                    // Backend returns: { success: true, data: OrdersData, timestamp: string }
+                    const responseData = (await response.json()) as {
+                        success: boolean;
+                        data: OrdersData;
+                        timestamp: string;
+                    };
+
+                    if (!responseData.success || !responseData.data) {
+                        throw new Error(
+                            'Invalid response format: orders data missing',
+                        );
+                    }
+
+                    // Filter to only BUY orders (backend already filters, but double-check on frontend)
+                    const buyOrders = responseData.data.orders.filter(
+                        (order) => order.transactionType === 'BUY',
+                    );
+
+                    setOrdersData({
+                        ...responseData.data,
+                        orders: buyOrders,
+                        totalOrders: buyOrders.length,
+                    });
+                    setError(null);
+                    setIsLoading(false);
+                    return responseData.data;
+                } catch (fetchError: any) {
+                    clearTimeout(timeoutId);
+                    throw fetchError;
+                }
+            } catch (error: any) {
+                if (error.name !== 'AbortError') {
+                    const errorMessage =
+                        error.message || 'Failed to fetch orders';
+                    setError(errorMessage);
+                    setIsLoading(false);
+                }
+                return null;
+            }
+        },
+        [isMounted, isKilled],
+    );
+
+    useEffect(() => {
+        // Only run on client side after mount
+        if (!isMounted || typeof window === 'undefined') {
+            return;
+        }
+
+        // If killswitch is active, stop all API calls
+        if (isKilled) {
+            return;
+        }
+
+        // Initial load
+        fetchOrders(true).catch(() => {
+            // Silently handle errors - error state is already set in fetchOrders
+        });
+
+        // Set up interval
+        const interval = setInterval(() => {
+            if (!isKilled) {
+                fetchOrders(false).catch(() => {
+                    // Silently handle errors
+                });
+            }
+        }, UPDATE_INTERVAL);
+
+        // Handle visibility change
+        const handleVisibilityChange = () => {
+            if (!document.hidden && !isKilled) {
+                fetchOrders(false).catch(() => {
+                    // Silently handle errors
+                });
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        return () => {
+            clearInterval(interval);
+            document.removeEventListener(
+                'visibilitychange',
+                handleVisibilityChange,
+            );
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isMounted, isKilled]);
+
+    const formatCurrency = (value: number): string => {
+        return new Intl.NumberFormat('en-IN', {
+            style: 'currency',
+            currency: 'INR',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        }).format(value);
+    };
+
+    const formatDate = (dateString?: string): string => {
+        if (!dateString) return 'N/A';
+        try {
+            const date = new Date(dateString);
+            return date.toLocaleDateString('en-IN', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+            });
+        } catch {
+            return dateString;
+        }
+    };
+
+    return {
+        ordersData,
+        isLoading,
+        error,
+        refetch: () => fetchOrders(true),
+        formatCurrency,
+        formatDate,
+    };
+}
+

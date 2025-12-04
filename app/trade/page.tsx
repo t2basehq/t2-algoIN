@@ -2,16 +2,29 @@
 
 import { useState, useEffect } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
+import { useOrdersData } from '../hooks/useOrdersData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import PageLayout from '../components/PageLayout';
+import PositionCard from '../components/PositionCard';
+import ActivityCard from '../components/ActivityCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 
 export default function TradePage() {
   const [isMounted, setIsMounted] = useState(false);
   const {
     connectionStatus,
+    activities,
   } = useMarketData();
+  
+  const {
+    ordersData,
+    isLoading: ordersLoading,
+    error: ordersError,
+    formatCurrency,
+    formatDate,
+    refetch: refetchOrders,
+  } = useOrdersData();
   
   const {
     isKilled,
@@ -51,8 +64,15 @@ export default function TradePage() {
           <div className="container">
             <main>
               <div className="trade-content">
-                <h1>Trade Page</h1>
-                <p>Loading...</p>
+                <div className="positions-section">
+                  <h2>Orders</h2>
+                  <div className="positions-grid">
+                    <div className="loading-placeholder">
+                      <div className="spinner"></div>
+                    </div>
+                  </div>
+                </div>
+                <ActivityCard activities={[]} />
               </div>
             </main>
           </div>
@@ -68,8 +88,86 @@ export default function TradePage() {
         <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
           <main>
             <div className="trade-content">
-              <h1>Trade Page</h1>
-              <p>Welcome to the Trade page. Trading functionality will be implemented here.</p>
+              {/* Orders Section */}
+              <div className="positions-section">
+                <div className="positions-header">
+                  <h2>Orders</h2>
+                  <button
+                    onClick={() => refetchOrders()}
+                    disabled={ordersLoading}
+                    className="refresh-button"
+                    title="Refresh orders"
+                  >
+                    {ordersLoading ? (
+                      <span className="button-spinner"></span>
+                    ) : (
+                      '🔄'
+                    )}
+                  </button>
+                </div>
+                
+                {ordersLoading ? (
+                  <div className="positions-loading">
+                    <div className="spinner"></div>
+                  </div>
+                ) : ordersError ? (
+                  <div className="positions-error">
+                    <span>Error: {ordersError}</span>
+                    <button
+                      onClick={() => refetchOrders()}
+                      disabled={ordersLoading}
+                      className="retry-button"
+                    >
+                      {ordersLoading ? (
+                        <>
+                          <span className="button-spinner"></span>
+                          <span>Retrying...</span>
+                        </>
+                      ) : (
+                        'Retry'
+                      )}
+                    </button>
+                  </div>
+                ) : !ordersData || ordersData.orders.length === 0 ? (
+                  <div className="positions-empty">
+                    <div className="empty-state-icon">📋</div>
+                    <h3 className="empty-state-title">No orders placed in Dhan</h3>
+                    <p className="empty-state-message">There are no orders to display at the moment.</p>
+                    <button
+                      onClick={() => refetchOrders()}
+                      disabled={ordersLoading}
+                      className="empty-state-refresh-button"
+                    >
+                      {ordersLoading ? (
+                        <>
+                          <span className="button-spinner"></span>
+                          <span>Refreshing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>🔄</span>
+                          <span>Refresh for new data</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="positions-grid">
+                    {ordersData.orders.map((order, index) => (
+                      <PositionCard
+                        key={`order-${order.orderId || order.symbol}-${index}`}
+                        order={order}
+                        formatCurrency={formatCurrency}
+                        formatDate={formatDate}
+                        onUpdate={refetchOrders}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              
+              {/* Live Activity Log Section */}
+              <ActivityCard activities={activities} />
             </div>
           </main>
         </div>
