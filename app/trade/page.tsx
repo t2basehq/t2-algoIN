@@ -3,12 +3,17 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useOrdersData } from '../hooks/useOrdersData';
-import { useMarketDataForOrders, InstrumentConfig } from '../hooks/useMarketDataForOrders';
-import { getSpotSecurityId, getSpotExchangeSegment } from '../lib/spot-price.utils';
+import {
+    useMarketDataForOrders,
+    InstrumentConfig,
+} from '../hooks/useMarketDataForOrders';
+import {
+    getSpotSecurityId,
+    getSpotExchangeSegment,
+} from '../lib/spot-price.utils';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
-import NotificationBar from '../components/NotificationBar';
 import PageLayout from '../components/PageLayout';
 import PositionCard from '../components/PositionCard';
 import ActivityCard from '../components/ActivityCard';
@@ -18,386 +23,440 @@ import ConnectionBanner from '../components/ConnectionBanner';
 /**
  * Helper function to extract instrument config from an order
  */
-function getInstrumentConfigFromOrder(order: { exchangeSegment?: string; securityId?: string | number }): InstrumentConfig | null {
-  const exchangeSegment = order.exchangeSegment;
-  if (!exchangeSegment) {
-    return null;
-  }
-
-  // Normalize exchange segment
-  let normalizedSegment = exchangeSegment;
-  if (exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM') {
-    normalizedSegment = 'MCX_COM';
-  }
-
-  // Get securityId from order or use default based on exchange segment
-  let securityId: number;
-  if (order.securityId) {
-    const parsed = typeof order.securityId === 'string' 
-      ? parseInt(order.securityId, 10) 
-      : order.securityId;
-    if (!isNaN(parsed) && parsed > 0) {
-      securityId = parsed;
-    } else {
-      // Fallback to defaults
-      if (normalizedSegment === 'MCX_COM') {
-        securityId = 462523;
-      } else if (normalizedSegment === 'NSE_FNO') {
-        securityId = 13;
-      } else {
-        return null; // Skip if we don't have a valid securityId
-      }
+function getInstrumentConfigFromOrder(order: {
+    exchangeSegment?: string;
+    securityId?: string | number;
+}): InstrumentConfig | null {
+    const exchangeSegment = order.exchangeSegment;
+    if (!exchangeSegment) {
+        return null;
     }
-  } else {
-    // Use defaults based on exchange segment
-    if (normalizedSegment === 'MCX_COM') {
-      securityId = 462523;
-    } else if (normalizedSegment === 'NSE_FNO') {
-      securityId = 13;
-    } else {
-      return null; // Skip if we don't have a valid securityId
-    }
-  }
 
-  return {
-    exchangeSegment: normalizedSegment,
-    securityId: securityId,
-  };
+    // Normalize exchange segment
+    let normalizedSegment = exchangeSegment;
+    if (exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM') {
+        normalizedSegment = 'MCX_COM';
+    }
+
+    // Get securityId from order or use default based on exchange segment
+    let securityId: number;
+    if (order.securityId) {
+        const parsed =
+            typeof order.securityId === 'string'
+                ? parseInt(order.securityId, 10)
+                : order.securityId;
+        if (!isNaN(parsed) && parsed > 0) {
+            securityId = parsed;
+        } else {
+            // Fallback to defaults
+            if (normalizedSegment === 'MCX_COM') {
+                securityId = 462523;
+            } else if (normalizedSegment === 'NSE_FNO') {
+                securityId = 13;
+            } else {
+                return null; // Skip if we don't have a valid securityId
+            }
+        }
+    } else {
+        // Use defaults based on exchange segment
+        if (normalizedSegment === 'MCX_COM') {
+            securityId = 462523;
+        } else if (normalizedSegment === 'NSE_FNO') {
+            securityId = 13;
+        } else {
+            return null; // Skip if we don't have a valid securityId
+        }
+    }
+
+    return {
+        exchangeSegment: normalizedSegment,
+        securityId: securityId,
+    };
 }
 
 export default function TradePage() {
-  const [isMounted, setIsMounted] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const { session } = useAuth();
-  
-  const {
-    connectionStatus,
-    activities,
-  } = useMarketData();
-  
-  const {
-    ordersData,
-    isLoading: ordersLoading,
-    error: ordersError,
-    formatCurrency,
-    formatDate,
-    refetch: refetchOrders,
-  } = useOrdersData();
-  
-  // Extract unique instruments from orders for market data subscription
-  // Includes both order instruments and spot instruments
-  const uniqueInstruments = useMemo((): InstrumentConfig[] => {
-    if (!ordersData?.orders) {
-      return [];
-    }
+    const [isMounted, setIsMounted] = useState(false);
+    const [isSyncing, setIsSyncing] = useState(false);
+    const [syncError, setSyncError] = useState<string | null>(null);
+    const { session } = useAuth();
 
-    const instrumentMap = new Map<string, InstrumentConfig>();
+    const { connectionStatus, activities } = useMarketData();
 
-    ordersData.orders.forEach((order) => {
-      // Add order instrument
-      const config = getInstrumentConfigFromOrder(order);
-      if (config) {
-        const key = `${config.exchangeSegment}:${config.securityId}`;
-        if (!instrumentMap.has(key)) {
-          instrumentMap.set(key, config);
+    const {
+        ordersData,
+        isLoading: ordersLoading,
+        error: ordersError,
+        formatCurrency,
+        formatDate,
+        refetch: refetchOrders,
+    } = useOrdersData();
+
+    // Extract unique instruments from orders for market data subscription
+    // Includes both order instruments and spot instruments
+    const uniqueInstruments = useMemo((): InstrumentConfig[] => {
+        if (!ordersData?.orders) {
+            return [];
         }
-      }
 
-      // Add spot instrument for this exchange segment
-      const spotSegment = getSpotExchangeSegment(order.exchangeSegment);
-      const spotSecurityId = getSpotSecurityId(order.exchangeSegment);
-      if (spotSegment && spotSecurityId !== null) {
-        const spotKey = `${spotSegment}:${spotSecurityId}`;
-        if (!instrumentMap.has(spotKey)) {
-          instrumentMap.set(spotKey, {
-            exchangeSegment: spotSegment,
-            securityId: spotSecurityId,
-          });
-        }
-      }
+        const instrumentMap = new Map<string, InstrumentConfig>();
+
+        ordersData.orders.forEach((order) => {
+            // Add order instrument
+            const config = getInstrumentConfigFromOrder(order);
+            if (config) {
+                const key = `${config.exchangeSegment}:${config.securityId}`;
+                if (!instrumentMap.has(key)) {
+                    instrumentMap.set(key, config);
+                }
+            }
+
+            // Add spot instrument for this exchange segment
+            const spotSegment = getSpotExchangeSegment(order.exchangeSegment);
+            const spotSecurityId = getSpotSecurityId(order.exchangeSegment);
+            if (spotSegment && spotSecurityId !== null) {
+                const spotKey = `${spotSegment}:${spotSecurityId}`;
+                if (!instrumentMap.has(spotKey)) {
+                    instrumentMap.set(spotKey, {
+                        exchangeSegment: spotSegment,
+                        securityId: spotSecurityId,
+                    });
+                }
+            }
+        });
+
+        return Array.from(instrumentMap.values());
+    }, [ordersData?.orders]);
+
+    // Use centralized market data hook for all orders
+    const {
+        marketDataMap,
+        isConnected: isMarketDataConnected,
+        subscribe: subscribeMarketData,
+    } = useMarketDataForOrders({
+        instruments: uniqueInstruments,
+        autoConnect: true,
+        autoSubscribe: true,
+        requestCode: 15, // Ticker data
     });
 
-    return Array.from(instrumentMap.values());
-  }, [ordersData?.orders]);
+    // Ensure subscriptions happen when instruments change
+    useEffect(() => {
+        if (isMarketDataConnected && uniqueInstruments.length > 0) {
+            // Small delay to ensure socket is ready
+            const timer = setTimeout(() => {
+                subscribeMarketData();
+            }, 100);
+            return () => clearTimeout(timer);
+        }
+    }, [isMarketDataConnected, uniqueInstruments.length, subscribeMarketData]);
 
-  // Use centralized market data hook for all orders
-  const {
-    marketDataMap,
-    isConnected: isMarketDataConnected,
-    subscribe: subscribeMarketData,
-  } = useMarketDataForOrders({
-    instruments: uniqueInstruments,
-    autoConnect: true,
-    autoSubscribe: true,
-    requestCode: 15, // Ticker data
-  });
+    const {
+        isKilled,
+        showKillConfirm,
+        showRestartConfirm,
+        closeKillConfirm,
+        closeRestartConfirm,
+        kill,
+        restart,
+    } = useKillSwitch();
 
-  // Ensure subscriptions happen when instruments change
-  useEffect(() => {
-    if (isMarketDataConnected && uniqueInstruments.length > 0) {
-      // Small delay to ensure socket is ready
-      const timer = setTimeout(() => {
-        subscribeMarketData();
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [isMarketDataConnected, uniqueInstruments.length, subscribeMarketData]);
-  
-  const {
-    isKilled,
-    showKillConfirm,
-    showRestartConfirm,
-    closeKillConfirm,
-    closeRestartConfirm,
-    kill,
-    restart,
-  } = useKillSwitch();
+    const handleKillConfirm = async () => {
+        try {
+            await kill();
+        } catch (error) {
+            alert('Failed to kill connections. Please try again.');
+        }
+    };
 
-  const handleKillConfirm = async () => {
-    try {
-      await kill();
-    } catch (error) {
-      alert('Failed to kill connections. Please try again.');
-    }
-  };
+    const handleRestartConfirm = async () => {
+        try {
+            await restart();
+        } catch (error) {
+            alert('Failed to restart connections. Please try again.');
+        }
+    };
 
-  const handleRestartConfirm = async () => {
-    try {
-      await restart();
-    } catch (error) {
-      alert('Failed to restart connections. Please try again.');
-    }
-  };
+    const handleSyncAndRefresh = async () => {
+        if (!session?.access_token) {
+            setSyncError('Not authenticated. Please sign in.');
+            return;
+        }
 
-  const handleSyncAndRefresh = async () => {
-    if (!session?.access_token) {
-      setSyncError('Not authenticated. Please sign in.');
-      return;
-    }
+        setIsSyncing(true);
+        setSyncError(null);
 
-    setIsSyncing(true);
-    setSyncError(null);
+        try {
+            // First, sync orders from DhanHQ API
+            const syncResponse = await fetch('/api/v1/orders/sync', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${session.access_token}`,
+                    'Content-Type': 'application/json',
+                },
+            });
 
-    try {
-      // First, sync orders from DhanHQ API
-      const syncResponse = await fetch('/api/v1/orders/sync', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-      });
+            if (!syncResponse.ok) {
+                const errorData = await syncResponse.json().catch(() => ({}));
+                const errorMessage =
+                    errorData.message ||
+                    errorData.error?.message ||
+                    `HTTP ${syncResponse.status}`;
+                throw new Error(errorMessage);
+            }
 
-      if (!syncResponse.ok) {
-        const errorData = await syncResponse.json().catch(() => ({}));
-        const errorMessage = errorData.message || errorData.error?.message || `HTTP ${syncResponse.status}`;
-        throw new Error(errorMessage);
-      }
+            const syncResult = await syncResponse.json();
+            console.log('[TradePage] Orders synced successfully:', syncResult);
 
-      const syncResult = await syncResponse.json();
-      console.log('[TradePage] Orders synced successfully:', syncResult);
+            // Then, refetch orders from database
+            await refetchOrders();
+        } catch (error: any) {
+            console.error('[TradePage] Sync error:', error);
+            setSyncError(error.message || 'Failed to sync orders from DhanHQ');
+        } finally {
+            setIsSyncing(false);
+        }
+    };
 
-      // Then, refetch orders from database
-      await refetchOrders();
-    } catch (error: any) {
-      console.error('[TradePage] Sync error:', error);
-      setSyncError(error.message || 'Failed to sync orders from DhanHQ');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
 
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  if (!isMounted) {
-    return (
-      <>
-        <Header connectionStatus="connecting" />
-        <PageLayout>
-          <div className="container">
-            <main>
-              <div className="trade-content">
-                <div className="positions-section">
-                  <h2>Orders</h2>
-                  <div className="positions-grid">
-                    <div className="loading-placeholder">
-                      <div className="spinner"></div>
+    if (!isMounted) {
+        return (
+            <>
+                <Header connectionStatus="connecting" />
+                <PageLayout>
+                    <div className="container">
+                        <main>
+                            <div className="trade-content">
+                                <div className="positions-section">
+                                    <h2>Orders</h2>
+                                    <div className="positions-grid">
+                                        <div className="loading-placeholder">
+                                            <div className="spinner"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <ActivityCard activities={[]} />
+                            </div>
+                        </main>
                     </div>
-                  </div>
+                </PageLayout>
+            </>
+        );
+    }
+
+    return (
+        <>
+            <ConnectionBanner />
+            <Header connectionStatus={connectionStatus} />
+            <PageLayout>
+                <div
+                    className={`container ${isKilled ? 'killswitch-active' : ''}`}
+                    data-killswitch-state={isKilled ? 'killed' : 'active'}
+                >
+                    <main>
+                        <div className="trade-content">
+                            {/* Orders Section */}
+                            <div className="positions-section">
+                                <div className="positions-header">
+                                    <h2>Orders</h2>
+                                    <button
+                                        onClick={handleSyncAndRefresh}
+                                        disabled={ordersLoading || isSyncing}
+                                        className="refresh-button"
+                                        title="Sync from DhanHQ and refresh orders"
+                                    >
+                                        {ordersLoading || isSyncing ? (
+                                            <span className="button-spinner"></span>
+                                        ) : (
+                                            '🔄'
+                                        )}
+                                    </button>
+                                </div>
+
+                                {syncError && (
+                                    <div
+                                        className="sync-error"
+                                        style={{
+                                            padding: '8px 12px',
+                                            marginBottom: '12px',
+                                            backgroundColor: '#fee',
+                                            border: '1px solid #fcc',
+                                            borderRadius: '4px',
+                                            color: '#c33',
+                                            fontSize: '14px',
+                                        }}
+                                    >
+                                        Sync Error: {syncError}
+                                        <button
+                                            onClick={() => setSyncError(null)}
+                                            style={{
+                                                marginLeft: '8px',
+                                                padding: '2px 8px',
+                                                background: 'transparent',
+                                                border: '1px solid #c33',
+                                                borderRadius: '4px',
+                                                color: '#c33',
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            ✕
+                                        </button>
+                                    </div>
+                                )}
+
+                                {ordersLoading || isSyncing ? (
+                                    <div className="positions-loading">
+                                        <div className="spinner"></div>
+                                        {isSyncing && (
+                                            <p
+                                                style={{
+                                                    marginTop: '12px',
+                                                    textAlign: 'center',
+                                                    color: '#666',
+                                                }}
+                                            >
+                                                Syncing orders from DhanHQ...
+                                            </p>
+                                        )}
+                                    </div>
+                                ) : ordersError ? (
+                                    <div className="positions-error">
+                                        <span>Error: {ordersError}</span>
+                                        <button
+                                            onClick={handleSyncAndRefresh}
+                                            disabled={
+                                                ordersLoading || isSyncing
+                                            }
+                                            className="retry-button"
+                                        >
+                                            {ordersLoading || isSyncing ? (
+                                                <>
+                                                    <span className="button-spinner"></span>
+                                                    <span>
+                                                        {isSyncing
+                                                            ? 'Syncing...'
+                                                            : 'Retrying...'}
+                                                    </span>
+                                                </>
+                                            ) : (
+                                                'Sync & Retry'
+                                            )}
+                                        </button>
+                                    </div>
+                                ) : !ordersData ||
+                                  ordersData.orders.length === 0 ? (
+                                    <div className="positions-empty">
+                                        <div className="empty-state-icon">
+                                            📋
+                                        </div>
+                                        <h3 className="empty-state-title">
+                                            No orders placed in Dhan
+                                        </h3>
+                                        <p className="empty-state-message">
+                                            There are no orders to display at
+                                            the moment.
+                                        </p>
+                                        <button
+                                            onClick={handleSyncAndRefresh}
+                                            disabled={
+                                                ordersLoading || isSyncing
+                                            }
+                                            className="empty-state-refresh-button"
+                                        >
+                                            {ordersLoading || isSyncing ? (
+                                                <>
+                                                    <span className="button-spinner"></span>
+                                                    <span>
+                                                        {isSyncing
+                                                            ? 'Syncing...'
+                                                            : 'Refreshing...'}
+                                                    </span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <span>🔄</span>
+                                                    <span>
+                                                        Sync from DhanHQ
+                                                    </span>
+                                                </>
+                                            )}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="positions-grid">
+                                        {ordersData.orders.map(
+                                            (order, index) => {
+                                                // Get market data for this order's instrument
+                                                const config =
+                                                    getInstrumentConfigFromOrder(
+                                                        order,
+                                                    );
+                                                const marketDataKey = config
+                                                    ? `${config.exchangeSegment}:${config.securityId}`
+                                                    : null;
+                                                const orderMarketData =
+                                                    marketDataKey
+                                                        ? marketDataMap.get(
+                                                              marketDataKey,
+                                                          )
+                                                        : null;
+
+                                                return (
+                                                    <PositionCard
+                                                        key={`order-${order.orderId || order.symbol}-${index}`}
+                                                        order={order}
+                                                        formatCurrency={
+                                                            formatCurrency
+                                                        }
+                                                        formatDate={formatDate}
+                                                        onUpdate={refetchOrders}
+                                                        marketData={
+                                                            orderMarketData
+                                                        }
+                                                        isMarketDataConnected={
+                                                            isMarketDataConnected
+                                                        }
+                                                        marketDataMap={
+                                                            marketDataMap
+                                                        }
+                                                    />
+                                                );
+                                            },
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Live Activity Log Section */}
+                            <ActivityCard activities={activities} />
+                        </div>
+                    </main>
                 </div>
-                <ActivityCard activities={[]} />
-              </div>
-            </main>
-          </div>
-        </PageLayout>
-      </>
+            </PageLayout>
+
+            <ConfirmationDialog
+                isOpen={showKillConfirm}
+                title="Kill All Connections"
+                message="Are you sure you want to kill all API and WebSocket connections? This will stop all data feeds and connections."
+                confirmText="Kill All"
+                cancelText="Cancel"
+                type="danger"
+                onConfirm={handleKillConfirm}
+                onCancel={closeKillConfirm}
+            />
+
+            <ConfirmationDialog
+                isOpen={showRestartConfirm}
+                title="Restart All Connections"
+                message="Are you sure you want to restart all API and WebSocket connections? This will reconnect all data feeds."
+                confirmText="Restart All"
+                cancelText="Cancel"
+                type="info"
+                onConfirm={handleRestartConfirm}
+                onCancel={closeRestartConfirm}
+            />
+        </>
     );
-  }
-
-  return (
-    <>
-      <ConnectionBanner />
-      <Header connectionStatus={connectionStatus} />
-      <NotificationBar />
-      <PageLayout>
-        <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
-          <main>
-            <div className="trade-content">
-              {/* Orders Section */}
-              <div className="positions-section">
-                <div className="positions-header">
-                  <h2>Orders</h2>
-                  <button
-                    onClick={handleSyncAndRefresh}
-                    disabled={ordersLoading || isSyncing}
-                    className="refresh-button"
-                    title="Sync from DhanHQ and refresh orders"
-                  >
-                    {ordersLoading || isSyncing ? (
-                      <span className="button-spinner"></span>
-                    ) : (
-                      '🔄'
-                    )}
-                  </button>
-                </div>
-                
-                {syncError && (
-                  <div className="sync-error" style={{
-                    padding: '8px 12px',
-                    marginBottom: '12px',
-                    backgroundColor: '#fee',
-                    border: '1px solid #fcc',
-                    borderRadius: '4px',
-                    color: '#c33',
-                    fontSize: '14px',
-                  }}>
-                    Sync Error: {syncError}
-                    <button
-                      onClick={() => setSyncError(null)}
-                      style={{
-                        marginLeft: '8px',
-                        padding: '2px 8px',
-                        background: 'transparent',
-                        border: '1px solid #c33',
-                        borderRadius: '4px',
-                        color: '#c33',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                )}
-                
-                {ordersLoading || isSyncing ? (
-                  <div className="positions-loading">
-                    <div className="spinner"></div>
-                    {isSyncing && (
-                      <p style={{ marginTop: '12px', textAlign: 'center', color: '#666' }}>
-                        Syncing orders from DhanHQ...
-                      </p>
-                    )}
-                  </div>
-                ) : ordersError ? (
-                  <div className="positions-error">
-                    <span>Error: {ordersError}</span>
-                    <button
-                      onClick={handleSyncAndRefresh}
-                      disabled={ordersLoading || isSyncing}
-                      className="retry-button"
-                    >
-                      {ordersLoading || isSyncing ? (
-                        <>
-                          <span className="button-spinner"></span>
-                          <span>{isSyncing ? 'Syncing...' : 'Retrying...'}</span>
-                        </>
-                      ) : (
-                        'Sync & Retry'
-                      )}
-                    </button>
-                  </div>
-                ) : !ordersData || ordersData.orders.length === 0 ? (
-                  <div className="positions-empty">
-                    <div className="empty-state-icon">📋</div>
-                    <h3 className="empty-state-title">No orders placed in Dhan</h3>
-                    <p className="empty-state-message">There are no orders to display at the moment.</p>
-                    <button
-                      onClick={handleSyncAndRefresh}
-                      disabled={ordersLoading || isSyncing}
-                      className="empty-state-refresh-button"
-                    >
-                      {ordersLoading || isSyncing ? (
-                        <>
-                          <span className="button-spinner"></span>
-                          <span>{isSyncing ? 'Syncing...' : 'Refreshing...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>🔄</span>
-                          <span>Sync from DhanHQ</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="positions-grid">
-                    {ordersData.orders.map((order, index) => {
-                      // Get market data for this order's instrument
-                      const config = getInstrumentConfigFromOrder(order);
-                      const marketDataKey = config
-                        ? `${config.exchangeSegment}:${config.securityId}`
-                        : null;
-                      const orderMarketData = marketDataKey ? marketDataMap.get(marketDataKey) : null;
-
-                      return (
-                        <PositionCard
-                          key={`order-${order.orderId || order.symbol}-${index}`}
-                          order={order}
-                          formatCurrency={formatCurrency}
-                          formatDate={formatDate}
-                          onUpdate={refetchOrders}
-                          marketData={orderMarketData}
-                          isMarketDataConnected={isMarketDataConnected}
-                          marketDataMap={marketDataMap}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              
-              {/* Live Activity Log Section */}
-              <ActivityCard activities={activities} />
-            </div>
-          </main>
-        </div>
-      </PageLayout>
-      
-      <ConfirmationDialog
-        isOpen={showKillConfirm}
-        title="Kill All Connections"
-        message="Are you sure you want to kill all API and WebSocket connections? This will stop all data feeds and connections."
-        confirmText="Kill All"
-        cancelText="Cancel"
-        type="danger"
-        onConfirm={handleKillConfirm}
-        onCancel={closeKillConfirm}
-      />
-      
-      <ConfirmationDialog
-        isOpen={showRestartConfirm}
-        title="Restart All Connections"
-        message="Are you sure you want to restart all API and WebSocket connections? This will reconnect all data feeds."
-        confirmText="Restart All"
-        cancelText="Cancel"
-        type="info"
-        onConfirm={handleRestartConfirm}
-        onCancel={closeRestartConfirm}
-      />
-    </>
-  );
 }
-

@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { KillSwitchProvider } from './contexts/KillSwitchContext';
 import { AuthProvider } from './contexts/AuthContext';
+import NotificationBar from './components/NotificationBar';
+import ConsoleErrorHandler from './components/ConsoleErrorHandler';
 
 export const metadata: Metadata = {
     title: 'Trade Automation - Indian Stock Market',
@@ -21,7 +23,11 @@ export default function RootLayout({
         <html lang="en">
             <body suppressHydrationWarning>
                 <AuthProvider>
-                    <KillSwitchProvider>{children}</KillSwitchProvider>
+                    <KillSwitchProvider>
+                        <ConsoleErrorHandler />
+                        <NotificationBar />
+                        {children}
+                    </KillSwitchProvider>
                 </AuthProvider>
             </body>
         </html>

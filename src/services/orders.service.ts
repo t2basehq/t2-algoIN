@@ -74,7 +74,9 @@ export class OrdersService {
      * Only returns orders created today (current day)
      */
     async getOrders(): Promise<OrdersSummary> {
-        logger.info('Fetching orders from trade_orders table for current day...');
+        logger.info(
+            'Fetching orders from trade_orders table for current day...',
+        );
 
         if (!this.supabaseService.isDatabaseConnected()) {
             logger.error('Database not connected');
@@ -123,13 +125,14 @@ export class OrdersService {
             );
 
             // Fetch orders from trade_orders table, filtering for BUY orders created today
+            // Sort by created_at descending to show latest orders first
             const { data, error } = await client
                 .from('trade_orders')
                 .select('*')
                 .eq('transaction_type', 'BUY')
                 .gte('created_at', startOfDay.toISOString())
                 .lte('created_at', endOfDay.toISOString())
-                .order('id', { ascending: false });
+                .order('created_at', { ascending: false });
 
             if (error) {
                 logger.error(
@@ -408,7 +411,7 @@ export class OrdersService {
             const response = await fetch(apiUrl, {
                 method: 'GET',
                 headers: {
-                    'Accept': 'application/json',
+                    Accept: 'application/json',
                     'Content-Type': 'application/json',
                     'access-token': accessToken,
                 },

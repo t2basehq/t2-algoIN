@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
-import NotificationBar from '../components/NotificationBar';
 import PageLayout from '../components/PageLayout';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 
@@ -65,7 +64,6 @@ export default function NotificationsPage() {
   return (
     <>
       <Header connectionStatus={connectionStatus} />
-      <NotificationBar />
       <PageLayout>
         <div className={`container ${isKilled ? 'killswitch-active' : ''}`} data-killswitch-state={isKilled ? 'killed' : 'active'}>
           <main>

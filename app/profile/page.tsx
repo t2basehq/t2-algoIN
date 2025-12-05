@@ -6,7 +6,6 @@ import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useDhanCredentials } from '../hooks/useDhanCredentials';
 import Header from '../components/Header';
-import NotificationBar from '../components/NotificationBar';
 import PageLayout from '../components/PageLayout';
 import DhanAPIKeys from '../components/DhanAPIKeys';
 import ConfirmationDialog from '../components/ConfirmationDialog';
@@ -120,7 +119,6 @@ function ProfilePageContent() {
         <>
             <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
-            <NotificationBar />
             <PageLayout>
                 <div
                     className={`container ${isKilled ? 'killswitch-active' : ''}`}

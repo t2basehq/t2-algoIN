@@ -6,7 +6,6 @@ import { useAuth } from './contexts/AuthContext';
 import { useMarketData } from './hooks/useMarketData';
 import { useKillSwitch } from './contexts/KillSwitchContext';
 import Header from './components/Header';
-import NotificationBar from './components/NotificationBar';
 import PageLayout from './components/PageLayout';
 import MarketStatusCard from './components/MarketStatusCard';
 import TimeCard from './components/TimeCard';
@@ -113,7 +112,6 @@ function HomeContent() {
         <>
             <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
-            <NotificationBar />
             <PageLayout>
                 <div
                     className={`container ${isKilled ? 'killswitch-active' : ''}`}
