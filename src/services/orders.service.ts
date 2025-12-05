@@ -4,6 +4,7 @@
 
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { SupabaseService } from './supabase.service.js';
+import { SwingEventsService } from './swing-events.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
 
@@ -63,13 +64,17 @@ interface TradeOrder {
 
 @Injectable()
 export class OrdersService {
-    constructor(private readonly supabaseService: SupabaseService) {}
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly swingEventsService: SwingEventsService,
+    ) {}
 
     /**
      * Fetch orders from trade_orders database table
+     * Only returns orders created today (current day)
      */
     async getOrders(): Promise<OrdersSummary> {
-        logger.info('Fetching orders from trade_orders table...');
+        logger.info('Fetching orders from trade_orders table for current day...');
 
         if (!this.supabaseService.isDatabaseConnected()) {
             logger.error('Database not connected');
@@ -88,11 +93,42 @@ export class OrdersService {
                 );
             }
 
-            // Fetch orders from trade_orders table, filtering for BUY orders
+            // Get current date boundaries (start and end of today in UTC)
+            const now = new Date();
+            const startOfDay = new Date(
+                Date.UTC(
+                    now.getUTCFullYear(),
+                    now.getUTCMonth(),
+                    now.getUTCDate(),
+                    0,
+                    0,
+                    0,
+                    0,
+                ),
+            );
+            const endOfDay = new Date(
+                Date.UTC(
+                    now.getUTCFullYear(),
+                    now.getUTCMonth(),
+                    now.getUTCDate(),
+                    23,
+                    59,
+                    59,
+                    999,
+                ),
+            );
+
+            logger.info(
+                `Filtering orders between ${startOfDay.toISOString()} and ${endOfDay.toISOString()}`,
+            );
+
+            // Fetch orders from trade_orders table, filtering for BUY orders created today
             const { data, error } = await client
                 .from('trade_orders')
                 .select('*')
                 .eq('transaction_type', 'BUY')
+                .gte('created_at', startOfDay.toISOString())
+                .lte('created_at', endOfDay.toISOString())
                 .order('id', { ascending: false });
 
             if (error) {
@@ -108,7 +144,7 @@ export class OrdersService {
             const tradeOrders: TradeOrder[] = data || [];
 
             logger.info(
-                `Fetched ${tradeOrders.length} BUY orders from trade_orders table`,
+                `Fetched ${tradeOrders.length} BUY orders from trade_orders table for current day`,
             );
 
             // Format orders - map database fields to order interface
@@ -181,7 +217,7 @@ export class OrdersService {
             };
 
             logger.info(
-                `Successfully fetched ${tradeOrders.length} BUY orders from database`,
+                `Successfully fetched ${tradeOrders.length} BUY orders from database for current day`,
             );
             return summary;
         } catch (error: any) {
@@ -281,6 +317,26 @@ export class OrdersService {
                 throw new HttpException(
                     `Order with ID ${orderId} not found`,
                     HttpStatus.NOT_FOUND,
+                );
+            }
+
+            const updatedOrder = data[0];
+
+            // Emit swing:updated event
+            try {
+                this.swingEventsService.emitSwingUpdated({
+                    orderId: orderId,
+                    s1_sp_data: updatedOrder.s1_sp_data,
+                    s2_sp_data: updatedOrder.s2_sp_data,
+                    is_s2: updatedOrder.is_s2 || false,
+                    exchangeSegment: updatedOrder.exchange_segment,
+                    securityId: updatedOrder.securityid,
+                    timestamp: new Date(),
+                });
+            } catch (eventError: any) {
+                // Log but don't fail the update if event emission fails
+                logger.warn(
+                    `Failed to emit swing:updated event: ${eventError.message}`,
                 );
             }
 

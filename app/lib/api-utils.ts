@@ -26,7 +26,6 @@ export function extractAndDispatchNotification(
   source: string = 'api'
 ): any | null {
   if (!responseData) {
-    console.log(`[API Utils] No response data provided for ${source}`);
     return null;
   }
 
@@ -38,11 +37,9 @@ export function extractAndDispatchNotification(
   
   if (responseData.notification) {
     notification = responseData.notification;
-    console.log(`[API Utils] ✅ Notification found at root level in ${source} response`);
   } else if (responseData.error) {
     if (typeof responseData.error === 'object' && responseData.error.notification) {
       notification = responseData.error.notification;
-      console.log(`[API Utils] ✅ Notification found in error object in ${source} response`);
     } else if (typeof responseData.error === 'object' && responseData.error.message && responseData.error.type) {
       // Sometimes the error itself might be structured like a notification
       const errorObj = responseData.error;
@@ -52,15 +49,11 @@ export function extractAndDispatchNotification(
           type: errorObj.type,
           title: errorObj.title || 'Error',
         };
-        console.log(`[API Utils] ✅ Notification extracted from error structure in ${source} response`);
       }
     }
   }
 
   if (notification) {
-    console.log(`[API Utils] Notification details:`, notification);
-    console.log(`[API Utils] Full response data:`, JSON.stringify(responseData, null, 2));
-    
     // Ensure notification has required fields
     const notificationToDispatch = {
       id: notification.id || `api-notif-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -82,21 +75,9 @@ export function extractAndDispatchNotification(
         }
       });
       
-      console.log(`[API Utils] Dispatching api-notification event:`, event.detail);
       window.dispatchEvent(event);
-      console.log(`[API Utils] ✅ Event dispatched successfully`);
-      
       return notificationToDispatch;
-    } else {
-      console.warn(`[API Utils] ⚠️ Window is undefined, cannot dispatch notification event`);
     }
-  } else {
-    console.log(`[API Utils] No notification found in ${source} response. Response structure:`, {
-      hasNotification: !!responseData.notification,
-      hasError: !!responseData.error,
-      errorType: typeof responseData.error,
-      errorHasNotification: responseData.error && typeof responseData.error === 'object' ? !!responseData.error.notification : false,
-    });
   }
 
   return null;

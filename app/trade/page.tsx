@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useOrdersData } from '../hooks/useOrdersData';
+import { useMarketDataForOrders, InstrumentConfig } from '../hooks/useMarketDataForOrders';
+import { getSpotSecurityId, getSpotExchangeSegment } from '../lib/spot-price.utils';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
@@ -12,6 +14,56 @@ import PositionCard from '../components/PositionCard';
 import ActivityCard from '../components/ActivityCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ConnectionBanner from '../components/ConnectionBanner';
+
+/**
+ * Helper function to extract instrument config from an order
+ */
+function getInstrumentConfigFromOrder(order: { exchangeSegment?: string; securityId?: string | number }): InstrumentConfig | null {
+  const exchangeSegment = order.exchangeSegment;
+  if (!exchangeSegment) {
+    return null;
+  }
+
+  // Normalize exchange segment
+  let normalizedSegment = exchangeSegment;
+  if (exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM') {
+    normalizedSegment = 'MCX_COM';
+  }
+
+  // Get securityId from order or use default based on exchange segment
+  let securityId: number;
+  if (order.securityId) {
+    const parsed = typeof order.securityId === 'string' 
+      ? parseInt(order.securityId, 10) 
+      : order.securityId;
+    if (!isNaN(parsed) && parsed > 0) {
+      securityId = parsed;
+    } else {
+      // Fallback to defaults
+      if (normalizedSegment === 'MCX_COM') {
+        securityId = 462523;
+      } else if (normalizedSegment === 'NSE_FNO') {
+        securityId = 13;
+      } else {
+        return null; // Skip if we don't have a valid securityId
+      }
+    }
+  } else {
+    // Use defaults based on exchange segment
+    if (normalizedSegment === 'MCX_COM') {
+      securityId = 462523;
+    } else if (normalizedSegment === 'NSE_FNO') {
+      securityId = 13;
+    } else {
+      return null; // Skip if we don't have a valid securityId
+    }
+  }
+
+  return {
+    exchangeSegment: normalizedSegment,
+    securityId: securityId,
+  };
+}
 
 export default function TradePage() {
   const [isMounted, setIsMounted] = useState(false);
@@ -32,6 +84,65 @@ export default function TradePage() {
     formatDate,
     refetch: refetchOrders,
   } = useOrdersData();
+  
+  // Extract unique instruments from orders for market data subscription
+  // Includes both order instruments and spot instruments
+  const uniqueInstruments = useMemo((): InstrumentConfig[] => {
+    if (!ordersData?.orders) {
+      return [];
+    }
+
+    const instrumentMap = new Map<string, InstrumentConfig>();
+
+    ordersData.orders.forEach((order) => {
+      // Add order instrument
+      const config = getInstrumentConfigFromOrder(order);
+      if (config) {
+        const key = `${config.exchangeSegment}:${config.securityId}`;
+        if (!instrumentMap.has(key)) {
+          instrumentMap.set(key, config);
+        }
+      }
+
+      // Add spot instrument for this exchange segment
+      const spotSegment = getSpotExchangeSegment(order.exchangeSegment);
+      const spotSecurityId = getSpotSecurityId(order.exchangeSegment);
+      if (spotSegment && spotSecurityId !== null) {
+        const spotKey = `${spotSegment}:${spotSecurityId}`;
+        if (!instrumentMap.has(spotKey)) {
+          instrumentMap.set(spotKey, {
+            exchangeSegment: spotSegment,
+            securityId: spotSecurityId,
+          });
+        }
+      }
+    });
+
+    return Array.from(instrumentMap.values());
+  }, [ordersData?.orders]);
+
+  // Use centralized market data hook for all orders
+  const {
+    marketDataMap,
+    isConnected: isMarketDataConnected,
+    subscribe: subscribeMarketData,
+  } = useMarketDataForOrders({
+    instruments: uniqueInstruments,
+    autoConnect: true,
+    autoSubscribe: true,
+    requestCode: 15, // Ticker data
+  });
+
+  // Ensure subscriptions happen when instruments change
+  useEffect(() => {
+    if (isMarketDataConnected && uniqueInstruments.length > 0) {
+      // Small delay to ensure socket is ready
+      const timer = setTimeout(() => {
+        subscribeMarketData();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [isMarketDataConnected, uniqueInstruments.length, subscribeMarketData]);
   
   const {
     isKilled,
@@ -233,15 +344,27 @@ export default function TradePage() {
                   </div>
                 ) : (
                   <div className="positions-grid">
-                    {ordersData.orders.map((order, index) => (
-                      <PositionCard
-                        key={`order-${order.orderId || order.symbol}-${index}`}
-                        order={order}
-                        formatCurrency={formatCurrency}
-                        formatDate={formatDate}
-                        onUpdate={refetchOrders}
-                      />
-                    ))}
+                    {ordersData.orders.map((order, index) => {
+                      // Get market data for this order's instrument
+                      const config = getInstrumentConfigFromOrder(order);
+                      const marketDataKey = config
+                        ? `${config.exchangeSegment}:${config.securityId}`
+                        : null;
+                      const orderMarketData = marketDataKey ? marketDataMap.get(marketDataKey) : null;
+
+                      return (
+                        <PositionCard
+                          key={`order-${order.orderId || order.symbol}-${index}`}
+                          order={order}
+                          formatCurrency={formatCurrency}
+                          formatDate={formatDate}
+                          onUpdate={refetchOrders}
+                          marketData={orderMarketData}
+                          isMarketDataConnected={isMarketDataConnected}
+                          marketDataMap={marketDataMap}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </div>

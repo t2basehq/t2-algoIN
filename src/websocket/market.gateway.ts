@@ -68,12 +68,18 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             instruments: new Set(),
         });
 
+        const totalClients = this.clientSubscriptions.size;
+        // Log removed
+
         // Send current connection status
         const status = this.dhanWebSocketService.getConnectionStatus();
         client.emit('connection-status', {
             connected: status.connected,
             subscribedCount: status.subscribedCount,
         });
+
+        // Log all active subscriptions
+        this.logAllSubscriptions();
     }
 
     /**
@@ -82,11 +88,18 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     handleDisconnect(client: Socket) {
         const subscription = this.clientSubscriptions.get(client.id);
         if (subscription) {
+            const instruments = Array.from(subscription.instruments);
             // Unsubscribe from all instruments
             subscription.instruments.forEach((instrumentKey) => {
                 this.unsubscribeFromInstrument(instrumentKey, client.id);
             });
             this.clientSubscriptions.delete(client.id);
+
+            const totalClients = this.clientSubscriptions.size;
+            // Logs removed
+
+            // Log all active subscriptions after disconnect
+            this.logAllSubscriptions();
         }
     }
 
@@ -150,7 +163,8 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             // Ensure userId is provided
             if (!data.userId) {
                 client.emit('error', {
-                    message: 'User ID is required. Please provide userId in the subscribe message.',
+                    message:
+                        'User ID is required. Please provide userId in the subscribe message.',
                 });
                 return;
             }
@@ -213,9 +227,12 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
             this.instrumentSubscribers.get(instrumentKey)!.add(client.id);
 
-            this.logger.log(
-                `✅ Subscribed: ${instrumentKey} (WebSocket: ${status.connected ? 'connected' : 'disconnected'})`,
-            );
+            const totalSubscribers =
+                this.instrumentSubscribers.get(instrumentKey)?.size || 0;
+            // Log removed
+
+            // Log all active subscriptions after new subscription
+            this.logAllSubscriptions();
 
             client.emit('subscribed', {
                 instrument: {
@@ -268,6 +285,13 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             const instrumentKey = `${instrument.ExchangeSegment}:${instrument.SecurityId}`;
             this.unsubscribeFromInstrument(instrumentKey, client.id);
 
+            const remainingSubscribers =
+                this.instrumentSubscribers.get(instrumentKey)?.size || 0;
+            // Log removed
+
+            // Log all active subscriptions after unsubscribe
+            this.logAllSubscriptions();
+
             client.emit('unsubscribed', {
                 instrument: {
                     exchangeSegment: instrument.ExchangeSegment,
@@ -298,19 +322,18 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
      */
     private setupDhanDataListener() {
         this.dhanWebSocketService.onMarketData((data) => {
-
             // Create instrument key - ensure SecurityId is treated as number for matching
             const securityId =
                 typeof data.securityId === 'string'
                     ? parseInt(data.securityId, 10)
                     : data.securityId;
-            
+
             // Normalize exchange segment: UNKNOWN_0 is often used for IDX_I (Index segment)
             let normalizedExchangeSegment = data.exchangeSegment;
             if (data.exchangeSegment === 'UNKNOWN_0') {
                 normalizedExchangeSegment = 'IDX_I';
             }
-            
+
             const instrumentKey = `${normalizedExchangeSegment}:${securityId}`;
 
             // Get all clients subscribed to this instrument
@@ -330,7 +353,7 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             const eventName = this.getEventNameForResponseCode(
                 data.responseCode,
             );
-            
+
             const payload = {
                 instrument: {
                     exchangeSegment: normalizedExchangeSegment,
@@ -339,22 +362,18 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 data: this.formatMarketData(data),
             };
 
-            // Log LTP if available
-            if ('lastTradedPrice' in payload.data && payload.data.lastTradedPrice) {
-                this.logger.log(
-                    `💹 [${instrumentKey}] LTP: ₹${payload.data.lastTradedPrice}`,
-                );
-            }
+            // Logs removed
 
             // Get sockets map from namespace
             const namespaceSockets = this.server?.sockets;
-            const sockets = namespaceSockets instanceof Map ? namespaceSockets : null;
-            
+            const sockets =
+                namespaceSockets instanceof Map ? namespaceSockets : null;
+
             // Broadcast to all subscribed clients
             if (subscribers.size > 0) {
                 subscribers.forEach((socketId) => {
                     const socket = sockets ? sockets.get(socketId) : null;
-                    
+
                     if (socket && socket.connected) {
                         try {
                             this.server.to(socketId).emit(eventName, payload);
@@ -406,6 +425,30 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
         if (subscription) {
             subscription.instruments.delete(instrumentKey);
         }
+    }
+
+    /**
+     * Log all active subscriptions and connections
+     */
+    private logAllSubscriptions() {
+        const totalClients = this.clientSubscriptions.size;
+        const totalInstruments = this.instrumentSubscribers.size;
+
+        // Logs removed
+
+        if (this.instrumentSubscribers.size > 0) {
+            const subscriptionsList: string[] = [];
+            this.instrumentSubscribers.forEach((subscribers, instrumentKey) => {
+                subscriptionsList.push(
+                    `  • ${instrumentKey} (${subscribers.size} subscriber${subscribers.size !== 1 ? 's' : ''})`,
+                );
+            });
+            // Log removed
+        }
+
+        // Log DhanHQ connection status
+        const dhanStatus = this.dhanWebSocketService.getConnectionStatus();
+        // Log removed
     }
 
     /**

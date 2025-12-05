@@ -110,7 +110,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         // Service initialized - logs removed for cleaner output
         // Note: WebSocket connection is lazy - it connects when a client subscribes
         // This prevents unnecessary connections when no one is using the service
-        this.logger.log('DhanHQ WebSocket Service initialized (lazy connection)');
     }
 
     async onModuleDestroy() {
@@ -165,10 +164,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             if (!profile?.dhan_access_token) missing.push('access token');
             if (!profile?.dhan_client_id) missing.push('client ID');
 
-            this.logger.error(
-                `Missing DhanHQ credentials for user ${userId}: ${missing.join(', ')}. ` +
-                    `Please set credentials in profile settings.`,
-            );
+            // Log removed
 
             throw new Error(
                 `DhanHQ credentials not found in profile. Missing: ${missing.join(', ')}. ` +
@@ -186,13 +182,12 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         try {
             const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
 
-            this.logger.log(`🔌 Connecting to DhanHQ WebSocket: ${this.wsConfig.url}`);
-            this.logger.debug(`WebSocket URL: ${wsUrl.replace(/token=[^&]+/, 'token=***').replace(/clientId=[^&]+/, 'clientId=***')}`);
+            // Logs removed
 
             this.ws = new WebSocket(wsUrl);
 
             this.ws.on('open', () => {
-                this.logger.log('✅ WebSocket connected');
+                // Logs removed
                 this.isConnected = true;
                 this.isConnecting = false;
                 this.resetReconnectAttempts();
@@ -220,7 +215,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
                     this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
 
-                    this.logger.error('⚠️  Rate limited - waiting 2 minutes');
+                    // Log removed
 
                     // Stop all reconnection attempts
                     this.clearReconnectTimer();
@@ -242,19 +237,14 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     return; // Don't proceed with normal error handling
                 }
 
-                this.logger.error('❌ WebSocket error:', errorMessage);
-                this.logger.error('Error details:', {
-                    name: error.name,
-                    message: errorMessage,
-                    stack: error.stack,
-                });
+                // Logs removed
                 this.notifyConnectionStatus('error', error);
                 // Don't reconnect on error - let the close handler handle it
             });
 
             this.ws.on('close', (code: number, reason: Buffer) => {
                 const reasonStr = reason ? reason.toString() : 'No reason provided';
-                this.logger.log(`🔌 WebSocket disconnected (code: ${code}, reason: ${reasonStr})`);
+                // Log removed
                 this.isConnected = false;
                 this.isConnecting = false;
                 this.stopPingPong();
@@ -263,10 +253,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 // Handle code 1006 (Abnormal Closure) - usually auth failure
                 if (code === 1006) {
                     this.reconnectAttempts++;
-                    this.logger.warn(`⚠️  Abnormal closure (code 1006) - attempt ${this.reconnectAttempts}/3`);
+                    // Logs removed
                     if (this.reconnectAttempts >= 3) {
-                        this.logger.error('❌ Authentication failed - stopping reconnection after 3 attempts');
-                        this.logger.error('Please verify your DHANHQ_ACCESS_TOKEN and DHANHQ_CLIENT_ID are correct');
+                        // Logs removed
                         this.clearReconnectTimer();
                         this.notifyConnectionStatus(
                             'error',
@@ -361,18 +350,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             // Track subscribed instruments
             batch.forEach((inst) => {
                 const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
+                const isNew = !this.subscribedInstruments.has(key);
                 this.subscribedInstruments.add(key);
-                this.logger.log(
-                    `🔔 Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
-                );
+                
+                // Logs removed
             });
 
             this.send(JSON.stringify(subscribeRequest));
         }
 
-        this.logger.log(
-            `✅ Subscribed to ${this.subscribedInstruments.size} instrument(s)`,
-        );
+        // Logs removed
     }
 
     /**
@@ -430,7 +417,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      */
     private handleMessage(data: WebSocket.Data): void {
         if (!Buffer.isBuffer(data)) {
-            this.logger.warn('⚠️  Message too short or not a buffer');
+            // Log removed
             return;
         }
 
@@ -529,10 +516,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             lastTradeTime,
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${tickerData.exchangeSegment}:${tickerData.securityId}] LTP: ₹${tickerData.lastTradedPrice}`,
-        );
+        // Log removed
 
         this.notifyMarketData(tickerData);
     }
@@ -571,10 +555,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             dayLow: parseFloat(dayLow.toFixed(2)),
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${quoteData.exchangeSegment}:${quoteData.securityId}] LTP: ₹${quoteData.lastTradedPrice}`,
-        );
+        // Log removed
 
         this.notifyMarketData(quoteData);
     }
@@ -635,10 +616,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             marketDepth,
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${fullData.exchangeSegment}:${fullData.securityId}] LTP: ₹${fullData.lastTradedPrice.toFixed(2)}`,
-        );
+        // Log removed
 
         this.notifyMarketData(fullData);
     }
@@ -659,6 +637,8 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             prevOI,
         };
 
+        // Log removed
+
         this.notifyMarketData(prevCloseData);
     }
 
@@ -675,6 +655,8 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             securityId: header.securityId,
             openInterest,
         };
+
+        // Log removed
 
         this.notifyMarketData(oiData);
     }
@@ -725,7 +707,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             try {
                 callback(status, error);
             } catch (err) {
-                this.logger.error('Error in connection status callback:', err);
+                // Log removed
             }
         });
     }

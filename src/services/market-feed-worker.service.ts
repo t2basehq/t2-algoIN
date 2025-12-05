@@ -1,0 +1,634 @@
+/**
+ * Market Feed Worker Service
+ * Monitors market data and compares with swing values
+ * Triggers TP1/TP2 hit detection and logging
+ */
+
+import {
+    Injectable,
+    Logger,
+    OnModuleInit,
+    OnModuleDestroy,
+    Inject,
+    forwardRef,
+} from '@nestjs/common';
+import { DhanHQWebSocketService } from './dhanhq-websocket.service.js';
+import {
+    SwingEventsService,
+    SwingUpdatedEvent,
+} from './swing-events.service.js';
+import { SupabaseService } from './supabase.service.js';
+import { MarketGateway } from '../websocket/market.gateway.js';
+import { logger } from '../utils/logger.js';
+
+/**
+ * Active order session for TP monitoring
+ */
+interface ActiveOrderSession {
+    orderId: string;
+    s1_sp_data: number | null;
+    s2_sp_data: number | null;
+    is_s2: boolean;
+    exchangeSegment: string;
+    securityId: string; // Order's own securityId
+    spotExchangeSegment: string; // Exchange segment for spot price (NIFTY spot, MCX spot, or order's own)
+    spotSecurityId: string; // SecurityId for spot price comparison (13 for NIFTY, 462523 for MCX, or order's own for NSE_EQ)
+    tradingSymbol?: string; // Trading symbol for display
+    is_tp1_hit: boolean;
+    is_tp2_hit: boolean;
+    previousPrice?: number; // Track previous price to detect crossing
+    lastCheckedAt?: Date;
+}
+
+/**
+ * Comparison lock to prevent duplicate processing
+ */
+interface ComparisonLock {
+    orderId: string;
+    lockedAt: Date;
+    expiresAt: Date;
+}
+
+@Injectable()
+export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
+    private readonly logger = new Logger(MarketFeedWorkerService.name);
+
+    // In-memory active sessions: orderId -> ActiveOrderSession
+    private activeSessions = new Map<string, ActiveOrderSession>();
+
+    // Comparison locks to prevent duplicate processing
+    private comparisonLocks = new Map<string, ComparisonLock>();
+
+    // Lock expiration time (5 seconds)
+    private readonly LOCK_EXPIRY_MS = 5000;
+
+    // Price comparison tolerance (0.01 for 2 decimal places)
+    private readonly PRICE_TOLERANCE = 0.01;
+
+    // Test mode flag
+    private testMode = false;
+
+    constructor(
+        private readonly dhanWebSocketService: DhanHQWebSocketService,
+        private readonly swingEventsService: SwingEventsService,
+        private readonly supabaseService: SupabaseService,
+        @Inject(forwardRef(() => MarketGateway))
+        private readonly marketGateway: MarketGateway,
+    ) {}
+
+    async onModuleInit() {
+        // Subscribe to swing:updated events
+        this.swingEventsService.onSwingUpdated((event) => {
+            this.handleSwingUpdated(event);
+        });
+
+        // Subscribe to market data from DhanHQ
+        this.dhanWebSocketService.onMarketData((data) => {
+            this.handleMarketData(data);
+        });
+
+        // Load existing active sessions from database
+        await this.loadActiveSessionsFromDatabase();
+    }
+
+    async onModuleDestroy() {
+        // Cleanup if needed
+    }
+
+    /**
+     * Load active sessions from database (orders with swings but not yet hit)
+     */
+    private async loadActiveSessionsFromDatabase(): Promise<void> {
+        try {
+            if (!this.supabaseService.isDatabaseConnected()) {
+                return;
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                return;
+            }
+
+            // Fetch orders with swings that haven't been hit yet
+            // Orders with s1_sp_data or s2_sp_data, and where TP1/TP2 haven't been hit
+            const { data, error } = await client
+                .from('trade_orders')
+                .select('*')
+                .or('s1_sp_data.not.is.null,s2_sp_data.not.is.null')
+                .or(
+                    'is_tp1_hit.is.null,is_tp1_hit.eq.false,is_tp2_hit.is.null,is_tp2_hit.eq.false',
+                );
+
+            if (error) {
+                // Log removed
+                return;
+            }
+
+            if (data && data.length > 0) {
+                data.forEach((order: any) => {
+                    if (
+                        order.exchange_segment &&
+                        order.securityid &&
+                        (order.s1_sp_data || order.s2_sp_data)
+                    ) {
+                        // Get spot instrument mapping
+                        const spotMapping = this.getSpotInstrumentMapping(
+                            order.exchange_segment,
+                            String(order.securityid),
+                        );
+
+                        this.addOrUpdateSession({
+                            orderId: order.order_id,
+                            s1_sp_data: order.s1_sp_data,
+                            s2_sp_data: order.s2_sp_data,
+                            is_s2: order.is_s2 || false,
+                            exchangeSegment: order.exchange_segment,
+                            securityId: String(order.securityid),
+                            spotExchangeSegment:
+                                spotMapping.spotExchangeSegment,
+                            spotSecurityId: spotMapping.spotSecurityId,
+                            tradingSymbol: order.trading_symbol || 'N/A',
+                            is_tp1_hit: order.is_tp1_hit || false,
+                            is_tp2_hit: order.is_tp2_hit || false,
+                        });
+                    }
+                });
+
+                // Log removed
+            }
+        } catch (error: any) {
+            // Log removed
+        }
+    }
+
+    /**
+     * Get spot instrument mapping for an order
+     * For NSE_FNO -> NIFTY spot (13)
+     * For MCX_COMM/MCX_COM -> MCX spot (462523)
+     * For NSE_EQ -> use order's own securityId
+     */
+    private getSpotInstrumentMapping(
+        exchangeSegment: string,
+        orderSecurityId: string,
+    ): { spotExchangeSegment: string; spotSecurityId: string } {
+        // Normalize exchange segment
+        const normalized =
+            exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM'
+                ? 'MCX_COM'
+                : exchangeSegment;
+
+        switch (normalized) {
+            case 'NSE_FNO':
+                // Use NIFTY spot
+                return {
+                    spotExchangeSegment: 'IDX_I', // NIFTY is in IDX_I segment
+                    spotSecurityId: '13',
+                };
+            case 'MCX_COM':
+                // Use MCX spot
+                return {
+                    spotExchangeSegment: 'MCX_COM',
+                    spotSecurityId: '462523',
+                };
+            case 'NSE_EQ':
+                // Use order's own securityId
+                return {
+                    spotExchangeSegment: 'NSE_EQ',
+                    spotSecurityId: String(orderSecurityId),
+                };
+            default:
+                // Fallback to order's own
+                return {
+                    spotExchangeSegment: normalized,
+                    spotSecurityId: String(orderSecurityId),
+                };
+        }
+    }
+
+    /**
+     * Handle swing:updated event
+     */
+    private async handleSwingUpdated(event: SwingUpdatedEvent): Promise<void> {
+        try {
+            // Only add session if swing data exists
+            if (event.s1_sp_data || event.s2_sp_data) {
+                if (!event.exchangeSegment || !event.securityId) {
+                    return;
+                }
+
+                // Fetch trading symbol from database
+                let tradingSymbol = 'N/A';
+                try {
+                    if (this.supabaseService.isDatabaseConnected()) {
+                        const client = this.supabaseService.getClient();
+                        if (client) {
+                            const { data } = await client
+                                .from('trade_orders')
+                                .select('trading_symbol')
+                                .eq('order_id', event.orderId)
+                                .single();
+                            if (data?.trading_symbol) {
+                                tradingSymbol = data.trading_symbol;
+                            }
+                        }
+                    }
+                } catch (dbError: any) {
+                    // Log removed - use default 'N/A'
+                }
+
+                // Get spot instrument mapping
+                const spotMapping = this.getSpotInstrumentMapping(
+                    event.exchangeSegment,
+                    String(event.securityId),
+                );
+
+                this.addOrUpdateSession({
+                    orderId: event.orderId,
+                    s1_sp_data: event.s1_sp_data,
+                    s2_sp_data: event.s2_sp_data,
+                    is_s2: event.is_s2,
+                    exchangeSegment: event.exchangeSegment,
+                    securityId: String(event.securityId),
+                    spotExchangeSegment: spotMapping.spotExchangeSegment,
+                    spotSecurityId: spotMapping.spotSecurityId,
+                    tradingSymbol: tradingSymbol,
+                    is_tp1_hit: false, // Will be loaded from DB if exists
+                    is_tp2_hit: false,
+                });
+            } else {
+                // Remove session if no swing data
+                this.removeSession(event.orderId);
+            }
+        } catch (error: any) {
+            // Log removed
+        }
+    }
+
+    /**
+     * Add or update active session
+     */
+    private addOrUpdateSession(session: ActiveOrderSession): void {
+        this.activeSessions.set(session.orderId, {
+            ...session,
+            lastCheckedAt: new Date(),
+        });
+
+        // Log only when swing 1 is set
+        if (session.s1_sp_data !== null && session.s1_sp_data !== undefined) {
+            this.logger.log(
+                `SWING 1 SET: Order ${session.orderId} | S1: ${session.s1_sp_data} | Spot Instrument: ${session.spotExchangeSegment}:${session.spotSecurityId}`,
+            );
+        }
+    }
+
+    /**
+     * Remove active session
+     */
+    private removeSession(orderId: string): void {
+        if (this.activeSessions.has(orderId)) {
+            this.activeSessions.delete(orderId);
+        }
+    }
+
+    /**
+     * Handle market data from DhanHQ
+     */
+    private handleMarketData(data: any): void {
+        try {
+            if (!data || !data.securityId || !data.exchangeSegment) {
+                return;
+            }
+
+            const spotPrice = data.lastTradedPrice;
+            if (!spotPrice || spotPrice === 0) {
+                return;
+            }
+
+            // Normalize exchange segment
+            let normalizedSegment = data.exchangeSegment;
+            if (data.exchangeSegment === 'UNKNOWN_0') {
+                normalizedSegment = 'IDX_I';
+            }
+
+            const securityId =
+                typeof data.securityId === 'string'
+                    ? parseInt(data.securityId, 10)
+                    : data.securityId;
+
+            // Find all sessions matching this spot instrument
+            // Compare with spotExchangeSegment and spotSecurityId
+            const matchingSessions = Array.from(
+                this.activeSessions.values(),
+            ).filter(
+                (session) =>
+                    session.spotExchangeSegment === normalizedSegment &&
+                    String(session.spotSecurityId) === String(securityId) &&
+                    !session.is_tp1_hit, // Only check if TP1 not already hit
+            );
+
+            if (matchingSessions.length === 0) {
+                return;
+            }
+
+            // Compare spot price with swing values for each matching session
+            matchingSessions.forEach((session) => {
+                this.compareAndCheckTP(session, spotPrice, normalizedSegment);
+            });
+        } catch (error: any) {
+            // Log removed
+        }
+    }
+
+    /**
+     * Compare spot price with swing values and check for TP hit
+     */
+    private async compareAndCheckTP(
+        session: ActiveOrderSession,
+        spotPrice: number,
+        exchangeSegment: string,
+    ): Promise<void> {
+        // Check if locked (prevent duplicate processing)
+        if (this.isLocked(session.orderId)) {
+            return;
+        }
+
+        // Acquire lock
+        this.acquireLock(session.orderId);
+
+        try {
+            // Check TP1 (S1 swing)
+            if (
+                session.s1_sp_data !== null &&
+                session.s1_sp_data !== undefined &&
+                !session.is_tp1_hit
+            ) {
+                // Log price comparison
+                this.logger.log(
+                    `PRICE COMPARING: Order ${session.orderId} | Spot Price: ${spotPrice} | Previous Price: ${session.previousPrice || 'N/A'} | S1 Swing: ${session.s1_sp_data}`,
+                );
+
+                const isMatch = this.isPriceMatch(
+                    spotPrice,
+                    session.s1_sp_data,
+                    session.previousPrice,
+                );
+
+                if (isMatch) {
+                    await this.handleTP1Hit(session, spotPrice);
+                    // Stop comparison for this order once TP1 is hit
+                    session.is_tp1_hit = true;
+                    this.logger.log(
+                        `COMPARISON STOPPED: Order ${session.orderId} - TP1 hit, no further comparisons will be made`,
+                    );
+                    return;
+                }
+
+                // Update previous price for next comparison
+                session.previousPrice = spotPrice;
+            }
+
+            // Check TP2 (S2 swing) only if S2 is enabled and TP1 already hit
+            if (
+                session.is_s2 &&
+                session.s2_sp_data !== null &&
+                session.s2_sp_data !== undefined &&
+                session.is_tp1_hit &&
+                !session.is_tp2_hit
+            ) {
+                const isMatch = this.isPriceMatch(
+                    spotPrice,
+                    session.s2_sp_data,
+                    session.previousPrice,
+                );
+
+                if (isMatch) {
+                    await this.handleTP2Hit(session, spotPrice);
+                    session.is_tp2_hit = true;
+                }
+
+                // Update previous price for next comparison
+                session.previousPrice = spotPrice;
+            }
+        } catch (error: any) {
+            // Log removed
+        } finally {
+            // Release lock after a delay (to prevent rapid re-processing)
+            setTimeout(() => {
+                this.releaseLock(session.orderId);
+            }, 1000);
+        }
+    }
+
+    /**
+     * Check if price matches or has crossed swing value
+     * Uses two methods:
+     * 1. Tolerance check: if price is within tolerance of swing value
+     * 2. Crossing detection: if price crossed the swing value (jumped past it)
+     */
+    private isPriceMatch(
+        spotPrice: number,
+        swingPrice: number,
+        previousPrice?: number,
+    ): boolean {
+        // Method 1: Check if price is within tolerance
+        const difference = Math.abs(spotPrice - swingPrice);
+        if (difference <= this.PRICE_TOLERANCE) {
+            return true;
+        }
+
+        // Method 2: Check if price crossed the swing value
+        // This handles cases where price jumps past the swing without hitting it exactly
+        if (previousPrice !== undefined && previousPrice !== null) {
+            // Price crossed from below: previous < swing <= current
+            if (previousPrice < swingPrice && spotPrice >= swingPrice) {
+                return true;
+            }
+            // Price crossed from above: previous > swing >= current
+            if (previousPrice > swingPrice && spotPrice <= swingPrice) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Handle TP1 hit
+     */
+    private async handleTP1Hit(
+        session: ActiveOrderSession,
+        spotPrice: number,
+    ): Promise<void> {
+        try {
+            // Log TP1 hit
+            const logMessage = `TP1 HIT ============ Order: ${session.orderId}, Spot Price: ${spotPrice}, S1 Swing: ${session.s1_sp_data}`;
+            this.logger.log(logMessage);
+
+            // Update database
+            await this.updateTP1HitInDatabase(session.orderId, spotPrice);
+
+            // Update session
+            session.is_tp1_hit = true;
+            session.lastCheckedAt = new Date();
+
+            // Emit WebSocket event to frontend
+            try {
+                const tradingSymbol = session.tradingSymbol || 'N/A';
+                const swingValue = session.s1_sp_data;
+                const formattedMessage = `TP1 hit for ${tradingSymbol} at price ${swingValue} price in Spot`;
+
+                this.marketGateway.server.emit('tp1-hit', {
+                    orderId: session.orderId,
+                    spotPrice: spotPrice,
+                    swingValue: swingValue,
+                    tradingSymbol: tradingSymbol,
+                    message: formattedMessage,
+                    timestamp: new Date().toISOString(),
+                });
+            } catch (emitError: any) {
+                // Log removed - silent error handling
+            }
+        } catch (error: any) {
+            // Log removed
+        }
+    }
+
+    /**
+     * Handle TP2 hit
+     */
+    private async handleTP2Hit(
+        session: ActiveOrderSession,
+        spotPrice: number,
+    ): Promise<void> {
+        try {
+            // Log removed - only TP1 logs are kept
+
+            // Update database
+            await this.updateTP2HitInDatabase(session.orderId, spotPrice);
+
+            // Update session
+            session.is_tp2_hit = true;
+            session.lastCheckedAt = new Date();
+        } catch (error: any) {
+            // Log removed
+        }
+    }
+
+    /**
+     * Update TP1 hit in database
+     */
+    private async updateTP1HitInDatabase(
+        orderId: string,
+        spotPrice: number,
+    ): Promise<void> {
+        if (!this.supabaseService.isDatabaseConnected()) {
+            return;
+        }
+
+        const client = this.supabaseService.getClient();
+        if (!client) {
+            return;
+        }
+
+        try {
+            const { error } = await client
+                .from('trade_orders')
+                .update({
+                    is_tp1_hit: true,
+                    tp1_hit_at: new Date().toISOString(),
+                })
+                .eq('order_id', orderId);
+
+            if (error) {
+                throw error;
+            }
+        } catch (error: any) {
+            throw error;
+        }
+    }
+
+    /**
+     * Update TP2 hit in database
+     */
+    private async updateTP2HitInDatabase(
+        orderId: string,
+        spotPrice: number,
+    ): Promise<void> {
+        if (!this.supabaseService.isDatabaseConnected()) {
+            return;
+        }
+
+        const client = this.supabaseService.getClient();
+        if (!client) {
+            return;
+        }
+
+        try {
+            const { error } = await client
+                .from('trade_orders')
+                .update({
+                    is_tp2_hit: true,
+                    tp2_hit_at: new Date().toISOString(),
+                })
+                .eq('order_id', orderId);
+
+            if (error) {
+                throw error;
+            }
+        } catch (error: any) {
+            throw error;
+        }
+    }
+
+    /**
+     * Lock management for idempotency
+     */
+    private acquireLock(orderId: string): void {
+        const now = new Date();
+        this.comparisonLocks.set(orderId, {
+            orderId,
+            lockedAt: now,
+            expiresAt: new Date(now.getTime() + this.LOCK_EXPIRY_MS),
+        });
+    }
+
+    private releaseLock(orderId: string): void {
+        this.comparisonLocks.delete(orderId);
+    }
+
+    private isLocked(orderId: string): boolean {
+        const lock = this.comparisonLocks.get(orderId);
+        if (!lock) {
+            return false;
+        }
+
+        // Check if lock expired
+        if (new Date() > lock.expiresAt) {
+            this.comparisonLocks.delete(orderId);
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Enable/disable test mode
+     */
+    setTestMode(enabled: boolean): void {
+        this.testMode = enabled;
+    }
+
+    /**
+     * Get active sessions count (for monitoring)
+     */
+    getActiveSessionsCount(): number {
+        return this.activeSessions.size;
+    }
+
+    /**
+     * Get active sessions (for debugging)
+     */
+    getActiveSessions(): Map<string, ActiveOrderSession> {
+        return new Map(this.activeSessions);
+    }
+}

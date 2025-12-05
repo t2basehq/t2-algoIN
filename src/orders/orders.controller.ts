@@ -70,7 +70,7 @@ export class OrdersController {
     @ApiOperation({
         summary: 'Get orders',
         description:
-            'Returns the current orders from DhanHQ API including all order details and statuses.',
+            'Returns the current day\'s orders from the database including all order details and statuses. Only returns orders created today.',
     })
     @ApiOkResponse({
         description: 'Orders retrieved successfully',

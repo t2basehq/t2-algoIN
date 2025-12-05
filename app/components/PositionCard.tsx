@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useDhanMarketData } from '../hooks/useDhanMarketData';
+import { MarketData } from '../hooks/useDhanMarketData';
+import { MarketDataMap } from '../hooks/useMarketDataForOrders';
+import { useSpotPrice } from '../hooks/useSpotPrice';
 
 interface Order {
     orderId: string;
@@ -39,6 +42,9 @@ interface PositionCardProps {
     formatCurrency: (value: number) => string;
     formatDate: (dateString?: string) => string;
     onUpdate?: () => void;
+    marketData?: MarketData | null;
+    isMarketDataConnected?: boolean;
+    marketDataMap?: MarketDataMap;
 }
 
 function getOrderStatusColor(status: string): string {
@@ -66,6 +72,9 @@ export default function PositionCard({
     formatCurrency,
     formatDate,
     onUpdate,
+    marketData: orderMarketData,
+    isMarketDataConnected: isOrderConnected = false,
+    marketDataMap = new Map(),
 }: PositionCardProps) {
     const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
     const [swing1, setSwing1] = useState<string>('');
@@ -91,7 +100,30 @@ export default function PositionCard({
     const orderStatus = order.orderStatus || 'UNKNOWN';
     const statusColorClass = getOrderStatusColor(orderStatus);
 
-    // Fetch primary instrument (Nifty) configuration
+    // Determine if we have instrument config for this order
+    const getInstrumentConfig = () => {
+        const exchangeSegment = order.exchangeSegment;
+        if (!exchangeSegment) {
+            return null;
+        }
+        // Handle both MCX_COMM and MCX_COM (normalize to MCX_COM for backend)
+        if (exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM') {
+            return {
+                exchangeSegment: 'MCX_COM', // Backend expects MCX_COM
+                securityId: 462523,
+            };
+        } else if (exchangeSegment === 'NSE_FNO') {
+            return {
+                exchangeSegment: 'NSE_FNO',
+                securityId: 13,
+            };
+        }
+        return null;
+    };
+
+    const instrumentConfig = getInstrumentConfig();
+
+    // Fetch primary instrument (Nifty) configuration for modal
     useEffect(() => {
         const fetchPrimaryInstrument = async () => {
             try {
@@ -133,6 +165,122 @@ export default function PositionCard({
         requestCode: 15, // Ticker data
     });
 
+    // Get spot price for this order's exchange segment
+    const isNSEFNO = order.exchangeSegment === 'NSE_FNO';
+    const isNSEEQ = order.exchangeSegment === 'NSE_EQ';
+    
+    // Parse securityId for NSE_EQ orders
+    const orderSecurityId = useMemo(() => {
+        if (isNSEEQ && order.securityId) {
+            const parsed = typeof order.securityId === 'string' 
+                ? parseInt(order.securityId, 10) 
+                : order.securityId;
+            return !isNaN(parsed) && parsed > 0 ? parsed : null;
+        }
+        return null;
+    }, [isNSEEQ, order.securityId]);
+
+    // Subscribe to order's own securityId for NSE_EQ orders when popup opens
+    const {
+        marketData: orderSecurityData,
+        isConnected: isOrderSecurityConnected,
+        connect: connectOrderSecurity,
+        subscribe: subscribeOrderSecurity,
+        unsubscribe: unsubscribeOrderSecurity,
+        disconnect: disconnectOrderSecurity,
+    } = useDhanMarketData({
+        exchangeSegment: isNSEEQ ? 'NSE_EQ' : undefined,
+        securityId: orderSecurityId || undefined,
+        autoConnect: false, // Manual control
+        autoSubscribe: false, // Manual control
+        requestCode: 15, // Ticker data
+    });
+    
+    const {
+        spotPrice: spotPriceFromMap,
+        isLoading: isSpotPriceLoadingFromMap,
+        isSupported: isSpotPriceSupportedFromMap,
+        isConnected: isSpotPriceConnected,
+    } = useSpotPrice({
+        exchangeSegment: order.exchangeSegment,
+        marketDataMap: marketDataMap,
+        isConnected: isOrderConnected,
+    });
+
+    // For NSE_EQ orders, they are supported if we have a valid securityId
+    // For other orders, use the support status from spot price utility
+    const isSpotPriceSupported = useMemo(() => {
+        if (isNSEEQ) {
+            // NSE_EQ orders are supported if we have a valid securityId
+            return orderSecurityId !== null && orderSecurityId !== undefined;
+        }
+        return isSpotPriceSupportedFromMap;
+    }, [isNSEEQ, orderSecurityId, isSpotPriceSupportedFromMap]);
+
+    // For NSE_FNO orders: prioritize Nifty data from popup subscription when available
+    // For NSE_EQ orders: use order's own securityId real-time data when popup is open
+    // Otherwise fall back to spot price from global marketDataMap
+    const spotPrice = useMemo(() => {
+        if (isNSEFNO) {
+            // If popup is open and Nifty data is available, use it (more real-time)
+            if (isUpdateModalOpen && niftyData?.data?.lastTradedPrice !== undefined && niftyData?.data?.lastTradedPrice !== null) {
+                return niftyData.data.lastTradedPrice;
+            }
+            // Otherwise use spot price from global marketDataMap (IDX_I:13)
+            return spotPriceFromMap;
+        }
+        
+        if (isNSEEQ) {
+            // If popup is open and order's securityId data is available, use it (real-time)
+            if (isUpdateModalOpen && orderSecurityData?.data?.lastTradedPrice !== undefined && orderSecurityData?.data?.lastTradedPrice !== null) {
+                return orderSecurityData.data.lastTradedPrice;
+            }
+            // Otherwise use spot price from global marketDataMap (if available)
+            return spotPriceFromMap;
+        }
+        
+        // For other orders, use spot price from map
+        return spotPriceFromMap;
+    }, [
+        isNSEFNO, 
+        isNSEEQ, 
+        isUpdateModalOpen, 
+        niftyData?.data?.lastTradedPrice, 
+        orderSecurityData?.data?.lastTradedPrice,
+        spotPriceFromMap
+    ]);
+    
+    const isSpotPriceLoading = useMemo(() => {
+        if (isNSEFNO) {
+            // If popup is open, check Nifty connection status
+            if (isUpdateModalOpen) {
+                return isNiftyConnected && (niftyData?.data?.lastTradedPrice === undefined || niftyData?.data?.lastTradedPrice === null);
+            }
+            // If popup is closed, use loading state from global marketDataMap
+            return isSpotPriceLoadingFromMap;
+        }
+        
+        if (isNSEEQ) {
+            // If popup is open, check order security connection status
+            if (isUpdateModalOpen) {
+                return isOrderSecurityConnected && (orderSecurityData?.data?.lastTradedPrice === undefined || orderSecurityData?.data?.lastTradedPrice === null);
+            }
+            // If popup is closed, use loading state from global marketDataMap
+            return isSpotPriceLoadingFromMap;
+        }
+        
+        return isSpotPriceLoadingFromMap;
+    }, [
+        isNSEFNO, 
+        isNSEEQ,
+        isUpdateModalOpen, 
+        isNiftyConnected, 
+        niftyData?.data?.lastTradedPrice,
+        isOrderSecurityConnected,
+        orderSecurityData?.data?.lastTradedPrice,
+        isSpotPriceLoadingFromMap
+    ]);
+
     // Connect and subscribe to Nifty when modal opens
     useEffect(() => {
         if (isUpdateModalOpen && primaryInstrument?.symbol) {
@@ -158,11 +306,52 @@ export default function PositionCard({
         }
     }, [isUpdateModalOpen, primaryInstrument?.symbol, connectNifty, subscribeNifty, unsubscribeNifty, disconnectNifty]);
 
+    // Connect and subscribe to order's own securityId for NSE_EQ orders when modal opens
+    useEffect(() => {
+        if (isUpdateModalOpen && isNSEEQ && orderSecurityId) {
+            let subscribeTimer: NodeJS.Timeout | null = null;
+            
+            // Small delay to ensure hook is ready
+            const connectTimer = setTimeout(() => {
+                connectOrderSecurity();
+                subscribeTimer = setTimeout(() => {
+                    subscribeOrderSecurity();
+                }, 500);
+            }, 100);
+            
+            return () => {
+                clearTimeout(connectTimer);
+                if (subscribeTimer) {
+                    clearTimeout(subscribeTimer);
+                }
+                // Cleanup: unsubscribe and disconnect when modal closes
+                unsubscribeOrderSecurity();
+                disconnectOrderSecurity();
+            };
+        }
+    }, [
+        isUpdateModalOpen, 
+        isNSEEQ, 
+        orderSecurityId, 
+        connectOrderSecurity, 
+        subscribeOrderSecurity, 
+        unsubscribeOrderSecurity, 
+        disconnectOrderSecurity
+    ]);
+
     const handleUpdateClick = () => {
-        // Initialize form with empty values
-        setSwing1('');
-        setSwing2('');
-        setIsS2(false);
+        // Initialize form with database values if available, otherwise empty
+        const s1Value = order.s1_sp_data !== null && order.s1_sp_data !== undefined
+            ? String(order.s1_sp_data)
+            : '';
+        const s2Value = order.s2_sp_data !== null && order.s2_sp_data !== undefined
+            ? String(order.s2_sp_data)
+            : '';
+        const s2Enabled = order.is_s2 === true;
+        
+        setSwing1(s1Value);
+        setSwing2(s2Value);
+        setIsS2(s2Enabled);
         setSaveError(null);
         setSaveSuccess(false);
         setIsUpdateModalOpen(true);
@@ -256,6 +445,67 @@ export default function PositionCard({
                                 {formatCurrency(price)}
                             </span>
                         </div>
+                        {/* Live Market Data Display */}
+                        {instrumentConfig && (
+                            <div className="position-detail-row" style={{
+                                padding: '12px 16px',
+                                marginTop: '12px',
+                                backgroundColor: '#0a0e27',
+                                borderRadius: '8px',
+                                border: '1px solid #1e293b',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                            }}>
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                }}>
+                                    <span className="detail-label" style={{
+                                        fontSize: '11px',
+                                        fontWeight: '600',
+                                        color: '#64748b',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.5px',
+                                    }}>
+                                        Live Price
+                                    </span>
+                                    {!isOrderConnected && (
+                                        <span style={{
+                                            width: '5px',
+                                            height: '5px',
+                                            borderRadius: '50%',
+                                            backgroundColor: '#3b82f6',
+                                            animation: 'pulse 1.5s ease-in-out infinite',
+                                        }}></span>
+                                    )}
+                                    {isOrderConnected && orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null && (
+                                        <span style={{
+                                            width: '5px',
+                                            height: '5px',
+                                            borderRadius: '50%',
+                                            backgroundColor: '#10b981',
+                                            boxShadow: '0 0 3px rgba(16, 185, 129, 0.6)',
+                                        }}></span>
+                                    )}
+                                </div>
+                                <span className="detail-value" style={{
+                                    fontSize: '18px',
+                                    fontWeight: '600',
+                                    color: (orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null)
+                                        ? (orderMarketData.data.lastTradedPrice >= price ? '#10b981' : '#ef4444')
+                                        : '#64748b',
+                                    fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                    letterSpacing: '-0.3px',
+                                }}>
+                                    {(orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null)
+                                        ? formatCurrency(orderMarketData.data.lastTradedPrice)
+                                        : isOrderConnected ? '—' : 'Connecting...'}
+                                </span>
+                            </div>
+                        )}
                         <div className="position-detail-row">
                             <span className="detail-label">Order Type:</span>
                             <span className="detail-value">{orderType}</span>
@@ -304,50 +554,87 @@ export default function PositionCard({
                                 <span className="swing-order-id-value">{order.orderId}</span>
                             </div>
                             
-                            {/* Nifty Market Data Display */}
-                            {primaryInstrument && (
-                                <div className="nifty-display" style={{
-                                    padding: '12px',
-                                    marginBottom: '16px',
-                                    backgroundColor: '#f5f5f5',
-                                    borderRadius: '6px',
-                                    border: '1px solid #e0e0e0',
+                            {/* Spot Price Display - Stock Market Style */}
+                            <div className="spot-price-display" style={{
+                                padding: '12px 16px',
+                                marginBottom: '20px',
+                                backgroundColor: '#0a0e27',
+                                borderRadius: '6px',
+                                border: '1px solid #1e293b',
+                                fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                            }}>
+                                <div style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
                                 }}>
                                     <div style={{
                                         display: 'flex',
-                                        justifyContent: 'space-between',
                                         alignItems: 'center',
+                                        gap: '8px',
                                     }}>
-                                        <div>
-                                            <span style={{
-                                                fontSize: '14px',
-                                                fontWeight: '600',
-                                                color: '#333',
-                                            }}>
-                                                {primaryInstrument.symbol}
-                                            </span>
-                                            {!isNiftyConnected && (
-                                                <span style={{
-                                                    fontSize: '12px',
-                                                    color: '#999',
-                                                    marginLeft: '8px',
-                                                }}>
-                                                    (Connecting...)
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div style={{
-                                            fontSize: '18px',
-                                            fontWeight: '700',
-                                            color: '#2563eb',
+                                        <span style={{
+                                            fontSize: '10px',
+                                            fontWeight: '600',
+                                            color: '#64748b',
+                                            textTransform: 'uppercase',
+                                            letterSpacing: '0.5px',
                                         }}>
-                                            {niftyData?.data?.lastTradedPrice
-                                                ? formatCurrency(niftyData.data.lastTradedPrice)
-                                                : '--'}
+                                            Spot
+                                        </span>
+                                        {isSpotPriceLoading && (
+                                            <span style={{
+                                                width: '5px',
+                                                height: '5px',
+                                                borderRadius: '50%',
+                                                backgroundColor: '#3b82f6',
+                                                animation: 'pulse 1.5s ease-in-out infinite',
+                                            }}></span>
+                                        )}
+                                        {!isSpotPriceLoading && spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported && (
+                                            <span style={{
+                                                width: '5px',
+                                                height: '5px',
+                                                borderRadius: '50%',
+                                                backgroundColor: '#10b981',
+                                                boxShadow: '0 0 3px rgba(16, 185, 129, 0.6)',
+                                            }}></span>
+                                        )}
+                                    </div>
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                    }}>
+                                        <div style={{
+                                            fontSize: '20px',
+                                            fontWeight: '600',
+                                            color: spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported
+                                                ? '#10b981'
+                                                : '#64748b',
+                                            lineHeight: '1',
+                                            fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                            letterSpacing: '-0.3px',
+                                        }}>
+                                            {!isSpotPriceSupported
+                                                ? '—'
+                                                : spotPrice !== null && spotPrice !== undefined
+                                                ? formatCurrency(spotPrice)
+                                                : '—'}
                                         </div>
+                                        {spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported && (
+                                            <span style={{
+                                                fontSize: '8px',
+                                                color: '#64748b',
+                                                fontWeight: '500',
+                                                letterSpacing: '0.3px',
+                                            }}>
+                                                LTP
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
-                            )}
+                            </div>
                             
                             <div className="swing-inputs">
                                 <div className="swing-input-group">
