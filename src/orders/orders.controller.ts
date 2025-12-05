@@ -12,6 +12,7 @@ import {
     ApiBearerAuth,
 } from '@nestjs/swagger';
 import { OrdersService } from '../services/orders.service.js';
+import { OrdersPollingService } from '../services/orders-polling.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import { UseGuards } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
@@ -58,7 +59,10 @@ interface OrdersResponseDto {
 @ApiTags('Orders')
 @Controller('api/v1/orders')
 export class OrdersController {
-    constructor(private readonly ordersService: OrdersService) {}
+    constructor(
+        private readonly ordersService: OrdersService,
+        private readonly ordersPollingService: OrdersPollingService,
+    ) {}
 
     /**
      * GET /api/v1/orders
@@ -70,7 +74,7 @@ export class OrdersController {
     @ApiOperation({
         summary: 'Get orders',
         description:
-            'Returns the current day\'s orders from the database including all order details and statuses. Only returns orders created today.',
+            "Returns the current day's orders from the database including all order details and statuses. Only returns orders created today.",
     })
     @ApiOkResponse({
         description: 'Orders retrieved successfully',
@@ -122,9 +126,7 @@ export class OrdersController {
         status: 502,
         description: 'DhanHQ API error',
     })
-    async syncOrders(
-        @CurrentUserId() userId: string,
-    ): Promise<{
+    async syncOrders(@CurrentUserId() userId: string): Promise<{
         success: boolean;
         data: {
             totalFetched: number;
@@ -136,6 +138,10 @@ export class OrdersController {
         timestamp: string;
     }> {
         const result = await this.ordersService.syncOrdersFromDhan(userId);
+
+        // Start polling for this user after sync
+        this.ordersPollingService.startPollingForUser(userId);
+
         return {
             success: true,
             data: result,

@@ -13,7 +13,7 @@ import {
     ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import {
     FeedRequestCode,
@@ -52,11 +52,22 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly logger = new Logger(MarketGateway.name);
     private clientSubscriptions = new Map<string, ClientSubscription>();
     private instrumentSubscribers = new Map<string, Set<string>>(); // "ExchangeSegment:SecurityId" -> Set of socket IDs
+    private clientUserIds = new Map<string, string>(); // socketId -> userId
+
+    // OrdersPollingService will be injected via setter to avoid circular dependency
+    private ordersPollingService: any;
 
     constructor(private readonly dhanWebSocketService: DhanHQWebSocketService) {
         // Subscribe to DhanHQ market data events
         this.setupDhanDataListener();
         this.setupDhanConnectionListener();
+    }
+
+    /**
+     * Set orders polling service (called from OrdersModule after initialization)
+     */
+    setOrdersPollingService(service: any) {
+        this.ordersPollingService = service;
     }
 
     /**
@@ -94,6 +105,13 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 this.unsubscribeFromInstrument(instrumentKey, client.id);
             });
             this.clientSubscriptions.delete(client.id);
+
+            // Stop order polling for this user if they disconnect
+            const userId = this.clientUserIds.get(client.id);
+            if (userId && this.ordersPollingService) {
+                this.ordersPollingService.stopPollingForUser(userId);
+            }
+            this.clientUserIds.delete(client.id);
 
             const totalClients = this.clientSubscriptions.size;
             // Logs removed
@@ -315,6 +333,82 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
             connected: status.connected,
             subscribedCount: status.subscribedCount,
         });
+    }
+
+    /**
+     * Start order polling for a user
+     */
+    @SubscribeMessage('start-order-polling')
+    handleStartOrderPolling(
+        @MessageBody() data: { userId: string },
+        @ConnectedSocket() client: Socket,
+    ) {
+        try {
+            if (!data.userId) {
+                client.emit('error', {
+                    message: 'User ID is required to start order polling',
+                });
+                return;
+            }
+
+            // Store userId for this client
+            this.clientUserIds.set(client.id, data.userId);
+
+            // Start polling for this user
+            if (this.ordersPollingService) {
+                this.ordersPollingService.startPollingForUser(data.userId);
+                client.emit('order-polling-started', {
+                    userId: data.userId,
+                    message: 'Order polling started successfully',
+                });
+            } else {
+                client.emit('error', {
+                    message: 'Order polling service not available',
+                });
+            }
+        } catch (error: any) {
+            client.emit('error', {
+                message: `Failed to start order polling: ${error.message}`,
+            });
+        }
+    }
+
+    /**
+     * Stop order polling for a user
+     */
+    @SubscribeMessage('stop-order-polling')
+    handleStopOrderPolling(
+        @MessageBody() data: { userId?: string },
+        @ConnectedSocket() client: Socket,
+    ) {
+        try {
+            const userId = data.userId || this.clientUserIds.get(client.id);
+
+            if (!userId) {
+                client.emit('error', {
+                    message: 'User ID is required to stop order polling',
+                });
+                return;
+            }
+
+            // Stop polling for this user
+            if (this.ordersPollingService) {
+                this.ordersPollingService.stopPollingForUser(userId);
+                this.clientUserIds.delete(client.id);
+                client.emit('order-polling-stopped', {
+                    userId: userId,
+                    message: 'Order polling stopped successfully',
+                });
+            } else {
+                client.emit('error', {
+                    message: 'Order polling service not available',
+                });
+            }
+        } catch (error: any) {
+            client.emit('error', {
+                message: `Failed to stop order polling: ${error.message}`,
+            });
+        }
     }
 
     /**
