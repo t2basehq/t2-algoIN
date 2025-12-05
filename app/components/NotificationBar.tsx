@@ -705,6 +705,62 @@ export default function NotificationBar() {
             },
         );
 
+        // Listen for TP2 hit events
+        socket.on(
+            'tp2-hit',
+            (data: {
+                orderId: string;
+                spotPrice: number;
+                orderSecurityPrice?: number | null;
+                swingValue: number;
+                tradingSymbol?: string;
+                message: string;
+                timestamp: string;
+            }) => {
+                console.log('[NotificationBar] TP2 hit event received:', data);
+
+                // Create notification with 15-second stable display
+                const notificationId = `tp2-hit-${data.orderId}-${Date.now()}`;
+                const newNotification: Notification = {
+                    id: notificationId,
+                    message: data.message, // Message already formatted in backend
+                    type: 'success',
+                    title: 'TP2 Hit',
+                    timestamp: data.timestamp,
+                    created_at: data.timestamp,
+                    hasDelay: false, // Set to false so auto-hide effect doesn't interfere - we handle timeout manually
+                };
+
+                // Add notification to state
+                setNotifications((prev) => {
+                    // Check if notification already exists
+                    const exists = prev.some((n) => n.id === notificationId);
+                    if (exists) {
+                        return prev;
+                    }
+                    return [newNotification, ...prev];
+                });
+
+                // Show the notification bar
+                setIsVisible(true);
+                setIsAnimating(false);
+
+                // Auto-hide after 15 seconds - stable display, won't be cleared by other effects
+                const tp2TimeoutId = setTimeout(() => {
+                    setNotifications((prev) => {
+                        const filtered = prev.filter(
+                            (n) => n.id !== notificationId,
+                        );
+                        // Hide bar if no more notifications
+                        if (filtered.length === 0) {
+                            setIsVisible(false);
+                        }
+                        return filtered;
+                    });
+                }, 15000); // 15 seconds stable display
+            },
+        );
+
         return () => {
             socket.disconnect();
         };

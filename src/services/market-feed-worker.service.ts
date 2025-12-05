@@ -325,14 +325,38 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
             // Find all sessions matching this spot instrument
             // Compare with spotExchangeSegment and spotSecurityId
+            // Include sessions where:
+            // 1. TP1 not hit yet (for Swing 1 comparison)
+            // 2. TP1 hit but TP2 not hit and S2 enabled (for Swing 2 comparison)
             const matchingSessions = Array.from(
                 this.activeSessions.values(),
-            ).filter(
-                (session) =>
+            ).filter((session) => {
+                const matchesInstrument =
                     session.spotExchangeSegment === normalizedSegment &&
-                    String(session.spotSecurityId) === String(securityId) &&
-                    !session.is_tp1_hit, // Only check if TP1 not already hit
-            );
+                    String(session.spotSecurityId) === String(securityId);
+
+                if (!matchesInstrument) {
+                    return false;
+                }
+
+                // If TP1 not hit, include for Swing 1 comparison
+                if (!session.is_tp1_hit) {
+                    return true;
+                }
+
+                // If TP1 hit, only include if S2 is enabled and TP2 not hit yet
+                if (
+                    session.is_tp1_hit &&
+                    session.is_s2 &&
+                    session.s2_sp_data !== null &&
+                    session.s2_sp_data !== undefined &&
+                    !session.is_tp2_hit
+                ) {
+                    return true;
+                }
+
+                return false;
+            });
 
             if (matchingSessions.length === 0) {
                 return;
@@ -383,12 +407,12 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
                 if (isMatch) {
                     await this.handleTP1Hit(session, spotPrice);
-                    // Stop comparison for this order once TP1 is hit
+                    // Stop Swing 1 comparison for this order once TP1 is hit
                     session.is_tp1_hit = true;
                     this.logger.log(
-                        `COMPARISON STOPPED: Order ${session.orderId} - TP1 hit, no further comparisons will be made`,
+                        `COMPARISON STOPPED S1: Order ${session.orderId} - TP1 hit, Swing 1 comparison stopped. ${session.is_s2 && session.s2_sp_data ? 'Continuing with Swing 2 comparison.' : ''}`,
                     );
-                    return;
+                    // Don't return - continue to check Swing 2 if enabled
                 }
 
                 // Update previous price for next comparison
@@ -396,6 +420,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             }
 
             // Check TP2 (S2 swing) only if S2 is enabled and TP1 already hit
+            // This comparison continues even after TP1 is hit
             if (
                 session.is_s2 &&
                 session.s2_sp_data !== null &&
@@ -403,6 +428,11 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 session.is_tp1_hit &&
                 !session.is_tp2_hit
             ) {
+                // Log price comparison for TP2 (continues after TP1 is hit)
+                this.logger.log(
+                    `PRICE COMPARING TP2: Order ${session.orderId} | Spot Price: ${spotPrice} | Previous Price: ${session.previousPrice || 'N/A'} | S2 Swing: ${session.s2_sp_data}`,
+                );
+
                 const isMatch = this.isPriceMatch(
                     spotPrice,
                     session.s2_sp_data,
@@ -412,6 +442,10 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 if (isMatch) {
                     await this.handleTP2Hit(session, spotPrice);
                     session.is_tp2_hit = true;
+                    this.logger.log(
+                        `COMPARISON STOPPED TP2: Order ${session.orderId} - TP2 hit, all comparisons stopped`,
+                    );
+                    return; // Stop all comparisons after TP2 is hit
                 }
 
                 // Update previous price for next comparison
@@ -524,14 +558,49 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         spotPrice: number,
     ): Promise<void> {
         try {
-            // Log removed - only TP1 logs are kept
+            // Get order's own security live price
+            const orderSecurityKey = `${session.exchangeSegment}:${session.securityId}`;
+            const orderSecurityPrice =
+                this.orderSecurityPrices.get(orderSecurityKey) || null;
 
-            // Update database
-            await this.updateTP2HitInDatabase(session.orderId, spotPrice);
+            // Get current timestamp
+            const hitTimestamp = new Date();
+            const timestampStr = hitTimestamp.toISOString();
+
+            // Log TP2 hit with both spot price and order's own security price
+            const logMessage = `TP2 HIT ============ Order: ${session.orderId}, Spot Price: ${spotPrice}, Order Security Price: ${orderSecurityPrice !== null ? orderSecurityPrice : 'N/A'}, S2 Swing: ${session.s2_sp_data}, Time: ${timestampStr}`;
+            this.logger.log(logMessage);
+
+            // Update database with spot price, order security price, and timestamp
+            await this.updateTP2HitInDatabase(
+                session.orderId,
+                spotPrice,
+                orderSecurityPrice,
+                hitTimestamp,
+            );
 
             // Update session
             session.is_tp2_hit = true;
-            session.lastCheckedAt = new Date();
+            session.lastCheckedAt = hitTimestamp;
+
+            // Emit WebSocket event to frontend
+            try {
+                const tradingSymbol = session.tradingSymbol || 'N/A';
+                const swingValue = session.s2_sp_data;
+                const formattedMessage = `TP2 hit for ${tradingSymbol} at price ${swingValue} price in Spot`;
+
+                this.marketGateway.server.emit('tp2-hit', {
+                    orderId: session.orderId,
+                    spotPrice: spotPrice,
+                    orderSecurityPrice: orderSecurityPrice,
+                    swingValue: swingValue,
+                    tradingSymbol: tradingSymbol,
+                    message: formattedMessage,
+                    timestamp: timestampStr,
+                });
+            } catch (emitError: any) {
+                // Log removed - silent error handling
+            }
         } catch (error: any) {
             // Log removed
         }
@@ -590,6 +659,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     private async updateTP2HitInDatabase(
         orderId: string,
         spotPrice: number,
+        orderSecurityPrice: number | null,
+        hitTimestamp: Date,
     ): Promise<void> {
         if (!this.supabaseService.isDatabaseConnected()) {
             return;
@@ -601,12 +672,24 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         }
 
         try {
+            const updateData: any = {
+                is_tp2_hit: true,
+                tp2_hit_at: hitTimestamp.toISOString(),
+            };
+
+            // Add order security price if available
+            if (
+                orderSecurityPrice !== null &&
+                orderSecurityPrice !== undefined
+            ) {
+                updateData.tp2_premium_price = orderSecurityPrice;
+                updateData.tp2_premium_price_hit_at =
+                    hitTimestamp.toISOString();
+            }
+
             const { error } = await client
                 .from('trade_orders')
-                .update({
-                    is_tp2_hit: true,
-                    tp2_hit_at: new Date().toISOString(),
-                })
+                .update(updateData)
                 .eq('order_id', orderId);
 
             if (error) {
