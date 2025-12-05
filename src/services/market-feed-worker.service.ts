@@ -59,6 +59,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     // Comparison locks to prevent duplicate processing
     private comparisonLocks = new Map<string, ComparisonLock>();
 
+    // Store latest market data for order's own securities: "ExchangeSegment:SecurityId" -> price
+    private orderSecurityPrices = new Map<string, number>();
+
     // Lock expiration time (5 seconds)
     private readonly LOCK_EXPIRY_MS = 5000;
 
@@ -315,6 +318,11 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     ? parseInt(data.securityId, 10)
                     : data.securityId;
 
+            // Store price for order's own securities (for logging when TP1 is hit)
+            // This tracks live prices of all securities we receive data for
+            const orderSecurityKey = `${normalizedSegment}:${securityId}`;
+            this.orderSecurityPrices.set(orderSecurityKey, spotPrice);
+
             // Find all sessions matching this spot instrument
             // Compare with spotExchangeSegment and spotSecurityId
             const matchingSessions = Array.from(
@@ -460,16 +468,30 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         spotPrice: number,
     ): Promise<void> {
         try {
-            // Log TP1 hit
-            const logMessage = `TP1 HIT ============ Order: ${session.orderId}, Spot Price: ${spotPrice}, S1 Swing: ${session.s1_sp_data}`;
+            // Get order's own security live price
+            const orderSecurityKey = `${session.exchangeSegment}:${session.securityId}`;
+            const orderSecurityPrice =
+                this.orderSecurityPrices.get(orderSecurityKey) || null;
+
+            // Get current timestamp
+            const hitTimestamp = new Date();
+            const timestampStr = hitTimestamp.toISOString();
+
+            // Log TP1 hit with both spot price and order's own security price
+            const logMessage = `TP1 HIT ============ Order: ${session.orderId}, Spot Price: ${spotPrice}, Order Security Price: ${orderSecurityPrice !== null ? orderSecurityPrice : 'N/A'}, S1 Swing: ${session.s1_sp_data}, Time: ${timestampStr}`;
             this.logger.log(logMessage);
 
-            // Update database
-            await this.updateTP1HitInDatabase(session.orderId, spotPrice);
+            // Update database with spot price, order security price, and timestamp
+            await this.updateTP1HitInDatabase(
+                session.orderId,
+                spotPrice,
+                orderSecurityPrice,
+                hitTimestamp,
+            );
 
             // Update session
             session.is_tp1_hit = true;
-            session.lastCheckedAt = new Date();
+            session.lastCheckedAt = hitTimestamp;
 
             // Emit WebSocket event to frontend
             try {
@@ -480,10 +502,11 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 this.marketGateway.server.emit('tp1-hit', {
                     orderId: session.orderId,
                     spotPrice: spotPrice,
+                    orderSecurityPrice: orderSecurityPrice,
                     swingValue: swingValue,
                     tradingSymbol: tradingSymbol,
                     message: formattedMessage,
-                    timestamp: new Date().toISOString(),
+                    timestamp: timestampStr,
                 });
             } catch (emitError: any) {
                 // Log removed - silent error handling
@@ -520,6 +543,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     private async updateTP1HitInDatabase(
         orderId: string,
         spotPrice: number,
+        orderSecurityPrice: number | null,
+        hitTimestamp: Date,
     ): Promise<void> {
         if (!this.supabaseService.isDatabaseConnected()) {
             return;
@@ -531,12 +556,24 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         }
 
         try {
+            const updateData: any = {
+                is_tp1_hit: true,
+                tp1_hit_at: hitTimestamp.toISOString(),
+            };
+
+            // Add order security price if available
+            if (
+                orderSecurityPrice !== null &&
+                orderSecurityPrice !== undefined
+            ) {
+                updateData.tp1_premium_price = orderSecurityPrice;
+                updateData.tp1_premium_price_hit_at =
+                    hitTimestamp.toISOString();
+            }
+
             const { error } = await client
                 .from('trade_orders')
-                .update({
-                    is_tp1_hit: true,
-                    tp1_hit_at: new Date().toISOString(),
-                })
+                .update(updateData)
                 .eq('order_id', orderId);
 
             if (error) {
