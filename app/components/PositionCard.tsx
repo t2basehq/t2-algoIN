@@ -34,6 +34,13 @@ interface Order {
     cancelledQuantity?: number;
     averagePrice?: number;
     message?: string;
+    s1_sp_data?: number | null;
+    s2_sp_data?: number | null;
+    is_s2?: boolean;
+    is_tp1_hit?: boolean;
+    is_tp2_hit?: boolean;
+    tp1_hit_at?: string | null;
+    tp2_hit_at?: string | null;
     [key: string]: any;
 }
 
@@ -88,12 +95,9 @@ export default function PositionCard({
         ExchangeSegment: string;
         SecurityId: number;
     } | null>(null);
-    
+
     const tradingSymbol =
-        order.tradingsymbol ||
-        order.tradingSymbol ||
-        order.symbol ||
-        'N/A';
+        order.tradingsymbol || order.tradingSymbol || order.symbol || 'N/A';
     const orderType = order.orderType || 'N/A';
     const quantity = order.quantity || 0;
     const price = order.price || 0;
@@ -117,6 +121,20 @@ export default function PositionCard({
                 exchangeSegment: 'NSE_FNO',
                 securityId: 13,
             };
+        } else if (exchangeSegment === 'NSE_EQ') {
+            // For NSE_EQ, use the order's own securityId
+            const securityId = order.securityId
+                ? typeof order.securityId === 'string'
+                    ? parseInt(order.securityId, 10)
+                    : order.securityId
+                : null;
+
+            if (securityId && !isNaN(securityId) && securityId > 0) {
+                return {
+                    exchangeSegment: 'NSE_EQ',
+                    securityId: securityId,
+                };
+            }
         }
         return null;
     };
@@ -127,13 +145,16 @@ export default function PositionCard({
     useEffect(() => {
         const fetchPrimaryInstrument = async () => {
             try {
-                const response = await fetch('/api/v1/market/primary-instrument');
+                const response = await fetch(
+                    '/api/v1/market/primary-instrument',
+                );
                 if (response.ok) {
                     const result = await response.json();
                     if (result.success && result.data) {
                         setPrimaryInstrument({
                             symbol: result.data.symbol || 'NIFTY',
-                            ExchangeSegment: result.data.ExchangeSegment || 'IDX_I',
+                            ExchangeSegment:
+                                result.data.ExchangeSegment || 'IDX_I',
                             SecurityId: result.data.SecurityId || 13,
                         });
                     }
@@ -168,13 +189,14 @@ export default function PositionCard({
     // Get spot price for this order's exchange segment
     const isNSEFNO = order.exchangeSegment === 'NSE_FNO';
     const isNSEEQ = order.exchangeSegment === 'NSE_EQ';
-    
+
     // Parse securityId for NSE_EQ orders
     const orderSecurityId = useMemo(() => {
         if (isNSEEQ && order.securityId) {
-            const parsed = typeof order.securityId === 'string' 
-                ? parseInt(order.securityId, 10) 
-                : order.securityId;
+            const parsed =
+                typeof order.securityId === 'string'
+                    ? parseInt(order.securityId, 10)
+                    : order.securityId;
             return !isNaN(parsed) && parsed > 0 ? parsed : null;
         }
         return null;
@@ -195,7 +217,7 @@ export default function PositionCard({
         autoSubscribe: false, // Manual control
         requestCode: 15, // Ticker data
     });
-    
+
     const {
         spotPrice: spotPriceFromMap,
         isLoading: isSpotPriceLoadingFromMap,
@@ -223,69 +245,85 @@ export default function PositionCard({
     const spotPrice = useMemo(() => {
         if (isNSEFNO) {
             // If popup is open and Nifty data is available, use it (more real-time)
-            if (isUpdateModalOpen && niftyData?.data?.lastTradedPrice !== undefined && niftyData?.data?.lastTradedPrice !== null) {
+            if (
+                isUpdateModalOpen &&
+                niftyData?.data?.lastTradedPrice !== undefined &&
+                niftyData?.data?.lastTradedPrice !== null
+            ) {
                 return niftyData.data.lastTradedPrice;
             }
             // Otherwise use spot price from global marketDataMap (IDX_I:13)
             return spotPriceFromMap;
         }
-        
+
         if (isNSEEQ) {
             // If popup is open and order's securityId data is available, use it (real-time)
-            if (isUpdateModalOpen && orderSecurityData?.data?.lastTradedPrice !== undefined && orderSecurityData?.data?.lastTradedPrice !== null) {
+            if (
+                isUpdateModalOpen &&
+                orderSecurityData?.data?.lastTradedPrice !== undefined &&
+                orderSecurityData?.data?.lastTradedPrice !== null
+            ) {
                 return orderSecurityData.data.lastTradedPrice;
             }
             // Otherwise use spot price from global marketDataMap (if available)
             return spotPriceFromMap;
         }
-        
+
         // For other orders, use spot price from map
         return spotPriceFromMap;
     }, [
-        isNSEFNO, 
-        isNSEEQ, 
-        isUpdateModalOpen, 
-        niftyData?.data?.lastTradedPrice, 
+        isNSEFNO,
+        isNSEEQ,
+        isUpdateModalOpen,
+        niftyData?.data?.lastTradedPrice,
         orderSecurityData?.data?.lastTradedPrice,
-        spotPriceFromMap
+        spotPriceFromMap,
     ]);
-    
+
     const isSpotPriceLoading = useMemo(() => {
         if (isNSEFNO) {
             // If popup is open, check Nifty connection status
             if (isUpdateModalOpen) {
-                return isNiftyConnected && (niftyData?.data?.lastTradedPrice === undefined || niftyData?.data?.lastTradedPrice === null);
+                return (
+                    isNiftyConnected &&
+                    (niftyData?.data?.lastTradedPrice === undefined ||
+                        niftyData?.data?.lastTradedPrice === null)
+                );
             }
             // If popup is closed, use loading state from global marketDataMap
             return isSpotPriceLoadingFromMap;
         }
-        
+
         if (isNSEEQ) {
             // If popup is open, check order security connection status
             if (isUpdateModalOpen) {
-                return isOrderSecurityConnected && (orderSecurityData?.data?.lastTradedPrice === undefined || orderSecurityData?.data?.lastTradedPrice === null);
+                return (
+                    isOrderSecurityConnected &&
+                    (orderSecurityData?.data?.lastTradedPrice === undefined ||
+                        orderSecurityData?.data?.lastTradedPrice === null)
+                );
             }
             // If popup is closed, use loading state from global marketDataMap
             return isSpotPriceLoadingFromMap;
         }
-        
+
         return isSpotPriceLoadingFromMap;
     }, [
-        isNSEFNO, 
+        isNSEFNO,
         isNSEEQ,
-        isUpdateModalOpen, 
-        isNiftyConnected, 
+        isUpdateModalOpen,
+        isNiftyConnected,
         niftyData?.data?.lastTradedPrice,
         isOrderSecurityConnected,
         orderSecurityData?.data?.lastTradedPrice,
-        isSpotPriceLoadingFromMap
+        isSpotPriceLoadingFromMap,
     ]);
 
     // Connect and subscribe to Nifty when modal opens
     useEffect(() => {
         if (isUpdateModalOpen && primaryInstrument?.symbol) {
             let subscribeTimer: NodeJS.Timeout | null = null;
-            
+
             // Small delay to ensure hook is ready
             const connectTimer = setTimeout(() => {
                 connectNifty();
@@ -293,7 +331,7 @@ export default function PositionCard({
                     subscribeNifty();
                 }, 500);
             }, 100);
-            
+
             return () => {
                 clearTimeout(connectTimer);
                 if (subscribeTimer) {
@@ -304,13 +342,20 @@ export default function PositionCard({
                 disconnectNifty();
             };
         }
-    }, [isUpdateModalOpen, primaryInstrument?.symbol, connectNifty, subscribeNifty, unsubscribeNifty, disconnectNifty]);
+    }, [
+        isUpdateModalOpen,
+        primaryInstrument?.symbol,
+        connectNifty,
+        subscribeNifty,
+        unsubscribeNifty,
+        disconnectNifty,
+    ]);
 
     // Connect and subscribe to order's own securityId for NSE_EQ orders when modal opens
     useEffect(() => {
         if (isUpdateModalOpen && isNSEEQ && orderSecurityId) {
             let subscribeTimer: NodeJS.Timeout | null = null;
-            
+
             // Small delay to ensure hook is ready
             const connectTimer = setTimeout(() => {
                 connectOrderSecurity();
@@ -318,7 +363,7 @@ export default function PositionCard({
                     subscribeOrderSecurity();
                 }, 500);
             }, 100);
-            
+
             return () => {
                 clearTimeout(connectTimer);
                 if (subscribeTimer) {
@@ -330,25 +375,27 @@ export default function PositionCard({
             };
         }
     }, [
-        isUpdateModalOpen, 
-        isNSEEQ, 
-        orderSecurityId, 
-        connectOrderSecurity, 
-        subscribeOrderSecurity, 
-        unsubscribeOrderSecurity, 
-        disconnectOrderSecurity
+        isUpdateModalOpen,
+        isNSEEQ,
+        orderSecurityId,
+        connectOrderSecurity,
+        subscribeOrderSecurity,
+        unsubscribeOrderSecurity,
+        disconnectOrderSecurity,
     ]);
 
     const handleUpdateClick = () => {
         // Initialize form with database values if available, otherwise empty
-        const s1Value = order.s1_sp_data !== null && order.s1_sp_data !== undefined
-            ? String(order.s1_sp_data)
-            : '';
-        const s2Value = order.s2_sp_data !== null && order.s2_sp_data !== undefined
-            ? String(order.s2_sp_data)
-            : '';
+        const s1Value =
+            order.s1_sp_data !== null && order.s1_sp_data !== undefined
+                ? String(order.s1_sp_data)
+                : '';
+        const s2Value =
+            order.s2_sp_data !== null && order.s2_sp_data !== undefined
+                ? String(order.s2_sp_data)
+                : '';
         const s2Enabled = order.is_s2 === true;
-        
+
         setSwing1(s1Value);
         setSwing2(s2Value);
         setIsS2(s2Enabled);
@@ -407,7 +454,8 @@ export default function PositionCard({
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(
-                    errorData.message || `HTTP ${response.status}: Failed to update order`,
+                    errorData.message ||
+                        `HTTP ${response.status}: Failed to update order`,
                 );
             }
 
@@ -446,84 +494,382 @@ export default function PositionCard({
                             </span>
                         </div>
                         {/* Live Market Data Display */}
-                        {instrumentConfig && (
-                            <div className="position-detail-row" style={{
-                                padding: '12px 16px',
-                                marginTop: '12px',
-                                backgroundColor: '#0a0e27',
-                                borderRadius: '8px',
-                                border: '1px solid #1e293b',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                            }}>
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '8px',
-                                }}>
-                                    <span className="detail-label" style={{
-                                        fontSize: '11px',
-                                        fontWeight: '600',
-                                        color: '#64748b',
-                                        textTransform: 'uppercase',
-                                        letterSpacing: '0.5px',
-                                    }}>
-                                        Live Price
-                                    </span>
-                                    {!isOrderConnected && (
-                                        <span style={{
-                                            width: '5px',
-                                            height: '5px',
-                                            borderRadius: '50%',
-                                            backgroundColor: '#3b82f6',
-                                            animation: 'pulse 1.5s ease-in-out infinite',
-                                        }}></span>
-                                    )}
-                                    {isOrderConnected && orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null && (
-                                        <span style={{
-                                            width: '5px',
-                                            height: '5px',
-                                            borderRadius: '50%',
-                                            backgroundColor: '#10b981',
-                                            boxShadow: '0 0 3px rgba(16, 185, 129, 0.6)',
-                                        }}></span>
-                                    )}
-                                </div>
-                                <span className="detail-value" style={{
-                                    fontSize: '18px',
-                                    fontWeight: '600',
-                                    color: (orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null)
-                                        ? (orderMarketData.data.lastTradedPrice >= price ? '#10b981' : '#ef4444')
-                                        : '#64748b',
-                                    fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                                    letterSpacing: '-0.3px',
-                                }}>
-                                    {(orderMarketData?.data?.lastTradedPrice !== undefined && orderMarketData?.data?.lastTradedPrice !== null)
-                                        ? formatCurrency(orderMarketData.data.lastTradedPrice)
-                                        : isOrderConnected ? '—' : 'Connecting...'}
-                                </span>
-                            </div>
-                        )}
+                        {instrumentConfig &&
+                            (() => {
+                                // Get market data from map for this instrument
+                                const instrumentKey = `${instrumentConfig.exchangeSegment}:${instrumentConfig.securityId}`;
+                                const marketDataFromMap =
+                                    marketDataMap.get(instrumentKey);
+
+                                // Use market data from map if available, otherwise fall back to orderMarketData prop
+                                const displayMarketData =
+                                    marketDataFromMap || orderMarketData;
+                                const isConnected = marketDataFromMap
+                                    ? isOrderConnected
+                                    : isOrderConnected && !!orderMarketData;
+                                const hasPrice =
+                                    displayMarketData?.data?.lastTradedPrice !==
+                                        undefined &&
+                                    displayMarketData?.data?.lastTradedPrice !==
+                                        null;
+                                const livePrice = hasPrice
+                                    ? displayMarketData.data.lastTradedPrice
+                                    : null;
+
+                                return (
+                                    <div
+                                        className="position-detail-row"
+                                        style={{
+                                            padding: '12px 16px',
+                                            marginTop: '12px',
+                                            backgroundColor: '#0a0e27',
+                                            borderRadius: '8px',
+                                            border: '1px solid #1e293b',
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            fontFamily:
+                                                '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                            }}
+                                        >
+                                            <span
+                                                className="detail-label"
+                                                style={{
+                                                    fontSize: '11px',
+                                                    fontWeight: '600',
+                                                    color: '#64748b',
+                                                    textTransform: 'uppercase',
+                                                    letterSpacing: '0.5px',
+                                                }}
+                                            >
+                                                Live Price
+                                            </span>
+                                            {!isConnected && (
+                                                <span
+                                                    style={{
+                                                        width: '5px',
+                                                        height: '5px',
+                                                        borderRadius: '50%',
+                                                        backgroundColor:
+                                                            '#3b82f6',
+                                                        animation:
+                                                            'pulse 1.5s ease-in-out infinite',
+                                                    }}
+                                                ></span>
+                                            )}
+                                            {isConnected && hasPrice && (
+                                                <span
+                                                    style={{
+                                                        width: '5px',
+                                                        height: '5px',
+                                                        borderRadius: '50%',
+                                                        backgroundColor:
+                                                            '#10b981',
+                                                        boxShadow:
+                                                            '0 0 3px rgba(16, 185, 129, 0.6)',
+                                                    }}
+                                                ></span>
+                                            )}
+                                        </div>
+                                        <span
+                                            className="detail-value"
+                                            style={{
+                                                fontSize: '18px',
+                                                fontWeight: '600',
+                                                color: hasPrice
+                                                    ? livePrice >= price
+                                                        ? '#10b981'
+                                                        : '#ef4444'
+                                                    : '#64748b',
+                                                fontFamily:
+                                                    '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                                letterSpacing: '-0.3px',
+                                            }}
+                                        >
+                                            {hasPrice
+                                                ? formatCurrency(livePrice)
+                                                : isConnected
+                                                  ? '—'
+                                                  : 'Connecting...'}
+                                        </span>
+                                    </div>
+                                );
+                            })()}
                         <div className="position-detail-row">
                             <span className="detail-label">Order Type:</span>
                             <span className="detail-value">{orderType}</span>
                         </div>
                         <div className="position-detail-row">
                             <span className="detail-label">Order Status:</span>
-                            <span className={`detail-value ${statusColorClass}`}>
+                            <span
+                                className={`detail-value ${statusColorClass}`}
+                            >
                                 {orderStatus}
                             </span>
                         </div>
                     </div>
-                    <div className="card-action-center">
-                        <button
-                            className="update-button"
-                            onClick={handleUpdateClick}
+
+                    {/* Swing Values and Update Button Row */}
+                    <div
+                        style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginTop: '16px',
+                            paddingTop: '16px',
+                            borderTop: '1px solid #1e293b',
+                        }}
+                    >
+                        {/* Swing Values Display - Left Side */}
+                        <div
+                            style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px',
+                                flex: 1,
+                            }}
                         >
-                            Update
-                        </button>
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '12px',
+                                    flexWrap: 'wrap',
+                                }}
+                            >
+                                {/* Swing 1 with TP1 Hit Status */}
+                                {order.s1_sp_data !== null &&
+                                    order.s1_sp_data !== undefined && (
+                                        <div
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                            }}
+                                        >
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    padding: '6px 12px',
+                                                    backgroundColor: '#0a0e27',
+                                                    borderRadius: '6px',
+                                                    border: '1px solid #1e293b',
+                                                }}
+                                            >
+                                                <span
+                                                    style={{
+                                                        fontSize: '10px',
+                                                        fontWeight: '600',
+                                                        color: '#64748b',
+                                                        textTransform:
+                                                            'uppercase',
+                                                        letterSpacing: '0.5px',
+                                                    }}
+                                                >
+                                                    S1:
+                                                </span>
+                                                <span
+                                                    style={{
+                                                        fontSize: '14px',
+                                                        fontWeight: '600',
+                                                        color: '#10b981',
+                                                        fontFamily:
+                                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                                    }}
+                                                >
+                                                    {formatCurrency(
+                                                        Number(
+                                                            order.s1_sp_data,
+                                                        ),
+                                                    )}
+                                                </span>
+                                            </div>
+                                            {/* TP1 Hit Checkbox */}
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    width: '18px',
+                                                    height: '18px',
+                                                    borderRadius: '4px',
+                                                    border: order.is_tp1_hit
+                                                        ? '2px solid #10b981'
+                                                        : '2px solid #1e293b',
+                                                    backgroundColor:
+                                                        order.is_tp1_hit
+                                                            ? '#10b981'
+                                                            : 'transparent',
+                                                    cursor: 'default',
+                                                }}
+                                                title={
+                                                    order.is_tp1_hit
+                                                        ? 'TP1 Hit'
+                                                        : 'TP1 Not Hit'
+                                                }
+                                            >
+                                                {order.is_tp1_hit && (
+                                                    <svg
+                                                        width="12"
+                                                        height="12"
+                                                        viewBox="0 0 12 12"
+                                                        fill="none"
+                                                        xmlns="http://www.w3.org/2000/svg"
+                                                    >
+                                                        <path
+                                                            d="M10 3L4.5 8.5L2 6"
+                                                            stroke="#ffffff"
+                                                            strokeWidth="2"
+                                                            strokeLinecap="round"
+                                                            strokeLinejoin="round"
+                                                        />
+                                                    </svg>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                {/* Swing 2 with TP2 Hit Status */}
+                                {order.is_s2 &&
+                                    order.s2_sp_data !== null &&
+                                    order.s2_sp_data !== undefined && (
+                                        <div
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                            }}
+                                        >
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    padding: '6px 12px',
+                                                    backgroundColor: '#0a0e27',
+                                                    borderRadius: '6px',
+                                                    border: '1px solid #1e293b',
+                                                }}
+                                            >
+                                                <span
+                                                    style={{
+                                                        fontSize: '10px',
+                                                        fontWeight: '600',
+                                                        color: '#64748b',
+                                                        textTransform:
+                                                            'uppercase',
+                                                        letterSpacing: '0.5px',
+                                                    }}
+                                                >
+                                                    S2:
+                                                </span>
+                                                <span
+                                                    style={{
+                                                        fontSize: '14px',
+                                                        fontWeight: '600',
+                                                        color: '#3b82f6',
+                                                        fontFamily:
+                                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                                    }}
+                                                >
+                                                    {formatCurrency(
+                                                        Number(
+                                                            order.s2_sp_data,
+                                                        ),
+                                                    )}
+                                                </span>
+                                            </div>
+                                            {/* TP2 Hit Checkbox */}
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    width: '18px',
+                                                    height: '18px',
+                                                    borderRadius: '4px',
+                                                    border: order.is_tp2_hit
+                                                        ? '2px solid #3b82f6'
+                                                        : '2px solid #1e293b',
+                                                    backgroundColor:
+                                                        order.is_tp2_hit
+                                                            ? '#3b82f6'
+                                                            : 'transparent',
+                                                    cursor: 'default',
+                                                }}
+                                                title={
+                                                    order.is_tp2_hit
+                                                        ? 'TP2 Hit'
+                                                        : 'TP2 Not Hit'
+                                                }
+                                            >
+                                                {order.is_tp2_hit && (
+                                                    <svg
+                                                        width="12"
+                                                        height="12"
+                                                        viewBox="0 0 12 12"
+                                                        fill="none"
+                                                        xmlns="http://www.w3.org/2000/svg"
+                                                    >
+                                                        <path
+                                                            d="M10 3L4.5 8.5L2 6"
+                                                            stroke="#ffffff"
+                                                            strokeWidth="2"
+                                                            strokeLinecap="round"
+                                                            strokeLinejoin="round"
+                                                        />
+                                                    </svg>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                {/* No Swing Values Message */}
+                                {(order.s1_sp_data === null ||
+                                    order.s1_sp_data === undefined) &&
+                                    (!order.is_s2 ||
+                                        order.s2_sp_data === null ||
+                                        order.s2_sp_data === undefined) && (
+                                        <span
+                                            style={{
+                                                fontSize: '12px',
+                                                color: '#64748b',
+                                                fontStyle: 'italic',
+                                            }}
+                                        >
+                                            No swing values set
+                                        </span>
+                                    )}
+                            </div>
+                        </div>
+
+                        {/* Update Button - Right Side */}
+                        <div
+                            style={{
+                                marginLeft: '16px',
+                            }}
+                        >
+                            <button
+                                className="update-button"
+                                onClick={handleUpdateClick}
+                                style={{
+                                    padding: '8px 16px',
+                                    fontSize: '14px',
+                                    fontWeight: '600',
+                                }}
+                            >
+                                Update
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -550,95 +896,135 @@ export default function PositionCard({
                         </div>
                         <div className="update-modal-content swing-modal-content">
                             <div className="swing-order-id">
-                                <span className="swing-order-id-label">Order ID:</span>
-                                <span className="swing-order-id-value">{order.orderId}</span>
+                                <span className="swing-order-id-label">
+                                    Order ID:
+                                </span>
+                                <span className="swing-order-id-value">
+                                    {order.orderId}
+                                </span>
                             </div>
-                            
+
                             {/* Spot Price Display - Stock Market Style */}
-                            <div className="spot-price-display" style={{
-                                padding: '12px 16px',
-                                marginBottom: '20px',
-                                backgroundColor: '#0a0e27',
-                                borderRadius: '6px',
-                                border: '1px solid #1e293b',
-                                fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                            }}>
-                                <div style={{
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                }}>
-                                    <div style={{
+                            <div
+                                className="spot-price-display"
+                                style={{
+                                    padding: '12px 16px',
+                                    marginBottom: '20px',
+                                    backgroundColor: '#0a0e27',
+                                    borderRadius: '6px',
+                                    border: '1px solid #1e293b',
+                                    fontFamily:
+                                        '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                }}
+                            >
+                                <div
+                                    style={{
                                         display: 'flex',
+                                        justifyContent: 'space-between',
                                         alignItems: 'center',
-                                        gap: '8px',
-                                    }}>
-                                        <span style={{
-                                            fontSize: '10px',
-                                            fontWeight: '600',
-                                            color: '#64748b',
-                                            textTransform: 'uppercase',
-                                            letterSpacing: '0.5px',
-                                        }}>
+                                    }}
+                                >
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                        }}
+                                    >
+                                        <span
+                                            style={{
+                                                fontSize: '10px',
+                                                fontWeight: '600',
+                                                color: '#64748b',
+                                                textTransform: 'uppercase',
+                                                letterSpacing: '0.5px',
+                                            }}
+                                        >
                                             Spot
                                         </span>
                                         {isSpotPriceLoading && (
-                                            <span style={{
-                                                width: '5px',
-                                                height: '5px',
-                                                borderRadius: '50%',
-                                                backgroundColor: '#3b82f6',
-                                                animation: 'pulse 1.5s ease-in-out infinite',
-                                            }}></span>
+                                            <span
+                                                style={{
+                                                    width: '5px',
+                                                    height: '5px',
+                                                    borderRadius: '50%',
+                                                    backgroundColor: '#3b82f6',
+                                                    animation:
+                                                        'pulse 1.5s ease-in-out infinite',
+                                                }}
+                                            ></span>
                                         )}
-                                        {!isSpotPriceLoading && spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported && (
-                                            <span style={{
-                                                width: '5px',
-                                                height: '5px',
-                                                borderRadius: '50%',
-                                                backgroundColor: '#10b981',
-                                                boxShadow: '0 0 3px rgba(16, 185, 129, 0.6)',
-                                            }}></span>
-                                        )}
+                                        {!isSpotPriceLoading &&
+                                            spotPrice !== null &&
+                                            spotPrice !== undefined &&
+                                            isSpotPriceSupported && (
+                                                <span
+                                                    style={{
+                                                        width: '5px',
+                                                        height: '5px',
+                                                        borderRadius: '50%',
+                                                        backgroundColor:
+                                                            '#10b981',
+                                                        boxShadow:
+                                                            '0 0 3px rgba(16, 185, 129, 0.6)',
+                                                    }}
+                                                ></span>
+                                            )}
                                     </div>
-                                    <div style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '8px',
-                                    }}>
-                                        <div style={{
-                                            fontSize: '20px',
-                                            fontWeight: '600',
-                                            color: spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported
-                                                ? '#10b981'
-                                                : '#64748b',
-                                            lineHeight: '1',
-                                            fontFamily: '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                                            letterSpacing: '-0.3px',
-                                        }}>
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                fontSize: '20px',
+                                                fontWeight: '600',
+                                                color:
+                                                    spotPrice !== null &&
+                                                    spotPrice !== undefined &&
+                                                    isSpotPriceSupported
+                                                        ? '#10b981'
+                                                        : '#64748b',
+                                                lineHeight: '1',
+                                                fontFamily:
+                                                    '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                                letterSpacing: '-0.3px',
+                                            }}
+                                        >
                                             {!isSpotPriceSupported
                                                 ? '—'
-                                                : spotPrice !== null && spotPrice !== undefined
-                                                ? formatCurrency(spotPrice)
-                                                : '—'}
+                                                : spotPrice !== null &&
+                                                    spotPrice !== undefined
+                                                  ? formatCurrency(spotPrice)
+                                                  : '—'}
                                         </div>
-                                        {spotPrice !== null && spotPrice !== undefined && isSpotPriceSupported && (
-                                            <span style={{
-                                                fontSize: '8px',
-                                                color: '#64748b',
-                                                fontWeight: '500',
-                                                letterSpacing: '0.3px',
-                                            }}>
-                                                LTP
-                                            </span>
-                                        )}
+                                        {spotPrice !== null &&
+                                            spotPrice !== undefined &&
+                                            isSpotPriceSupported && (
+                                                <span
+                                                    style={{
+                                                        fontSize: '8px',
+                                                        color: '#64748b',
+                                                        fontWeight: '500',
+                                                        letterSpacing: '0.3px',
+                                                    }}
+                                                >
+                                                    LTP
+                                                </span>
+                                            )}
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <div className="swing-inputs">
                                 <div className="swing-input-group">
-                                    <label htmlFor="swing1" className="swing-label">
+                                    <label
+                                        htmlFor="swing1"
+                                        className="swing-label"
+                                    >
                                         Swing 1
                                     </label>
                                     <input
@@ -647,14 +1033,19 @@ export default function PositionCard({
                                         step="0.0001"
                                         className="swing-input"
                                         value={swing1}
-                                        onChange={(e) => setSwing1(e.target.value)}
+                                        onChange={(e) =>
+                                            setSwing1(e.target.value)
+                                        }
                                         placeholder="Enter Swing 1 value"
                                     />
                                 </div>
-                                
+
                                 <div className="swing-input-group">
                                     <div className="swing-label-row">
-                                        <label htmlFor="swing2" className="swing-label">
+                                        <label
+                                            htmlFor="swing2"
+                                            className="swing-label"
+                                        >
                                             Swing 2
                                         </label>
                                         <label className="swing-checkbox-label">
@@ -662,7 +1053,8 @@ export default function PositionCard({
                                                 type="checkbox"
                                                 checked={isS2}
                                                 onChange={(e) => {
-                                                    const checked = e.target.checked;
+                                                    const checked =
+                                                        e.target.checked;
                                                     setIsS2(checked);
                                                     // Clear swing2 value when unchecked
                                                     if (!checked) {
@@ -671,7 +1063,9 @@ export default function PositionCard({
                                                 }}
                                                 className="swing-checkbox"
                                             />
-                                            <span className="swing-checkbox-text">Enable S2</span>
+                                            <span className="swing-checkbox-text">
+                                                Enable S2
+                                            </span>
                                         </label>
                                     </div>
                                     <input
@@ -680,7 +1074,9 @@ export default function PositionCard({
                                         step="0.0001"
                                         className="swing-input"
                                         value={swing2}
-                                        onChange={(e) => setSwing2(e.target.value)}
+                                        onChange={(e) =>
+                                            setSwing2(e.target.value)
+                                        }
                                         placeholder="Enter Swing 2 value"
                                         disabled={!isS2}
                                     />
@@ -713,12 +1109,12 @@ export default function PositionCard({
                                     disabled={isSaving}
                                 >
                                     {isSaving ? (
-                                      <>
-                                        <span className="button-spinner"></span>
-                                        <span>Saving...</span>
-                                      </>
+                                        <>
+                                            <span className="button-spinner"></span>
+                                            <span>Saving...</span>
+                                        </>
                                     ) : (
-                                      'Save'
+                                        'Save'
                                     )}
                                 </button>
                             </div>
@@ -729,4 +1125,3 @@ export default function PositionCard({
         </>
     );
 }
-

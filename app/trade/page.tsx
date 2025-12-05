@@ -40,7 +40,22 @@ function getInstrumentConfigFromOrder(order: {
 
     // Get securityId from order or use default based on exchange segment
     let securityId: number;
-    if (order.securityId) {
+
+    // For NSE_EQ, we must use the order's securityId (no fallback)
+    if (normalizedSegment === 'NSE_EQ') {
+        if (!order.securityId) {
+            return null; // NSE_EQ requires securityId
+        }
+        const parsed =
+            typeof order.securityId === 'string'
+                ? parseInt(order.securityId, 10)
+                : order.securityId;
+        if (isNaN(parsed) || parsed <= 0) {
+            return null; // Invalid securityId for NSE_EQ
+        }
+        securityId = parsed;
+    } else if (order.securityId) {
+        // For other segments, try to use order's securityId first
         const parsed =
             typeof order.securityId === 'string'
                 ? parseInt(order.securityId, 10)

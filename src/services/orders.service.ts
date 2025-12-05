@@ -187,6 +187,11 @@ export class OrdersService {
                             ? Number(dbOrder.s2_sp_data)
                             : null,
                     is_s2: dbOrder.is_s2,
+                    // TP hit tracking fields
+                    is_tp1_hit: dbOrder.is_tp1_hit || false,
+                    is_tp2_hit: dbOrder.is_tp2_hit || false,
+                    tp1_hit_at: dbOrder.tp1_hit_at || null,
+                    tp2_hit_at: dbOrder.tp2_hit_at || null,
                     // Include any other fields from database
                     ...Object.keys(dbOrder).reduce((acc, key) => {
                         const mappedKeys = [
@@ -205,6 +210,10 @@ export class OrdersService {
                             's1_sp_data',
                             's2_sp_data',
                             'is_s2',
+                            'is_tp1_hit',
+                            'is_tp2_hit',
+                            'tp1_hit_at',
+                            'tp2_hit_at',
                         ];
                         if (!mappedKeys.includes(key)) {
                             acc[key] = dbOrder[key];
