@@ -16,6 +16,7 @@ interface DhanProfileData {
   timeToExpiry?: string;
   expires_in?: string;
   expiry?: string;
+  tokenValidity?: string; // Format: "06/12/2025 13:09" (MM/DD/YYYY HH:mm)
   status?: 'Active' | 'Inactive' | 'Expired' | 'active' | 'inactive' | 'expired';
   [key: string]: any;
 }
@@ -157,6 +158,7 @@ export function useDhanProfile(): UseDhanProfileReturn {
         timeToExpiry: timeToExpiry || 'N/A',
         expires_in: data.expires_in,
         expiry: data.expiry,
+        tokenValidity: data.tokenValidity || data.token_validity, // Format: "06/12/2025 13:09" (MM/DD/YYYY HH:mm)
         status: status,
         // Include all other fields from the API response
         ...data,
