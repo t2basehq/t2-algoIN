@@ -24,16 +24,32 @@ export class SupabaseService implements OnModuleInit {
 
   constructor() {
     const supabaseConfig = config.supabase;
+    const url = supabaseConfig.url?.trim() || '';
+    const anonKey = supabaseConfig.anonKey?.trim() || '';
 
-    if (!supabaseConfig.url || !supabaseConfig.anonKey) {
+    if (!url || !anonKey) {
       this.logger.warn(
         'Supabase credentials not configured. Database features will be disabled.',
+      );
+      this.logger.warn(
+        `URL: ${url ? 'SET' : 'NOT SET'}, ANON_KEY: ${anonKey ? 'SET' : 'NOT SET'}`,
       );
       return;
     }
 
+    // Validate URL format
+    if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
+      this.logger.error(
+        `Invalid Supabase URL format: ${url}. Expected: https://xxxxx.supabase.co`,
+      );
+      return;
+    }
+
+    // Normalize URL (remove trailing slashes)
+    const normalizedUrl = url.replace(/\/+$/, '');
+
     try {
-      this.client = createClient(supabaseConfig.url, supabaseConfig.anonKey, {
+      this.client = createClient(normalizedUrl, anonKey, {
         auth: {
           persistSession: false,
         },
@@ -42,7 +58,7 @@ export class SupabaseService implements OnModuleInit {
       // Create service role client for backend operations that need to bypass RLS
       if (supabaseConfig.serviceRoleKey) {
         this.serviceRoleClient = createClient(
-          supabaseConfig.url,
+          normalizedUrl,
           supabaseConfig.serviceRoleKey,
           {
             auth: {
@@ -58,7 +74,9 @@ export class SupabaseService implements OnModuleInit {
         );
       }
       
-      this.logger.log('Supabase client initialized');
+      this.logger.log(
+        `Supabase client initialized with URL: ${normalizedUrl.substring(0, 30)}...`,
+      );
     } catch (error) {
       this.logger.error('Failed to initialize Supabase client', error);
     }
@@ -72,27 +90,146 @@ export class SupabaseService implements OnModuleInit {
 
   /**
    * Test database connection
+   * First tests the URL directly, then tests with Supabase client
    */
   private async testConnection() {
+    const supabaseUrl = config.supabase.url?.trim() || '';
+    const anonKey = config.supabase.anonKey?.trim() || '';
+    
+    if (!supabaseUrl || !anonKey) {
+      this.logger.warn('Cannot test connection: URL or key not configured');
+      this.isConnected = false;
+      return;
+    }
+
+    // Step 1: Test URL directly with HTTP request
+    try {
+      const testUrl = `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/`;
+      this.logger.debug(`Testing Supabase URL: ${testUrl}`);
+      
+      // Create abort controller for timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
+      
+      const response = await fetch(testUrl, {
+        method: 'GET',
+        headers: {
+          'apikey': anonKey,
+          'Authorization': `Bearer ${anonKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal,
+      });
+      
+      clearTimeout(timeoutId);
+
+      const responseText = await response.text();
+      
+      // Check if we got HTML (Cloudflare error page)
+      if (responseText.includes('<html>') || responseText.includes('500 Internal Server Error')) {
+        this.logger.error('Supabase URL test failed: Received HTML response (Cloudflare error)');
+        this.logger.error(`URL: ${supabaseUrl}`);
+        this.logger.error('This usually means:');
+        this.logger.error('1. SUPABASE_URL is incorrect');
+        this.logger.error('2. Supabase project is paused or deleted');
+        this.logger.error('3. Network connectivity issue');
+        this.logger.error('4. The URL might be pointing to wrong endpoint');
+        this.isConnected = false;
+        return;
+      }
+
+      // If we get a response (even if it's an error JSON), the URL is correct
+      if (response.status === 200 || response.status === 401 || response.status === 404) {
+        this.logger.debug('Supabase URL is reachable');
+      } else {
+        this.logger.warn(`Supabase URL returned status ${response.status}, but URL is reachable`);
+      }
+    } catch (fetchError: any) {
+      const errorMessage = fetchError.message || String(fetchError);
+      const errorName = fetchError.name || '';
+      
+      // Check for timeout/abort
+      if (errorName === 'AbortError' || errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
+        this.logger.error('Supabase URL test failed: Connection timeout');
+        this.logger.error(`URL: ${supabaseUrl}`);
+        this.logger.error('This usually means the URL is unreachable or network is slow');
+        this.isConnected = false;
+        return;
+      }
+      
+      // Check for network errors
+      if (errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENOTFOUND')) {
+        this.logger.error('Supabase URL test failed: Network error');
+        this.logger.error(`URL: ${supabaseUrl}`);
+        this.logger.error('This usually means:');
+        this.logger.error('1. URL is incorrect or domain not found');
+        this.logger.error('2. Network connectivity issue');
+        this.isConnected = false;
+        return;
+      }
+      
+      this.logger.warn(`Supabase URL test warning: ${errorMessage}`);
+    }
+
+    // Step 2: Test with Supabase client (if URL test passed)
     try {
       // Try a simple query to test connection
       // We'll try profiles table first, then fallback to system_events
       const { error: profilesError } = await this.client.from('profiles').select('count').limit(1);
-      if (profilesError && profilesError.code !== 'PGRST116' && profilesError.code !== '42P01') {
-        // PGRST116/P42P01 means table doesn't exist, which is okay for first setup
-        // Try system_events as fallback
-        const { error: eventsError } = await this.client.from('system_events').select('count').limit(1);
-        if (eventsError && eventsError.code !== 'PGRST116' && eventsError.code !== '42P01') {
-          this.logger.warn('Supabase connection test failed:', (eventsError as any).message || String(eventsError));
+      
+      if (profilesError) {
+        const errorMessage = profilesError.message || String(profilesError);
+        
+        // Check for HTML response (Cloudflare error, wrong URL, etc.)
+        if (errorMessage.includes('<html>') || errorMessage.includes('500 Internal Server Error')) {
+          this.logger.error('Supabase client test failed: Received HTML response');
+          this.logger.error(`URL: ${supabaseUrl}`);
+          this.isConnected = false;
           return;
         }
+        
+        // PGRST116/P42P01 means table doesn't exist, which is okay for first setup
+        if (profilesError.code !== 'PGRST116' && profilesError.code !== '42P01') {
+          // Try system_events as fallback
+          const { error: eventsError } = await this.client.from('system_events').select('count').limit(1);
+          if (eventsError) {
+            const eventsErrorMessage = eventsError.message || String(eventsError);
+            
+            // Check for HTML response in fallback too
+            if (eventsErrorMessage.includes('<html>') || eventsErrorMessage.includes('500 Internal Server Error')) {
+              this.logger.error('Supabase client test failed: Received HTML response');
+              this.logger.error(`URL: ${supabaseUrl}`);
+              this.isConnected = false;
+              return;
+            }
+            
+            if (eventsError.code !== 'PGRST116' && eventsError.code !== '42P01') {
+              this.logger.warn('Supabase client test failed:', eventsErrorMessage);
+              // Still mark as connected - URL is reachable, might be RLS or other issue
+              this.isConnected = true;
+              this.logger.log('Supabase URL is reachable, but query failed (may be RLS or table issue)');
+              return;
+            }
+          }
+        }
       }
+      
       // If we get here, connection is working (even if tables don't exist yet)
       this.isConnected = true;
       this.logger.log('Supabase connection established');
     } catch (error) {
-      this.logger.warn('Supabase connection test error:', error instanceof Error ? error.message : String(error));
-      // Still mark as connected if client exists - let actual queries fail if there's a real issue
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Check for HTML response in catch block too
+      if (errorMessage.includes('<html>') || errorMessage.includes('500 Internal Server Error')) {
+        this.logger.error('Supabase client test error: Received HTML response');
+        this.logger.error(`URL: ${supabaseUrl}`);
+        this.isConnected = false;
+        return;
+      }
+      
+      this.logger.warn('Supabase client test error:', errorMessage);
+      // Still mark as connected if URL test passed - let actual queries fail if there's a real issue
       if (this.client) {
         this.isConnected = true;
         this.logger.log('Supabase client available (connection test had warning)');

@@ -24,23 +24,57 @@ export class SupabaseAuthGuard implements CanActivate {
 
     constructor() {
         const supabaseConfig = config.supabase;
-        if (supabaseConfig.url && supabaseConfig.anonKey) {
+        const url = supabaseConfig.url?.trim() || '';
+        const anonKey = supabaseConfig.anonKey?.trim() || '';
+
+        // Log configuration status for debugging
+        if (!url) {
+            this.logger.warn(
+                'SUPABASE_URL not found. Checked: SUPABASE_URL, NEXT_PUBLIC_SUPABASE_URL',
+            );
+        }
+        if (!anonKey) {
+            this.logger.warn(
+                'SUPABASE_ANON_KEY not found. Checked: SUPABASE_ANON_KEY, NEXT_PUBLIC_SUPABASE_ANON_KEY',
+            );
+        }
+
+        if (url && anonKey) {
+            // Normalize URL: remove trailing slashes
+            const normalizedUrl = url.replace(/\/+$/, '');
+
+            // Validate Supabase URL format
+            if (
+                !normalizedUrl.startsWith('https://') ||
+                !normalizedUrl.includes('.supabase.co')
+            ) {
+                this.logger.error(
+                    `Invalid Supabase URL format: ${normalizedUrl}. Expected format: https://xxxxx.supabase.co`,
+                );
+                return;
+            }
+
             // Use anon key for JWT verification (can verify user tokens)
             // The anon key is safe to use here as it only verifies tokens, doesn't bypass RLS
-            this.supabaseClient = createClient(
-                supabaseConfig.url,
-                supabaseConfig.anonKey,
-                {
+            try {
+                this.supabaseClient = createClient(normalizedUrl, anonKey, {
                     auth: {
                         autoRefreshToken: false,
                         persistSession: false,
                     },
-                },
-            );
-            this.logger.log('Supabase auth guard initialized');
+                });
+                this.logger.log(
+                    `Supabase auth guard initialized with URL: ${normalizedUrl.substring(0, 30)}...`,
+                );
+            } catch (error) {
+                this.logger.error(
+                    'Failed to initialize Supabase client:',
+                    error instanceof Error ? error.message : String(error),
+                );
+            }
         } else {
             this.logger.warn(
-                'Supabase not configured - auth guard will not work',
+                'Supabase not configured - auth guard will not work. Missing URL or ANON_KEY.',
             );
         }
     }
@@ -79,23 +113,55 @@ export class SupabaseAuthGuard implements CanActivate {
             } = await this.supabaseClient.auth.getUser(token);
 
             if (error) {
+                // Check if error message indicates HTML response (configuration issue)
+                const errorMessage = error.message || String(error);
+                const isHtmlResponse =
+                    errorMessage.includes('Unexpected token') &&
+                    errorMessage.includes('is not valid JSON');
+
+                if (isHtmlResponse) {
+                    const currentUrl = config.supabase.url || 'NOT SET';
+                    const hasSupabaseUrl = !!process.env.SUPABASE_URL;
+                    const hasNextPublicUrl =
+                        !!process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+                    this.logger.error(
+                        'Supabase returned HTML instead of JSON. This usually means:',
+                    );
+                    this.logger.error(
+                        '1. SUPABASE_URL is incorrect or malformed',
+                    );
+                    this.logger.error(
+                        '2. Supabase instance is down or unreachable',
+                    );
+                    this.logger.error(
+                        `3. Current URL: ${currentUrl.substring(0, 50)}${currentUrl.length > 50 ? '...' : ''}`,
+                    );
+                    this.logger.error(
+                        `4. Environment variables: SUPABASE_URL=${hasSupabaseUrl ? 'SET' : 'NOT SET'}, NEXT_PUBLIC_SUPABASE_URL=${hasNextPublicUrl ? 'SET' : 'NOT SET'}`,
+                    );
+                    throw new UnauthorizedException(
+                        'Authentication service configuration error. Please check SUPABASE_URL or NEXT_PUBLIC_SUPABASE_URL environment variable.',
+                    );
+                }
+
                 // Handle expired tokens more gracefully (common case, not an error)
                 const isExpired =
-                    error.message.includes('expired') ||
-                    error.message.includes('token is expired');
+                    errorMessage.includes('expired') ||
+                    errorMessage.includes('token is expired');
 
                 if (isExpired) {
                     // Expired tokens are expected - log at debug level only
-                    this.logger.debug(`Token expired: ${error.message}`);
+                    this.logger.debug(`Token expired: ${errorMessage}`);
                 } else {
                     // Other token errors are logged as warnings
                     this.logger.warn(
-                        `Token verification failed: ${error.message}`,
+                        `Token verification failed: ${errorMessage}`,
                     );
                 }
 
                 throw new UnauthorizedException(
-                    `Invalid token: ${error.message}`,
+                    `Invalid token: ${errorMessage}`,
                 );
             }
 
@@ -114,6 +180,24 @@ export class SupabaseAuthGuard implements CanActivate {
             // Don't log it again as an error since we've already logged it above
             if (error instanceof UnauthorizedException) {
                 throw error;
+            }
+
+            // Check for HTML response in unexpected errors
+            const errorMessage =
+                error instanceof Error ? error.message : String(error);
+            if (
+                errorMessage.includes('Unexpected token') &&
+                errorMessage.includes('is not valid JSON')
+            ) {
+                this.logger.error(
+                    'Supabase configuration error: Received HTML instead of JSON',
+                );
+                this.logger.error(
+                    `Please verify SUPABASE_URL is correct: ${config.supabase.url}`,
+                );
+                throw new UnauthorizedException(
+                    'Authentication service configuration error. Please check SUPABASE_URL environment variable.',
+                );
             }
 
             // Only log unexpected errors with full stack trace

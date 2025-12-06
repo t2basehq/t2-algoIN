@@ -290,7 +290,56 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     private removeSession(orderId: string): void {
         if (this.activeSessions.has(orderId)) {
             this.activeSessions.delete(orderId);
+            this.logger.log(`Removed active session for order: ${orderId}`);
         }
+    }
+
+    /**
+     * Stop comparing for a specific order (public method)
+     */
+    stopComparing(orderId: string): boolean {
+        if (this.activeSessions.has(orderId)) {
+            this.removeSession(orderId);
+            this.logger.log(`Stopped comparing for order: ${orderId}`);
+            return true;
+        }
+        this.logger.warn(`No active session found for order: ${orderId}`);
+        return false;
+    }
+
+    /**
+     * Check if an order is actively being compared
+     */
+    isOrderBeingCompared(orderId: string): boolean {
+        return this.activeSessions.has(orderId);
+    }
+
+    /**
+     * Check which swing is being compared for an order
+     * Returns 's1', 's2', or null
+     */
+    getComparingSwing(orderId: string): 's1' | 's2' | null {
+        const session = this.activeSessions.get(orderId);
+        if (!session) {
+            return null;
+        }
+
+        // If TP1 not hit, Swing 1 is being compared
+        if (!session.is_tp1_hit && session.s1_sp_data !== null) {
+            return 's1';
+        }
+
+        // If TP1 hit but TP2 not hit and S2 enabled, Swing 2 is being compared
+        if (
+            session.is_tp1_hit &&
+            !session.is_tp2_hit &&
+            session.is_s2 &&
+            session.s2_sp_data !== null
+        ) {
+            return 's2';
+        }
+
+        return null;
     }
 
     /**

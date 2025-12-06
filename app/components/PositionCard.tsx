@@ -5,6 +5,7 @@ import { useDhanMarketData } from '../hooks/useDhanMarketData';
 import { MarketData } from '../hooks/useDhanMarketData';
 import { MarketDataMap } from '../hooks/useMarketDataForOrders';
 import { useSpotPrice } from '../hooks/useSpotPrice';
+import ConfirmationDialog from './ConfirmationDialog';
 
 interface Order {
     orderId: string;
@@ -41,6 +42,8 @@ interface Order {
     is_tp2_hit?: boolean;
     tp1_hit_at?: string | null;
     tp2_hit_at?: string | null;
+    isComparingS1?: boolean;
+    isComparingS2?: boolean;
     [key: string]: any;
 }
 
@@ -95,6 +98,12 @@ export default function PositionCard({
         ExchangeSegment: string;
         SecurityId: number;
     } | null>(null);
+    const [isStopComparingDialogOpen, setIsStopComparingDialogOpen] =
+        useState(false);
+    const [stopComparingSwing, setStopComparingSwing] = useState<
+        's1' | 's2' | null
+    >(null);
+    const [isStopping, setIsStopping] = useState(false);
 
     const tradingSymbol =
         order.tradingsymbol || order.tradingSymbol || order.symbol || 'N/A';
@@ -475,6 +484,53 @@ export default function PositionCard({
         }
     };
 
+    const handleStopComparingClick = (swing: 's1' | 's2') => {
+        setStopComparingSwing(swing);
+        setIsStopComparingDialogOpen(true);
+    };
+
+    const handleStopComparingConfirm = async () => {
+        setIsStopping(true);
+        try {
+            const response = await fetch(
+                `/api/v1/orders/${order.orderId}/stop-comparing`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                },
+            );
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(
+                    errorData.message ||
+                        `HTTP ${response.status}: Failed to stop comparing`,
+                );
+            }
+
+            // Close dialog and refresh orders
+            setIsStopComparingDialogOpen(false);
+            setStopComparingSwing(null);
+
+            // Trigger refetch to show updated data
+            if (onUpdate) {
+                onUpdate();
+            }
+        } catch (error: any) {
+            console.error('Error stopping comparison:', error);
+            alert(error.message || 'Failed to stop comparing');
+        } finally {
+            setIsStopping(false);
+        }
+    };
+
+    const handleStopComparingCancel = () => {
+        setIsStopComparingDialogOpen(false);
+        setStopComparingSwing(null);
+    };
+
     return (
         <>
             <div className="card position-card">
@@ -693,6 +749,69 @@ export default function PositionCard({
                                                     )}
                                                 </span>
                                             </div>
+                                            {/* Comparing Indicator for Swing 1 */}
+                                            {order.isComparingS1 && (
+                                                <div
+                                                    onClick={() =>
+                                                        handleStopComparingClick(
+                                                            's1',
+                                                        )
+                                                    }
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '4px',
+                                                        padding: '4px 8px',
+                                                        backgroundColor:
+                                                            '#1e3a8a',
+                                                        borderRadius: '4px',
+                                                        border: '1px solid #3b82f6',
+                                                        animation:
+                                                            'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                                                        cursor: 'pointer',
+                                                        transition:
+                                                            'all 0.2s ease',
+                                                    }}
+                                                    onMouseEnter={(e) => {
+                                                        e.currentTarget.style.backgroundColor =
+                                                            '#1e40af';
+                                                        e.currentTarget.style.borderColor =
+                                                            '#60a5fa';
+                                                    }}
+                                                    onMouseLeave={(e) => {
+                                                        e.currentTarget.style.backgroundColor =
+                                                            '#1e3a8a';
+                                                        e.currentTarget.style.borderColor =
+                                                            '#3b82f6';
+                                                    }}
+                                                    title="Click to stop comparing Swing 1"
+                                                >
+                                                    <div
+                                                        style={{
+                                                            width: '6px',
+                                                            height: '6px',
+                                                            borderRadius: '50%',
+                                                            backgroundColor:
+                                                                '#60a5fa',
+                                                            animation:
+                                                                'pulse 1.5s ease-in-out infinite',
+                                                        }}
+                                                    />
+                                                    <span
+                                                        style={{
+                                                            fontSize: '9px',
+                                                            fontWeight: '600',
+                                                            color: '#93c5fd',
+                                                            textTransform:
+                                                                'uppercase',
+                                                            letterSpacing:
+                                                                '0.5px',
+                                                        }}
+                                                    >
+                                                        Comparing
+                                                    </span>
+                                                </div>
+                                            )}
                                             {/* TP1 Hit Checkbox */}
                                             <div
                                                 style={{
@@ -788,6 +907,69 @@ export default function PositionCard({
                                                     )}
                                                 </span>
                                             </div>
+                                            {/* Comparing Indicator for Swing 2 */}
+                                            {order.isComparingS2 && (
+                                                <div
+                                                    onClick={() =>
+                                                        handleStopComparingClick(
+                                                            's2',
+                                                        )
+                                                    }
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '4px',
+                                                        padding: '4px 8px',
+                                                        backgroundColor:
+                                                            '#1e3a8a',
+                                                        borderRadius: '4px',
+                                                        border: '1px solid #3b82f6',
+                                                        animation:
+                                                            'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                                                        cursor: 'pointer',
+                                                        transition:
+                                                            'all 0.2s ease',
+                                                    }}
+                                                    onMouseEnter={(e) => {
+                                                        e.currentTarget.style.backgroundColor =
+                                                            '#1e40af';
+                                                        e.currentTarget.style.borderColor =
+                                                            '#60a5fa';
+                                                    }}
+                                                    onMouseLeave={(e) => {
+                                                        e.currentTarget.style.backgroundColor =
+                                                            '#1e3a8a';
+                                                        e.currentTarget.style.borderColor =
+                                                            '#3b82f6';
+                                                    }}
+                                                    title="Click to stop comparing Swing 2"
+                                                >
+                                                    <div
+                                                        style={{
+                                                            width: '6px',
+                                                            height: '6px',
+                                                            borderRadius: '50%',
+                                                            backgroundColor:
+                                                                '#60a5fa',
+                                                            animation:
+                                                                'pulse 1.5s ease-in-out infinite',
+                                                        }}
+                                                    />
+                                                    <span
+                                                        style={{
+                                                            fontSize: '9px',
+                                                            fontWeight: '600',
+                                                            color: '#93c5fd',
+                                                            textTransform:
+                                                                'uppercase',
+                                                            letterSpacing:
+                                                                '0.5px',
+                                                        }}
+                                                    >
+                                                        Comparing
+                                                    </span>
+                                                </div>
+                                            )}
                                             {/* TP2 Hit Checkbox */}
                                             <div
                                                 style={{
@@ -1122,6 +1304,22 @@ export default function PositionCard({
                     </div>
                 </div>
             )}
+
+            {/* Stop Comparing Confirmation Dialog */}
+            <ConfirmationDialog
+                isOpen={isStopComparingDialogOpen}
+                title="Stop Comparing"
+                message={
+                    stopComparingSwing === 's1'
+                        ? `Are you sure you want to stop comparing Swing 1 for order ${order.orderId}? This will stop monitoring for TP1 hit.`
+                        : `Are you sure you want to stop comparing Swing 2 for order ${order.orderId}? This will stop monitoring for TP2 hit.`
+                }
+                confirmText="Stop Comparing"
+                cancelText="Cancel"
+                onConfirm={handleStopComparingConfirm}
+                onCancel={handleStopComparingCancel}
+                type="warning"
+            />
         </>
     );
 }

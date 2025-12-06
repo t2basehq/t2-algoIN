@@ -98,10 +98,21 @@ export const config = {
     // Supabase configuration
     supabase: {
         get url() {
-            return getEnv('SUPABASE_URL');
+            // Try SUPABASE_URL first, then fallback to NEXT_PUBLIC_SUPABASE_URL
+            // This allows using either backend or frontend env var names
+            return (
+                getEnv('SUPABASE_URL') ||
+                getEnv('NEXT_PUBLIC_SUPABASE_URL') ||
+                ''
+            );
         },
         get anonKey() {
-            return getEnv('SUPABASE_ANON_KEY');
+            // Try SUPABASE_ANON_KEY first, then fallback to NEXT_PUBLIC_SUPABASE_ANON_KEY
+            return (
+                getEnv('SUPABASE_ANON_KEY') ||
+                getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
+                ''
+            );
         },
         get serviceRoleKey() {
             return getEnv('SUPABASE_SERVICE_ROLE_KEY');

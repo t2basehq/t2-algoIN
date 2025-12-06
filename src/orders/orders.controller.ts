@@ -13,6 +13,7 @@ import {
 } from '@nestjs/swagger';
 import { OrdersService } from '../services/orders.service.js';
 import { OrdersPollingService } from '../services/orders-polling.service.js';
+import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import { UseGuards } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
@@ -62,6 +63,7 @@ export class OrdersController {
     constructor(
         private readonly ordersService: OrdersService,
         private readonly ordersPollingService: OrdersPollingService,
+        private readonly marketFeedWorkerService: MarketFeedWorkerService,
     ) {}
 
     /**
@@ -190,6 +192,47 @@ export class OrdersController {
         return {
             success: true,
             message: 'Order swing data updated successfully',
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * POST /api/v1/orders/:orderId/stop-comparing
+     * Stop comparing swing values for a specific order
+     */
+    @Post(':orderId/stop-comparing')
+    @Throttle({ default: { limit: 30, ttl: 60000 } }) // 30 requests per minute
+    @ApiOperation({
+        summary: 'Stop comparing swing values',
+        description:
+            'Stops the active comparison of swing values with spot prices for a specific order.',
+    })
+    @ApiOkResponse({
+        description: 'Comparison stopped successfully',
+        type: Object,
+    })
+    @ApiResponse({
+        status: 404,
+        description: 'Order not found or not being compared',
+    })
+    async stopComparing(@Param('orderId') orderId: string): Promise<{
+        success: boolean;
+        message: string;
+        timestamp: string;
+    }> {
+        const stopped = this.marketFeedWorkerService.stopComparing(orderId);
+
+        if (!stopped) {
+            return {
+                success: false,
+                message: 'Order is not currently being compared',
+                timestamp: new Date().toISOString(),
+            };
+        }
+
+        return {
+            success: true,
+            message: 'Comparison stopped successfully',
             timestamp: new Date().toISOString(),
         };
     }

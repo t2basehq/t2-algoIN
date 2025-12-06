@@ -233,7 +233,10 @@ body::before {
     box-sizing: border-box;
     transform-origin: top;
     overflow: hidden;
-    transition: max-height 0.3s ease-out, opacity 0.3s ease-out, transform 0.3s ease-out;
+    transition:
+        max-height 0.3s ease-out,
+        opacity 0.3s ease-out,
+        transform 0.3s ease-out;
     animation: slideDownIn 0.3s ease-out;
 }
 
@@ -988,10 +991,44 @@ header::before {
 }
 
 .positions-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    display: flex;
+    flex-direction: row;
     gap: 24px;
     margin-bottom: 24px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-behavior: smooth;
+    padding-bottom: 8px;
+    /* Hide scrollbar for cleaner look, but keep functionality */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) var(--bg-secondary);
+}
+
+.positions-grid::-webkit-scrollbar {
+    height: 8px;
+}
+
+.positions-grid::-webkit-scrollbar-track {
+    background: var(--bg-secondary);
+    border-radius: 4px;
+}
+
+.positions-grid::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+    transition: background var(--transition-fast);
+}
+
+.positions-grid::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-color);
+}
+
+/* Ensure position cards don't shrink and have fixed width */
+.positions-grid .position-card {
+    flex: 0 0 auto;
+    width: calc((100% - 48px) / 3); /* 3 cards with 2 gaps (24px each) */
+    min-width: 320px;
+    max-width: 400px;
 }
 
 .position-card {
@@ -1169,7 +1206,9 @@ header::before {
 .update-modal {
     background: var(--bg-card);
     border-radius: 16px;
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3), 0 10px 10px -5px rgba(0, 0, 0, 0.2);
+    box-shadow:
+        0 20px 25px -5px rgba(0, 0, 0, 0.3),
+        0 10px 10px -5px rgba(0, 0, 0, 0.2);
     border: 1px solid var(--border-color);
     max-width: 600px;
     width: 100%;
@@ -2331,8 +2370,16 @@ input:focus {
     }
 
     .positions-grid {
-        grid-template-columns: 1fr;
+        flex-direction: row;
         gap: 16px;
+        overflow-x: auto;
+    }
+
+    .positions-grid .position-card {
+        width: calc((100% - 32px) / 3);
+        min-width: 280px;
+        max-width: 350px;
+        flex-shrink: 0;
     }
 
     .positions-header {
@@ -4606,7 +4653,8 @@ input:focus {
 }
 
 @keyframes pulse {
-    0%, 100% {
+    0%,
+    100% {
         opacity: 1;
     }
     50% {

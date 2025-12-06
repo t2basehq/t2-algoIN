@@ -2,9 +2,16 @@
  * Orders Service - Business logic for order operations
  */
 
-import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import {
+    Injectable,
+    HttpException,
+    HttpStatus,
+    Inject,
+    forwardRef,
+} from '@nestjs/common';
 import { SupabaseService } from './supabase.service.js';
 import { SwingEventsService } from './swing-events.service.js';
+import { MarketFeedWorkerService } from './market-feed-worker.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
 
@@ -67,6 +74,8 @@ export class OrdersService {
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly swingEventsService: SwingEventsService,
+        @Inject(forwardRef(() => MarketFeedWorkerService))
+        private readonly marketFeedWorkerService: MarketFeedWorkerService,
     ) {}
 
     /**
@@ -135,11 +144,34 @@ export class OrdersService {
                 .order('created_at', { ascending: false });
 
             if (error) {
-                logger.error(
-                    `Database error fetching orders: ${error.message}`,
-                );
+                const errorMessage = error.message || String(error);
+
+                // Check for HTML response (Cloudflare error, wrong URL, etc.)
+                if (
+                    errorMessage.includes('<html>') ||
+                    errorMessage.includes('500 Internal Server Error')
+                ) {
+                    logger.error(
+                        'Database error: Received HTML response (Cloudflare error)',
+                    );
+                    logger.error('This usually means:');
+                    logger.error(
+                        '1. SUPABASE_URL is incorrect or pointing to wrong endpoint',
+                    );
+                    logger.error('2. Supabase project is paused or deleted');
+                    logger.error('3. Network connectivity issue');
+                    logger.error(
+                        `Current URL: ${config.supabase.url?.substring(0, 50)}...`,
+                    );
+                    throw new HttpException(
+                        'Database connection error: Invalid Supabase URL or project unreachable. Please check SUPABASE_URL environment variable.',
+                        HttpStatus.BAD_GATEWAY,
+                    );
+                }
+
+                logger.error(`Database error fetching orders: ${errorMessage}`);
                 throw new HttpException(
-                    `Database error: ${error.message}`,
+                    `Database error: ${errorMessage}`,
                     HttpStatus.BAD_GATEWAY,
                 );
             }
@@ -159,6 +191,12 @@ export class OrdersService {
                 const price = dbOrder.price || 0;
                 const filledQuantity = dbOrder.filled_qty || 0;
                 const averagePrice = dbOrder.avg_trading_price || 0;
+
+                // Check if order is actively being compared
+                const comparingSwing =
+                    this.marketFeedWorkerService.getComparingSwing(orderId);
+                const isComparingS1 = comparingSwing === 's1';
+                const isComparingS2 = comparingSwing === 's2';
 
                 // Map database fields to order interface
                 return {
@@ -192,6 +230,9 @@ export class OrdersService {
                     is_tp2_hit: dbOrder.is_tp2_hit || false,
                     tp1_hit_at: dbOrder.tp1_hit_at || null,
                     tp2_hit_at: dbOrder.tp2_hit_at || null,
+                    // Comparison status
+                    isComparingS1,
+                    isComparingS2,
                     // Include any other fields from database
                     ...Object.keys(dbOrder).reduce((acc, key) => {
                         const mappedKeys = [
