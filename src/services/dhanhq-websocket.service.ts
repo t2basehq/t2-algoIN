@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import WebSocket from 'ws';
 import { config } from '../config/config.js';
+import { SupabaseService } from './supabase.service.js';
 import {
     SubscribeRequestDto,
     DisconnectRequestDto,
@@ -84,23 +85,17 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private connectionStatusCallbacks: Set<ConnectionStatusCallback> =
         new Set();
 
-    // Configuration - read directly from process.env as fallback
+    // Store user-specific credentials
+    private currentUserId: string | null = null;
+    private currentAccessToken: string | null = null;
+    private currentClientId: string | null = null;
+
+    // Configuration - base WebSocket settings
     private get wsConfig() {
         return {
             url: config.dhan.websocket.url,
             version: config.dhan.websocket.version,
             authType: config.dhan.websocket.authType,
-            // Read directly from process.env as fallback (in case config loaded before dotenv)
-            accessToken:
-                config.dhan.websocket.accessToken ||
-                config.dhan.accessToken ||
-                process.env.DHANHQ_ACCESS_TOKEN ||
-                '',
-            clientId:
-                config.dhan.websocket.clientId ||
-                config.dhan.clientId ||
-                process.env.DHANHQ_CLIENT_ID ||
-                '',
         };
     }
     private readonly reconnectDelay = 10000; // 10 seconds (increased to avoid rate limiting)
@@ -109,16 +104,12 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private isRateLimited = false;
     private rateLimitResetTime: number | null = null;
 
-    constructor() {
-        if (!this.wsConfig.accessToken || !this.wsConfig.clientId) {
-            this.logger.warn(
-                'DhanHQ WebSocket credentials not configured. Set DHANHQ_ACCESS_TOKEN and DHANHQ_CLIENT_ID environment variables.',
-            );
-        }
-    }
+    constructor(private readonly supabaseService: SupabaseService) {}
 
     async onModuleInit() {
         // Service initialized - logs removed for cleaner output
+        // Note: WebSocket connection is lazy - it connects when a client subscribes
+        // This prevents unnecessary connections when no one is using the service
     }
 
     async onModuleDestroy() {
@@ -126,10 +117,24 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
-     * Establish WebSocket connection to DhanHQ
+     * Establish WebSocket connection to DhanHQ using user's profile token
      */
-    async connect(): Promise<void> {
-        if (this.isConnected || this.isConnecting) {
+    async connect(userId: string): Promise<void> {
+        if (!userId) {
+            throw new Error('User ID is required to connect WebSocket. Please authenticate first.');
+        }
+
+        // If already connected for this user, return
+        if (this.isConnected && this.currentUserId === userId) {
+            return;
+        }
+
+        // If connecting for a different user, disconnect first
+        if (this.isConnected && this.currentUserId !== userId) {
+            await this.disconnect();
+        }
+
+        if (this.isConnecting) {
             return;
         }
 
@@ -151,33 +156,38 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             }
         }
 
-        // Check credentials with detailed error message
-        if (!this.wsConfig.accessToken || !this.wsConfig.clientId) {
-            const missing = [];
-            if (!this.wsConfig.accessToken) missing.push('DHANHQ_ACCESS_TOKEN');
-            if (!this.wsConfig.clientId) missing.push('DHANHQ_CLIENT_ID');
+        // Get user's profile to retrieve credentials
+        const profile = await this.supabaseService.getProfile(userId);
 
-            this.logger.error(
-                `Missing DhanHQ credentials: ${missing.join(', ')}. ` +
-                    `Access Token present: ${!!this.wsConfig.accessToken}, ` +
-                    `Client ID present: ${!!this.wsConfig.clientId}`,
-            );
+        if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
+            const missing = [];
+            if (!profile?.dhan_access_token) missing.push('access token');
+            if (!profile?.dhan_client_id) missing.push('client ID');
+
+            // Log removed
 
             throw new Error(
-                `DhanHQ credentials not configured. Missing: ${missing.join(', ')}. ` +
-                    `Please set these environment variables in your .env file.`,
+                `DhanHQ credentials not found in profile. Missing: ${missing.join(', ')}. ` +
+                    `Please set your credentials in the profile settings.`,
             );
         }
+
+        // Store credentials for this connection
+        this.currentUserId = userId;
+        this.currentAccessToken = profile.dhan_access_token;
+        this.currentClientId = profile.dhan_client_id;
 
         this.isConnecting = true;
 
         try {
-            const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.wsConfig.accessToken}&clientId=${this.wsConfig.clientId}&authType=${this.wsConfig.authType}`;
+            const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
+
+            // Logs removed
 
             this.ws = new WebSocket(wsUrl);
 
             this.ws.on('open', () => {
-                this.logger.log('✅ WebSocket connected');
+                // Logs removed
                 this.isConnected = true;
                 this.isConnecting = false;
                 this.resetReconnectAttempts();
@@ -194,6 +204,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
             this.ws.on('error', (error: Error) => {
                 const errorMessage = error.message || String(error);
+                this.isConnecting = false;
 
                 // Check for rate limiting (HTTP 429)
                 if (
@@ -204,7 +215,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
                     this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
 
-                    this.logger.error('⚠️  Rate limited - waiting 2 minutes');
+                    // Log removed
 
                     // Stop all reconnection attempts
                     this.clearReconnectTimer();
@@ -226,13 +237,14 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     return; // Don't proceed with normal error handling
                 }
 
-                this.logger.error('❌ WebSocket error:', errorMessage);
+                // Logs removed
                 this.notifyConnectionStatus('error', error);
                 // Don't reconnect on error - let the close handler handle it
             });
 
             this.ws.on('close', (code: number, reason: Buffer) => {
-                this.logger.log('🔌 WebSocket disconnected');
+                const reasonStr = reason ? reason.toString() : 'No reason provided';
+                // Log removed
                 this.isConnected = false;
                 this.isConnecting = false;
                 this.stopPingPong();
@@ -241,13 +253,14 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 // Handle code 1006 (Abnormal Closure) - usually auth failure
                 if (code === 1006) {
                     this.reconnectAttempts++;
+                    // Logs removed
                     if (this.reconnectAttempts >= 3) {
-                        this.logger.error('❌ Authentication failed - stopping reconnection');
+                        // Logs removed
                         this.clearReconnectTimer();
                         this.notifyConnectionStatus(
                             'error',
                             new Error(
-                                'Authentication failed - connection rejected by server after 3 attempts',
+                                'Authentication failed - connection rejected by server after 3 attempts. Please verify your credentials.',
                             ),
                         );
                         return;
@@ -279,6 +292,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      * Disconnect WebSocket connection
      */
     async disconnect(): Promise<void> {
+        // Clear stored credentials on disconnect
+        this.currentUserId = null;
+        this.currentAccessToken = null;
+        this.currentClientId = null;
+
         if (this.ws) {
             try {
                 // Send disconnect request
@@ -332,18 +350,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             // Track subscribed instruments
             batch.forEach((inst) => {
                 const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
+                const isNew = !this.subscribedInstruments.has(key);
                 this.subscribedInstruments.add(key);
-                this.logger.log(
-                    `🔔 Subscribing to: ${inst.ExchangeSegment}:${inst.SecurityId}`,
-                );
+                
+                // Logs removed
             });
 
             this.send(JSON.stringify(subscribeRequest));
         }
 
-        this.logger.log(
-            `✅ Subscribed to ${this.subscribedInstruments.size} instrument(s)`,
-        );
+        // Logs removed
     }
 
     /**
@@ -401,7 +417,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      */
     private handleMessage(data: WebSocket.Data): void {
         if (!Buffer.isBuffer(data)) {
-            this.logger.warn('⚠️  Message too short or not a buffer');
+            // Log removed
             return;
         }
 
@@ -500,10 +516,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             lastTradeTime,
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${tickerData.exchangeSegment}:${tickerData.securityId}] LTP: ₹${tickerData.lastTradedPrice}`,
-        );
+        // Log removed
 
         this.notifyMarketData(tickerData);
     }
@@ -542,10 +555,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             dayLow: parseFloat(dayLow.toFixed(2)),
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${quoteData.exchangeSegment}:${quoteData.securityId}] LTP: ₹${quoteData.lastTradedPrice}`,
-        );
+        // Log removed
 
         this.notifyMarketData(quoteData);
     }
@@ -606,10 +616,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             marketDepth,
         };
 
-        // Log LTP only
-        this.logger.log(
-            `💹 [${fullData.exchangeSegment}:${fullData.securityId}] LTP: ₹${fullData.lastTradedPrice.toFixed(2)}`,
-        );
+        // Log removed
 
         this.notifyMarketData(fullData);
     }
@@ -630,6 +637,8 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             prevOI,
         };
 
+        // Log removed
+
         this.notifyMarketData(prevCloseData);
     }
 
@@ -646,6 +655,8 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             securityId: header.securityId,
             openInterest,
         };
+
+        // Log removed
 
         this.notifyMarketData(oiData);
     }
@@ -696,7 +707,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             try {
                 callback(status, error);
             } catch (err) {
-                this.logger.error('Error in connection status callback:', err);
+                // Log removed
             }
         });
     }
@@ -740,9 +751,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         // Reconnection in progress
 
         this.reconnectTimer = setTimeout(() => {
-            this.connect().catch(() => {
-                // Silent error handling
-            });
+            if (this.currentUserId) {
+                this.connect(this.currentUserId).catch(() => {
+                    // Silent error handling
+                });
+            }
         }, delay);
     }
 

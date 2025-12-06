@@ -62,6 +62,15 @@ export class SearchInstrumentsRequestDto {
     @IsOptional()
     @IsString()
     symbolname?: string;
+
+    @ApiProperty({
+        description: 'Display name to search for (case-insensitive partial match)',
+        example: 'Crude Oil',
+        required: false,
+    })
+    @IsOptional()
+    @IsString()
+    displayname?: string;
 }
 
 /**
@@ -114,6 +123,7 @@ export class SearchInstrumentsResponseDto {
         securityId?: string;
         tradingSymbol?: string;
         symbolname?: string;
+        displayname?: string;
     };
 
     @ApiProperty({ description: 'Response timestamp', example: '2025-12-02T08:00:00.000Z' })

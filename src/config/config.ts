@@ -38,15 +38,22 @@ export const config = {
     },
 
     // DhanHQ API configuration - uses getters to read at runtime
+    // NOTE: accessToken and clientId are now retrieved from user profiles, not environment variables
     dhan: {
         get baseUrl() {
             return getEnv('DHANHQ_API_BASE_URL') || 'https://api.dhan.co';
         },
+        // DEPRECATED: Access tokens are now retrieved from user profiles
+        // Kept for backward compatibility but will return empty string
         get accessToken() {
-            return getEnv('DHANHQ_ACCESS_TOKEN') || '';
+            // Return empty - tokens are now user-specific from profile table
+            return '';
         },
+        // DEPRECATED: Client IDs are now retrieved from user profiles
+        // Kept for backward compatibility but will return empty string
         get clientId() {
-            return getEnv('DHANHQ_CLIENT_ID') || '';
+            // Return empty - client IDs are now user-specific from profile table
+            return '';
         },
         websocket: {
             get url() {
@@ -62,11 +69,15 @@ export const config = {
                 const authType = getEnv('DHANHQ_WEBSOCKET_AUTH_TYPE');
                 return authType ? String(authType) : '2';
             },
+            // DEPRECATED: Access tokens are now retrieved from user profiles
             get accessToken() {
-                return getEnv('DHANHQ_ACCESS_TOKEN') || '';
+                // Return empty - tokens are now user-specific from profile table
+                return '';
             },
+            // DEPRECATED: Client IDs are now retrieved from user profiles
             get clientId() {
-                return getEnv('DHANHQ_CLIENT_ID') || '';
+                // Return empty - client IDs are now user-specific from profile table
+                return '';
             },
         },
     },
@@ -87,10 +98,21 @@ export const config = {
     // Supabase configuration
     supabase: {
         get url() {
-            return getEnv('SUPABASE_URL');
+            // Try SUPABASE_URL first, then fallback to NEXT_PUBLIC_SUPABASE_URL
+            // This allows using either backend or frontend env var names
+            return (
+                getEnv('SUPABASE_URL') ||
+                getEnv('NEXT_PUBLIC_SUPABASE_URL') ||
+                ''
+            );
         },
         get anonKey() {
-            return getEnv('SUPABASE_ANON_KEY');
+            // Try SUPABASE_ANON_KEY first, then fallback to NEXT_PUBLIC_SUPABASE_ANON_KEY
+            return (
+                getEnv('SUPABASE_ANON_KEY') ||
+                getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
+                ''
+            );
         },
         get serviceRoleKey() {
             return getEnv('SUPABASE_SERVICE_ROLE_KEY');

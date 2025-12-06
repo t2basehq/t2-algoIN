@@ -2,7 +2,7 @@
  * Market Service - Business logic for market operations
  */
 
-import { Injectable, Optional, Inject, HttpException, HttpStatus } from '@nestjs/common';
+import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { config } from '../config/config.js';
 import { SupabaseService } from './supabase.service.js';
 import { logger } from '../utils/logger.js';
@@ -17,8 +17,7 @@ export class MarketService {
   private lastLoggedStatus: boolean | null = null;
 
   constructor(
-    @Optional() @Inject(SupabaseService)
-    private readonly supabaseService?: SupabaseService,
+    private readonly supabaseService: SupabaseService,
   ) {}
 
   /**
@@ -145,29 +144,42 @@ export class MarketService {
   }
 
   /**
-   * Search and filter instruments from DhanHQ
+   * Search and filter instruments from DhanHQ using user's profile token
    */
   async searchInstruments(
+    userId: string,
     exchangeSegment: string,
     filters: SearchInstrumentsRequestDto,
   ): Promise<InstrumentDataDto[]> {
-    if (!config.dhan.accessToken) {
+    if (!userId) {
       throw new HttpException(
-        'DhanHQ access token not configured. Please set DHANHQ_ACCESS_TOKEN environment variable.',
-        HttpStatus.SERVICE_UNAVAILABLE,
+        'User ID is required to fetch instruments.',
+        HttpStatus.UNAUTHORIZED,
       );
     }
 
+    // Get user's profile to retrieve access token
+    const profile = await this.supabaseService.getProfile(userId);
+
+    if (!profile || !profile.dhan_access_token) {
+      throw new HttpException(
+        'DhanHQ access token not found. Please set your credentials in the profile settings.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const accessToken = profile.dhan_access_token;
+
     try {
       const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
-      logger.info(`Fetching instruments from DhanHQ: ${apiUrl}`);
+      logger.info(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
 
       const response = await fetch(apiUrl, {
         method: 'GET',
         headers: {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
-          'access-token': config.dhan.accessToken,
+          'access-token': accessToken,
         },
       });
 
@@ -246,10 +258,11 @@ export class MarketService {
       if (filters.instrument) {
         const instrumentKeyLower = filters.instrument.toLowerCase();
         filteredInstruments = filteredInstruments.filter((inst) => {
-          // Search across multiple fields: tradingSymbol, symbol, name, and other common fields
+          // Search across multiple fields: tradingSymbol, symbol, name, displayname, and other common fields
           const tradingSymbol = inst.tradingSymbol?.toLowerCase() || '';
           const symbol = inst.symbol?.toLowerCase() || '';
           const name = inst.name?.toLowerCase() || '';
+          const displayName = (inst as any).displayname?.toLowerCase() || '';
           const instrumentName = (inst as any).instrumentname?.toLowerCase() || '';
           const instrumentType = (inst as any).instrumenttype?.toLowerCase() || '';
           
@@ -257,6 +270,7 @@ export class MarketService {
             tradingSymbol.includes(instrumentKeyLower) ||
             symbol.includes(instrumentKeyLower) ||
             name.includes(instrumentKeyLower) ||
+            displayName.includes(instrumentKeyLower) ||
             instrumentName.includes(instrumentKeyLower) ||
             instrumentType.includes(instrumentKeyLower)
           );
@@ -297,6 +311,15 @@ export class MarketService {
           // Exact match on symbolname field only (case-insensitive)
           const symbolname = (inst as any).symbolname?.toLowerCase() || '';
           return symbolname === symbolnameLower;
+        });
+      }
+
+      if (filters.displayname) {
+        const displaynameLower = filters.displayname.toLowerCase();
+        filteredInstruments = filteredInstruments.filter((inst) => {
+          // Case-insensitive partial match on displayname field
+          const displayname = (inst as any).displayname?.toLowerCase() || '';
+          return displayname.includes(displaynameLower);
         });
       }
 

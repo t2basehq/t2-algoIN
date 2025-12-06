@@ -41,9 +41,7 @@ if (result.error) {
     console.warn('Warning: Could not load .env file:', result.error.message);
 } else {
     console.log(`✅ Loaded .env from: ${envPath}`);
-    console.log(
-        `   DHANHQ_ACCESS_TOKEN: ${process.env.DHANHQ_ACCESS_TOKEN ? 'Found' : 'Not found'}`,
-    );
+    // Note: DHANHQ_ACCESS_TOKEN is no longer used - tokens are now user-specific from profile table
 }
 
 import { NestFactory } from '@nestjs/core';
@@ -63,15 +61,45 @@ async function bootstrap() {
     // Trust proxy (important for rate limiting behind reverse proxy)
     app.set('trust proxy', 1);
 
+    // Get Supabase URL for CSP (allow both frontend and backend env var names)
+    const supabaseUrl =
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        '';
+    
+    // Extract domain from Supabase URL if available
+    let supabaseDomain = '';
+    if (supabaseUrl) {
+        try {
+            const url = new URL(supabaseUrl);
+            supabaseDomain = url.origin;
+        } catch (e) {
+            // If URL parsing fails, use the full URL
+            supabaseDomain = supabaseUrl;
+        }
+    }
+
+    // Build connectSrc array - allow Supabase and self
+    const connectSrc = ["'self'"];
+    if (supabaseDomain) {
+        connectSrc.push(supabaseDomain);
+    } else {
+        // Fallback: allow all HTTPS connections if Supabase URL not configured
+        // This is safer than blocking everything
+        connectSrc.push('https:');
+    }
+
     // Security middleware
     app.use(
         helmet({
             contentSecurityPolicy: {
                 directives: {
                     defaultSrc: ["'self'"],
+                    connectSrc: connectSrc, // Allow connections to Supabase
                     styleSrc: ["'self'", "'unsafe-inline'"],
                     scriptSrc: ["'self'", "'unsafe-inline'"],
                     imgSrc: ["'self'", 'data:', 'https:'],
+                    fontSrc: ["'self'", 'data:', 'https:'],
                 },
             },
             crossOriginEmbedderPolicy: false,
@@ -144,9 +172,21 @@ async function bootstrap() {
 
     // Handle system requests silently (before static assets)
     app.use((req, res, next) => {
-        // Silently return 404 for common system requests (Chrome DevTools, favicon, etc.)
-        if (req.url.startsWith('/.well-known') || req.url === '/favicon.ico') {
-            return res.status(404).end();
+        // Silently return 204 (No Content) for common browser/system requests
+        // This prevents 404 errors in console for requests browsers make automatically
+        const systemRequests = [
+            '/favicon.ico',
+            '/apple-touch-icon.png',
+            '/apple-touch-icon-precomposed.png',
+            '/robots.txt',
+            '/sitemap.xml',
+        ];
+        
+        if (
+            req.url.startsWith('/.well-known') ||
+            systemRequests.includes(req.url)
+        ) {
+            return res.status(204).end(); // 204 No Content - silent success
         }
         next();
     });
@@ -226,16 +266,14 @@ async function bootstrap() {
 
     // Debug: Check environment variables directly
     logger.info(
-        `   Env DHANHQ_ACCESS_TOKEN: ${process.env.DHANHQ_ACCESS_TOKEN ? '✅ Found' : '❌ Not found'}`,
+        `   Env DHANHQ_ACCESS_TOKEN: ⚠️  Deprecated (tokens now from user profiles)`,
     );
     logger.info(
-        `   Config accessToken length: ${config.dhan.accessToken?.length || 0}`,
+        `   Config accessToken: ⚠️  Deprecated (tokens now from user profiles)`,
     );
 
-    const hasToken =
-        config.dhan.accessToken && config.dhan.accessToken.length > 0;
     logger.info(
-        `   DhanHQ API: ${hasToken ? '✅ Configured' : '❌ Not configured (set DHANHQ_ACCESS_TOKEN)'}`,
+        `   DhanHQ API: ✅ Using user-specific tokens from profile table`,
     );
     logger.info(`   DhanHQ Base URL: ${config.dhan.baseUrl}`);
     logger.info(

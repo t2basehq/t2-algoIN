@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { useAuth } from '../contexts/AuthContext';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update portfolio every 30 seconds
@@ -44,6 +46,7 @@ interface PortfolioData {
 
 export function usePortfolioData() {
     const { isKilled } = useKillSwitch();
+    const { session } = useAuth();
     const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -66,6 +69,13 @@ export function usePortfolioData() {
                 return null;
             }
 
+            // Check if user is authenticated
+            if (!session?.access_token) {
+                setError('Not authenticated. Please sign in.');
+                setIsLoading(false);
+                return null;
+            }
+
             try {
                 if (showLoading) {
                     setIsLoading(true);
@@ -80,6 +90,7 @@ export function usePortfolioData() {
                     const fetchOptions: RequestInit = {
                         signal: controller.signal,
                         headers: {
+                            'Authorization': `Bearer ${session.access_token}`,
                             'Cache-Control': 'no-cache',
                             'Content-Type': 'application/json',
                         },
@@ -90,26 +101,66 @@ export function usePortfolioData() {
                     clearTimeout(timeoutId);
 
                     if (!response.ok) {
-                        const errorText = await response.text();
+                        let errorText: string = '';
+                        let errorData: any = null;
                         let errorMessage = `HTTP ${response.status}`;
+                        
                         try {
-                            const errorData = JSON.parse(errorText);
-                            errorMessage =
-                                errorData.message ||
-                                errorData.error ||
-                                errorMessage;
-                        } catch {
-                            errorMessage = errorText || errorMessage;
+                            // Clone the response to read it multiple times if needed
+                            const responseClone = response.clone();
+                            errorText = await responseClone.text();
+                            console.log('[usePortfolioData] Error response status:', response.status);
+                            console.log('[usePortfolioData] Error response text:', errorText);
+                            
+                            try {
+                                errorData = JSON.parse(errorText);
+                                console.log('[usePortfolioData] Parsed error data:', errorData);
+                                
+                                errorMessage =
+                                    errorData.error?.message ||
+                                    errorData.message ||
+                                    (typeof errorData.error === 'string' ? errorData.error : null) ||
+                                    errorMessage;
+                                
+                                // Check if error response contains a notification
+                                console.log('[usePortfolioData] Checking for notification in error response...');
+                                const notification = extractAndDispatchNotification(errorData, 'portfolio-api');
+                                if (notification) {
+                                    console.log('[usePortfolioData] ✅ Notification extracted and dispatched');
+                                } else {
+                                    console.log('[usePortfolioData] No notification found in error response');
+                                }
+                            } catch (parseError) {
+                                console.error('[usePortfolioData] Failed to parse error JSON:', parseError);
+                                console.error('[usePortfolioData] Error text that failed to parse:', errorText);
+                                errorMessage = errorText || errorMessage;
+                            }
+                        } catch (textError) {
+                            console.error('[usePortfolioData] Failed to read error response:', textError);
                         }
+                        
                         throw new Error(errorMessage);
                     }
 
-                    // Backend returns: { success: true, data: PortfolioData, timestamp: string }
+                    // Backend returns: { success: true, data: PortfolioData, timestamp: string, notification?: any }
                     const responseData = (await response.json()) as {
                         success: boolean;
                         data: PortfolioData;
                         timestamp: string;
+                        notification?: any;
                     };
+
+                    console.log('[usePortfolioData] Success response received:', {
+                        success: responseData.success,
+                        hasData: !!responseData.data,
+                        hasNotification: !!responseData.notification,
+                    });
+
+                    // Check for notification in successful response
+                    const notification = extractAndDispatchNotification(responseData, 'portfolio-api');
+                    if (notification) {
+                        console.log('[usePortfolioData] ✅ Notification extracted from success response');
+                    }
 
                     if (!responseData.success || !responseData.data) {
                         throw new Error(
@@ -127,15 +178,25 @@ export function usePortfolioData() {
                 }
             } catch (error: any) {
                 if (error.name !== 'AbortError') {
-                    const errorMessage =
-                        error.message || 'Failed to fetch portfolio positions';
+                    let errorMessage = error.message || 'Failed to fetch portfolio positions';
+                    
+                    // Provide more helpful error messages
+                    if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
+                        errorMessage = 'Cannot connect to backend API. Please ensure the server is running on http://localhost:3000';
+                    } else if (error.message?.includes('HTTP 404')) {
+                        errorMessage = 'API endpoint not found. Please check if the backend server is running.';
+                    } else if (error.message?.includes('HTTP 500')) {
+                        errorMessage = 'Server error. Please check the backend logs.';
+                    }
+                    
+                    console.error('[usePortfolioData] fetchPortfolio error:', errorMessage, error);
                     setError(errorMessage);
                     setIsLoading(false);
                 }
                 return null;
             }
         },
-        [isMounted, isKilled],
+        [isMounted, isKilled, session?.access_token],
     );
 
     useEffect(() => {
@@ -149,40 +210,46 @@ export function usePortfolioData() {
             return;
         }
 
-        // Initial load
-        fetchPortfolio(true).catch(() => {
-            // Silently handle errors - error state is already set in fetchPortfolio
-        });
+        // Only fetch if user is authenticated
+        if (session?.access_token) {
+            // Initial load
+            fetchPortfolio(true).catch(() => {
+                // Silently handle errors - error state is already set in fetchPortfolio
+            });
 
-        // Set up interval
-        const interval = setInterval(() => {
-            if (!isKilled) {
-                fetchPortfolio(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        }, UPDATE_INTERVAL);
+            // Set up interval
+            const interval = setInterval(() => {
+                if (!isKilled && session?.access_token) {
+                    fetchPortfolio(false).catch(() => {
+                        // Silently handle errors
+                    });
+                }
+            }, UPDATE_INTERVAL);
 
-        // Handle visibility change
-        const handleVisibilityChange = () => {
-            if (!document.hidden && !isKilled) {
-                fetchPortfolio(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        };
+            // Handle visibility change
+            const handleVisibilityChange = () => {
+                if (!document.hidden && !isKilled && session?.access_token) {
+                    fetchPortfolio(false).catch(() => {
+                        // Silently handle errors
+                    });
+                }
+            };
 
-        document.addEventListener('visibilitychange', handleVisibilityChange);
+            document.addEventListener('visibilitychange', handleVisibilityChange);
 
-        return () => {
-            clearInterval(interval);
-            document.removeEventListener(
-                'visibilitychange',
-                handleVisibilityChange,
-            );
-        };
+            return () => {
+                clearInterval(interval);
+                document.removeEventListener(
+                    'visibilitychange',
+                    handleVisibilityChange,
+                );
+            };
+        } else {
+            // User not authenticated - set loading to false
+            setIsLoading(false);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMounted, isKilled]);
+    }, [isMounted, isKilled, session?.access_token]);
 
     const formatCurrency = (value: number): string => {
         return new Intl.NumberFormat('en-IN', {

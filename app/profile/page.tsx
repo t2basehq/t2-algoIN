@@ -10,6 +10,7 @@ import PageLayout from '../components/PageLayout';
 import DhanAPIKeys from '../components/DhanAPIKeys';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ProtectedRoute from '../components/ProtectedRoute';
+import ConnectionBanner from '../components/ConnectionBanner';
 
 function ProfilePageContent() {
     const { connectionStatus } = useMarketData();
@@ -116,6 +117,7 @@ function ProfilePageContent() {
 
     return (
         <>
+            <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
             <PageLayout>
                 <div
@@ -129,34 +131,6 @@ function ProfilePageContent() {
                                 <p className="profile-subtitle">
                                     Manage your DhanHQ API credentials
                                 </p>
-                            </div>
-
-                            {/* User Info Card */}
-                            <div className="profile-card">
-                                <div className="profile-card-header">
-                                    <h2>Account Information</h2>
-                                </div>
-                                <div className="profile-card-content">
-                                    <div className="profile-info-item">
-                                        <label>Email</label>
-                                        <div className="profile-info-value">
-                                            {user?.email ||
-                                                user?.user_metadata?.email ||
-                                                user?.identities?.[0]
-                                                    ?.identity_data?.email ||
-                                                'Not available'}
-                                        </div>
-                                    </div>
-                                    <div className="profile-info-item">
-                                        <label>Name</label>
-                                        <div className="profile-info-value">
-                                            {user?.user_metadata?.full_name ||
-                                                user?.user_metadata?.name ||
-                                                user?.email?.split('@')[0] ||
-                                                'User'}
-                                        </div>
-                                    </div>
-                                </div>
                             </div>
 
                             {/* DhanHQ API Keys Section */}

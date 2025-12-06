@@ -1,17 +1,22 @@
 /**
- * Hook for fetching DhanHQ profile data from /v2/profile endpoint
- * Uses backend proxy to avoid CORS issues
+ * Hook for fetching DhanHQ profile data from backend API
+ * Calls: GET /api/v1/profile/dhan-profile
+ * Backend proxies request to Dhan API: https://api.dhan.co/v2/profile
+ * Returns: expiry, status, and other profile data from Dhan API
  */
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useDhanCredentials } from './useDhanCredentials';
+import { extractAndDispatchNotification } from '../lib/api-utils';
 
 interface DhanProfileData {
   applicationName?: string;
   accessToken?: string;
   timeToExpiry?: string;
-  status?: 'Active' | 'Inactive' | 'Expired';
+  expires_in?: string;
+  expiry?: string;
+  status?: 'Active' | 'Inactive' | 'Expired' | 'active' | 'inactive' | 'expired';
   [key: string]: any;
 }
 
@@ -51,46 +56,143 @@ export function useDhanProfile(): UseDhanProfileReturn {
       setIsLoading(true);
       setError(null);
 
+      // Add timeout to prevent hanging
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+
       const response = await fetch(`${API_BASE}/dhan-profile`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
         },
+        signal: controller.signal,
       });
+
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         if (response.status === 401) {
-          throw new Error('Unauthorized. Please sign in again.');
+          setError('Unauthorized. Please sign in again.');
+          setIsLoading(false);
+          return;
         }
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || `HTTP ${response.status}`);
+        
+        // Try to extract error message and notification from error response
+        let errorText: string = '';
+        let errorData: any = null;
+        let errorMessage = `HTTP ${response.status}`;
+        
+        try {
+          // Clone the response to read it multiple times if needed
+          const responseClone = response.clone();
+          errorText = await responseClone.text();
+          
+          try {
+            errorData = JSON.parse(errorText);
+            
+            // Extract error message from various possible locations
+            errorMessage =
+              errorData.error?.message ||
+              errorData.message ||
+              (typeof errorData.error === 'string' ? errorData.error : null) ||
+              errorMessage;
+            
+            // Check if error response contains a notification
+            extractAndDispatchNotification(errorData, 'dhan-profile-api');
+          } catch (parseError) {
+            // If JSON parsing fails, use the text as error message
+            errorMessage = errorText || errorMessage;
+          }
+        } catch (textError) {
+          // If reading response fails, use default error message
+          errorMessage = `HTTP ${response.status}`;
+        }
+        
+        // Set error state instead of throwing to prevent console errors
+        setError(errorMessage);
+        setIsLoading(false);
+        return;
       }
 
-      const result = await response.json();
+      const result = await response.json() as { data?: any; notification?: any };
+      
+      // Check for notification in successful response
+      extractAndDispatchNotification(result, 'dhan-profile-api');
+      
       const data = result.data || {};
       
       // Transform the API response to match our UI structure
+      // Extract expiry information - could be in various formats
+      let timeToExpiry = data.timeToExpiry || data.expires_in || data.expiry || data.time_to_expiry;
+      
+      // If expiry is in seconds, convert to readable format
+      if (timeToExpiry && typeof timeToExpiry === 'number') {
+        const hours = Math.floor(timeToExpiry / 3600);
+        const minutes = Math.floor((timeToExpiry % 3600) / 60);
+        timeToExpiry = `${hours} Hours, ${minutes} Minutes`;
+      } else if (timeToExpiry && typeof timeToExpiry === 'string' && /^\d+$/.test(timeToExpiry)) {
+        const seconds = parseInt(timeToExpiry, 10);
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        timeToExpiry = `${hours} Hours, ${minutes} Minutes`;
+      }
+      
+      // Normalize status - check various possible status fields
+      let status: 'Active' | 'Inactive' | 'Expired' = 'Inactive';
+      const statusValue = data.status || data.token_status || data.active;
+      if (statusValue) {
+        const statusLower = String(statusValue).toLowerCase();
+        if (statusLower === 'active' || statusLower === 'true') {
+          status = 'Active';
+        } else if (statusLower === 'expired' || statusLower === 'false') {
+          status = 'Expired';
+        } else {
+          status = 'Inactive';
+        }
+      }
+      
+      // Store all data from the API response
       const transformedData: DhanProfileData = {
-        applicationName: data.applicationName || data.app_name || 'Day40',
-        accessToken: data.accessToken || data.access_token || credentials.dhan_access_token,
-        timeToExpiry: data.timeToExpiry || data.expires_in || '22 Hours, 40 Minutes',
-        status: data.status === 'active' || data.status === 'Active' ? 'Active' : 'Inactive',
+        timeToExpiry: timeToExpiry || 'N/A',
+        expires_in: data.expires_in,
+        expiry: data.expiry,
+        status: status,
+        // Include all other fields from the API response
         ...data,
       };
 
       setProfileData(transformedData);
+      setError(null); // Clear any previous errors on success
     } catch (err: any) {
+      // Only handle unexpected errors here (network errors, etc.)
+      // HTTP errors are already handled above
+      if (err.name === 'AbortError') {
+        setError('Request timeout. Please check your connection.');
+        console.error('[useDhanProfile] Request timeout');
+        // Set default data if API fails but we have credentials
+        if (credentials?.dhan_access_token) {
+          setProfileData({
+            timeToExpiry: 'N/A',
+            status: 'Active',
+          });
+        }
+        setIsLoading(false);
+        return;
+      }
+      
       const errorMessage = err.message || 'Failed to fetch DhanHQ profile';
       setError(errorMessage);
-      console.error('Error fetching Dhan profile:', err);
+      
+      // Only log unexpected errors, not HTTP errors which are already handled
+      if (!err.message?.includes('HTTP')) {
+        console.error('[useDhanProfile] Unexpected error:', err);
+      }
       
       // Set default data if API fails but we have credentials
       if (credentials?.dhan_access_token) {
         setProfileData({
-          applicationName: 'Day40',
-          accessToken: credentials.dhan_access_token,
-          timeToExpiry: '22 Hours, 40 Minutes',
+          timeToExpiry: 'N/A',
           status: 'Active',
         });
       }

@@ -50,3 +50,16 @@ export interface Profile {
   updated_at?: string;
 }
 
+export interface Notification {
+  id?: string;
+  user_id: string;
+  message: string;
+  type: 'info' | 'success' | 'warning' | 'error';
+  title?: string;
+  is_read?: boolean;
+  read_at?: string;
+  metadata?: Record<string, any>;
+  created_at?: string;
+  updated_at?: string;
+}
+

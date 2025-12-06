@@ -13,6 +13,7 @@ import PortfolioCard from './components/PortfolioCard';
 import ActivityCard from './components/ActivityCard';
 import ConfirmationDialog from './components/ConfirmationDialog';
 import ProtectedRoute from './components/ProtectedRoute';
+import ConnectionBanner from './components/ConnectionBanner';
 
 function HomeContent() {
     const [isMounted, setIsMounted] = useState(false);
@@ -53,6 +54,26 @@ function HomeContent() {
 
     useEffect(() => {
         setIsMounted(true);
+        
+        // Clean up auth-related query parameters from URL to prevent refresh loops
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            const hasAuthParams = url.searchParams.has('code') || 
+                                 url.searchParams.has('error') || 
+                                 url.searchParams.has('error_description');
+            
+            // If we have auth-related query parameters, clean them up
+            if (hasAuthParams) {
+                url.searchParams.delete('code');
+                url.searchParams.delete('error');
+                url.searchParams.delete('error_description');
+                
+                // Only update if URL actually changed
+                if (url.search !== window.location.search) {
+                    window.history.replaceState({}, '', url.pathname);
+                }
+            }
+        }
     }, []);
 
     const marketHours = marketStatus
@@ -89,6 +110,7 @@ function HomeContent() {
 
     return (
         <>
+            <ConnectionBanner />
             <Header connectionStatus={connectionStatus} />
             <PageLayout>
                 <div
