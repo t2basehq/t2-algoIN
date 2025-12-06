@@ -93,8 +93,18 @@ export class MarketService {
 
   /**
    * Check if market is currently open
+   * Market is only open Monday to Friday (weekdays) during market hours
    */
   isMarketOpen(date: Date): boolean {
+    // Check if it's a weekday (Monday = 1, Friday = 5)
+    const dayOfWeek = date.getDay();
+    const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+    
+    if (!isWeekday) {
+      return false; // Market is closed on weekends
+    }
+
+    // Check if current time is within market hours
     const hours = date.getHours();
     const minutes = date.getMinutes();
     const time = hours * 60 + minutes;

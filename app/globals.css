@@ -502,12 +502,20 @@ header::before {
 .trade-content,
 .profile-content,
 .notifications-content {
-    padding: 20px 20px 40px 20px;
+    padding: 0;
+    max-width: 100%;
+    margin: 0;
+    width: 100%;
+}
+
+.profile-content {
+    max-width: 100%;
+    padding: 0;
 }
 
 .profile-content,
 .notifications-content {
-    text-align: center;
+    text-align: left;
 }
 
 .trade-content h1,
@@ -528,6 +536,244 @@ header::before {
 .notifications-content p {
     font-size: 1.1rem;
     color: var(--text-secondary);
+}
+
+/* Notifications Page Styles */
+.notifications-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 2rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.notifications-header > div:first-child {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.unread-badge {
+    background: var(--primary-color);
+    color: white;
+    padding: 0.25rem 0.75rem;
+    border-radius: 12px;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.notifications-actions {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+}
+
+.btn-mark-all-read,
+.btn-refresh,
+.btn-retry {
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 500;
+    transition: all var(--transition-fast);
+}
+
+.btn-mark-all-read:hover,
+.btn-refresh:hover,
+.btn-retry:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--border-light);
+    transform: translateY(-1px);
+}
+
+.btn-mark-all-read:disabled,
+.btn-refresh:disabled,
+.btn-retry:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.btn-refresh {
+    padding: 0.5rem;
+    font-size: 1.25rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.notifications-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.notification-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 1.25rem;
+    transition: all var(--transition-base);
+    position: relative;
+}
+
+.notification-card.unread {
+    border-left: 4px solid var(--primary-color);
+    background: var(--bg-card-hover);
+}
+
+.notification-card.read {
+    opacity: 0.7;
+}
+
+.notification-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-light);
+}
+
+.notification-card.notification-info {
+    border-left-color: var(--info-color);
+}
+
+.notification-card.notification-success {
+    border-left-color: var(--success-color);
+}
+
+.notification-card.notification-warning {
+    border-left-color: var(--warning-color);
+}
+
+.notification-card.notification-error {
+    border-left-color: var(--danger-color);
+}
+
+.notification-card-content {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+}
+
+.notification-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    font-weight: bold;
+    flex-shrink: 0;
+}
+
+.notification-card.notification-info .notification-icon {
+    background: rgba(6, 182, 212, 0.2);
+    color: var(--info-color);
+}
+
+.notification-card.notification-success .notification-icon {
+    background: rgba(16, 185, 129, 0.2);
+    color: var(--success-color);
+}
+
+.notification-card.notification-warning .notification-icon {
+    background: rgba(245, 158, 11, 0.2);
+    color: var(--warning-color);
+}
+
+.notification-card.notification-error .notification-icon {
+    background: rgba(239, 68, 68, 0.2);
+    color: var(--danger-color);
+}
+
+.notification-details {
+    flex: 1;
+    min-width: 0;
+}
+
+.notification-title {
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 0.5rem;
+}
+
+.notification-message {
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+    margin-bottom: 0.75rem;
+}
+
+.notification-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-tertiary);
+}
+
+.notification-time {
+    color: var(--text-muted);
+}
+
+.notification-source {
+    color: var(--text-muted);
+}
+
+.btn-mark-read {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all var(--transition-fast);
+    flex-shrink: 0;
+    font-size: 1rem;
+}
+
+.btn-mark-read:hover {
+    background: var(--bg-elevated);
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+    transform: scale(1.1);
+}
+
+.notifications-empty,
+.notifications-error,
+.notifications-loading {
+    text-align: center;
+    padding: 3rem 1rem;
+    color: var(--text-secondary);
+}
+
+.notifications-empty p,
+.notifications-error p,
+.notifications-loading p {
+    font-size: 1.125rem;
+    margin-bottom: 0.5rem;
+}
+
+.empty-subtitle {
+    font-size: 0.9375rem;
+    color: var(--text-tertiary);
+    margin-top: 0.5rem;
+}
+
+.notifications-error {
+    color: var(--danger-color);
 }
 
 .logo-container {
@@ -3673,7 +3919,7 @@ input:focus {
    PROFILE PAGE STYLES
    ============================================ */
 
-.profile-content {
+.profile-content:not(.dhan-dashboard) {
     max-width: 800px;
     margin: 0 auto;
     padding: 2rem;
@@ -4134,7 +4380,7 @@ input:focus {
     min-height: calc(100vh - 80px);
     background: transparent;
     gap: 20px;
-    padding: 20px;
+    padding: 20px 20px 20px 20px;
     max-width: 100%;
     box-sizing: border-box;
 }
@@ -4188,19 +4434,55 @@ input:focus {
     position: relative;
     z-index: 1;
     overflow-x: hidden;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
 }
 
-/* Ensure container inside page-content-section maintains proper spacing */
-.page-content-section .container {
+/* Profile Container */
+.profile-container {
     padding: 0;
     margin: 0;
     max-width: 100%;
     width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    position: relative;
+    z-index: 1;
+    transition: all var(--transition-base);
+}
+
+/* Killswitch styles for profile container */
+.profile-container.killswitch-active {
+    opacity: 0.4;
+    filter: grayscale(0.6) brightness(0.6);
+    pointer-events: none;
+    transition:
+        opacity var(--transition-base),
+        filter var(--transition-base);
+}
+
+/* Ensure container inside page-content-section maintains proper spacing */
+.page-content-section .container,
+.page-content-section .profile-container {
+    padding: 0;
+    margin: 0;
+    max-width: 100%;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
 }
 
 /* Ensure main content inside container has proper spacing */
-.page-content-section .container main {
+.page-content-section .container main,
+.page-content-section .profile-container {
     width: 100%;
+    padding: 0;
+    margin: 0;
+    flex: 1;
 }
 
 /* Responsive adjustments */
@@ -4659,5 +4941,545 @@ input:focus {
     }
     50% {
         opacity: 0.6;
+    }
+}
+
+/* ============================================
+   DHAN DASHBOARD STYLES
+   ============================================ */
+
+.dhan-dashboard {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 2rem;
+    background: var(--bg-secondary);
+    border-radius: 0;
+    box-shadow: none;
+    min-height: calc(100vh - 120px);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Dashboard Header */
+.dhan-dashboard-header {
+    display: flex;
+    justify-content: flex-start;
+    align-items: flex-start;
+    margin-bottom: 2rem;
+    padding-bottom: 1.5rem;
+    border-bottom: 2px solid var(--border-color);
+}
+
+.dhan-header-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.dhan-logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.dhan-logo-circle {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 700;
+    color: white;
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+}
+
+.dhan-logo-text-inner {
+    font-size: 20px;
+    font-weight: 700;
+    color: white;
+    letter-spacing: 0.5px;
+}
+
+.dhan-logo-text {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dhan-visit-link {
+    font-size: 0.9rem;
+    color: var(--text-tertiary);
+    margin-left: 60px;
+}
+
+.dhan-visit-link a {
+    color: var(--primary-color);
+    text-decoration: none;
+    transition: color var(--transition-base);
+}
+
+.dhan-visit-link a:hover {
+    color: var(--primary-light);
+    text-decoration: underline;
+}
+
+/* Steps Indicator */
+.dhan-steps-indicator {
+    padding: 1rem 0;
+    margin-bottom: 1.5rem;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    border-bottom: 1px solid var(--border-color);
+}
+
+/* Tabs Container */
+.dhan-tabs-container {
+    margin-bottom: 2rem;
+}
+
+.dhan-tabs {
+    display: flex;
+    gap: 8px;
+    border-bottom: 2px solid var(--border-color);
+}
+
+.dhan-tab {
+    padding: 12px 20px;
+    background: transparent;
+    border: none;
+    border-bottom: 3px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all var(--transition-base);
+    margin-bottom: -2px;
+}
+
+.dhan-tab:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+}
+
+.dhan-tab.active {
+    color: var(--success-color);
+    border-bottom-color: var(--success-color);
+    background: rgba(16, 185, 129, 0.05);
+}
+
+/* Token Toggle Container */
+.dhan-token-toggle-container {
+    margin-bottom: 1.5rem;
+    padding: 1rem;
+    background: var(--bg-tertiary);
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.dhan-token-toggle {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    justify-content: center;
+}
+
+.dhan-toggle-label {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.dhan-toggle-switch {
+    width: 50px;
+    height: 26px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: 26px;
+    position: relative;
+    cursor: pointer;
+    transition: all var(--transition-base);
+}
+
+.dhan-toggle-switch:hover {
+    border-color: var(--success-color);
+}
+
+.dhan-toggle-switch.active {
+    background: rgba(16, 185, 129, 0.2);
+    border-color: var(--success-color);
+}
+
+.dhan-toggle-indicator {
+    width: 20px;
+    height: 20px;
+    background: var(--text-tertiary);
+    border-radius: 50%;
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    transition: all var(--transition-base);
+}
+
+.dhan-toggle-switch.active .dhan-toggle-indicator {
+    background: var(--success-color);
+    transform: translateX(24px);
+}
+
+.dhan-toggle-connector {
+    color: var(--text-tertiary);
+    font-size: 1rem;
+    margin: 0 4px;
+}
+
+/* Tokens Section */
+.dhan-tokens-section {
+    margin-bottom: 2rem;
+}
+
+.dhan-table-container {
+    overflow-x: auto;
+    background: var(--bg-card);
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.dhan-api-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+
+.dhan-api-table thead {
+    background: var(--bg-secondary);
+    border-bottom: 2px solid var(--border-color);
+}
+
+.dhan-api-table th {
+    padding: 14px 16px;
+    text-align: left;
+    color: var(--text-tertiary);
+    font-weight: 600;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.dhan-api-table tbody tr {
+    border-bottom: 1px solid var(--border-color);
+    transition: background var(--transition-fast);
+}
+
+.dhan-api-table tbody tr:hover {
+    background: var(--bg-tertiary);
+}
+
+.dhan-api-table tbody tr:last-child {
+    border-bottom: none;
+}
+
+.dhan-api-table td {
+    padding: 16px;
+    color: var(--text-secondary);
+    vertical-align: middle;
+}
+
+.dhan-app-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dhan-token-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dhan-token-text {
+    font-family: 'Monaco', 'Courier New', monospace;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    flex: 1;
+    min-width: 0;
+    word-break: break-all;
+}
+
+.dhan-copy-button {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 6px 8px;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all var(--transition-fast);
+    flex-shrink: 0;
+}
+
+.dhan-copy-button:hover {
+    background: var(--bg-tertiary);
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.dhan-expiry {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.dhan-status-badge {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-transform: capitalize;
+}
+
+.dhan-status-badge.active {
+    background: rgba(16, 185, 129, 0.15);
+    color: var(--success-color);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.dhan-status-badge.inactive,
+.dhan-status-badge.expired {
+    background: rgba(239, 68, 68, 0.15);
+    color: var(--danger-color);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.dhan-revoke-button {
+    padding: 6px 14px;
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-radius: 20px;
+    color: var(--danger-color);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.dhan-revoke-button:hover {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: var(--danger-color);
+}
+
+.dhan-no-tokens {
+    text-align: center;
+    padding: 3rem 1rem;
+    color: var(--text-tertiary);
+    font-style: italic;
+}
+
+/* Generate Section */
+.dhan-generate-section {
+    margin-bottom: 2rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.dhan-generate-toggle {
+    width: 100%;
+    padding: 1rem 1.5rem;
+    background: var(--bg-secondary);
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: background var(--transition-base);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dhan-generate-toggle:hover {
+    background: var(--bg-tertiary);
+}
+
+.dhan-generate-form {
+    padding: 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.dhan-form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.dhan-form-group label {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.dhan-required {
+    color: var(--danger-color);
+}
+
+.dhan-info-icon {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    color: var(--text-tertiary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: help;
+    margin-left: 4px;
+}
+
+.dhan-form-input {
+    padding: 10px 14px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    transition: all var(--transition-base);
+}
+
+.dhan-form-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.dhan-form-input::placeholder {
+    color: var(--text-muted);
+}
+
+.dhan-form-help {
+    font-size: 0.85rem;
+    color: var(--text-tertiary);
+    margin: 0;
+}
+
+.dhan-form-help a {
+    color: var(--primary-color);
+    text-decoration: none;
+}
+
+.dhan-form-help a:hover {
+    text-decoration: underline;
+}
+
+.dhan-generate-button {
+    padding: 12px 24px;
+    background: var(--primary-color);
+    border: none;
+    border-radius: 6px;
+    color: white;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-base);
+    align-self: flex-start;
+}
+
+.dhan-generate-button:hover:not(:disabled) {
+    background: var(--primary-dark);
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+}
+
+.dhan-generate-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Info Message */
+.dhan-info-message {
+    display: flex;
+    gap: 12px;
+    padding: 1.5rem;
+    background: rgba(6, 182, 212, 0.1);
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+
+.dhan-info-message svg {
+    color: var(--info-color);
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.dhan-info-message p {
+    margin: 0;
+}
+
+/* Tab Content */
+.dhan-tab-content {
+    padding: 2rem;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.dhan-tab-content h3 {
+    color: var(--text-primary);
+    margin-bottom: 1rem;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .dhan-dashboard {
+        padding: 1rem;
+        min-height: calc(100vh - 100px);
+    }
+
+    .dhan-dashboard-header {
+        flex-direction: column;
+    }
+
+    .dhan-tabs {
+        flex-wrap: wrap;
+    }
+
+    .dhan-tab {
+        flex: 1;
+        min-width: 120px;
+        font-size: 0.85rem;
+        padding: 10px 12px;
+    }
+
+    .dhan-api-table {
+        font-size: 0.8rem;
+    }
+
+    .dhan-api-table th,
+    .dhan-api-table td {
+        padding: 10px 8px;
+    }
+
+    .page-layout {
+        padding: 12px;
+    }
+
+    .profile-container {
+        width: 100%;
     }
 }

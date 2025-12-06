@@ -31,4 +31,3 @@ export default function ConnectionBanner() {
         </div>
     );
 }
-

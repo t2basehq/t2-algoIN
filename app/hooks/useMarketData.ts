@@ -6,9 +6,11 @@ import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
-  TIME: 1000, // Update time every second
   STATUS: 30000, // Check status every 30 seconds
 };
+// Market open/close times in IST
+const MARKET_OPEN_TIME = { hour: 9, minute: 15 };
+const MARKET_CLOSE_TIME = { hour: 15, minute: 30 };
 
 interface MarketStatus {
   exchange: string;
@@ -110,7 +112,7 @@ export function useMarketData() {
   const updateMarketTime = useCallback(async () => {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3000); // 3s timeout
+      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
       const response = await fetch(`${API_BASE}/market-time`, {
         signal: controller.signal,
@@ -130,9 +132,8 @@ export function useMarketData() {
         } catch {
           // Ignore parsing errors
         }
-        const errorMsg = `Failed to fetch market time: HTTP ${response.status}`;
-        console.error('[useMarketData]', errorMsg);
-        throw new Error(errorMsg);
+        // Silently handle errors - don't spam console
+        return;
       }
 
       const data = await response.json() as MarketTime & { notification?: any };
@@ -142,11 +143,31 @@ export function useMarketData() {
       
       setMarketTime(data);
     } catch (error: any) {
-      // Only log non-abort errors
+      // Only log non-abort errors, and only once to avoid spam
       if (error.name !== 'AbortError') {
-        console.error('[useMarketData] updateMarketTime error:', error.message || error);
+        // Silently handle - errors are expected if server is down
       }
     }
+  }, []);
+
+  // Helper to check if current time matches market open/close times
+  const shouldUpdateMarketTime = useCallback(() => {
+    const now = new Date();
+    const istTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const currentHour = istTime.getHours();
+    const currentMinute = istTime.getMinutes();
+    
+    // Check if it's market open time (9:15 AM)
+    if (currentHour === MARKET_OPEN_TIME.hour && currentMinute === MARKET_OPEN_TIME.minute) {
+      return true;
+    }
+    
+    // Check if it's market close time (3:30 PM)
+    if (currentHour === MARKET_CLOSE_TIME.hour && currentMinute === MARKET_CLOSE_TIME.minute) {
+      return true;
+    }
+    
+    return false;
   }, []);
 
   useEffect(() => {
@@ -176,11 +197,17 @@ export function useMarketData() {
         addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
       });
 
-    // Set up intervals
-    const timeInterval = setInterval(updateMarketTime, UPDATE_INTERVALS.TIME);
+    // Set up status check interval (every 30 seconds)
     const statusInterval = setInterval(checkStatus, UPDATE_INTERVALS.STATUS);
 
-    // Handle visibility change
+    // Check every minute if we need to update market time (at 9:15 AM or 3:30 PM)
+    const marketTimeCheckInterval = setInterval(() => {
+      if (shouldUpdateMarketTime()) {
+        updateMarketTime();
+      }
+    }, 60000); // Check every minute
+
+    // Handle visibility change (page refresh/focus)
     const handleVisibilityChange = () => {
       if (!document.hidden && !isKilled) {
         updateMarketTime();
@@ -191,8 +218,8 @@ export function useMarketData() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      clearInterval(timeInterval);
       clearInterval(statusInterval);
+      clearInterval(marketTimeCheckInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -434,38 +434,13 @@ export default function NotificationBar() {
         };
     }, [notifications]); // Trigger when notifications array changes
 
-    // Fetch notifications on mount and when session changes
+    // Note: NotificationBar no longer polls for database notifications
+    // Database notifications are only fetched on the /notifications page
+    // This component only shows real-time notifications from:
+    // - WebSocket events (TP1/TP2 hits)
+    // - API error responses (via api-notification events)
     useEffect(() => {
-        if (session?.access_token) {
-            console.log(
-                '[NotificationBar] Session available, fetching notifications...',
-            );
-            // Reset initial load flag for new session
-            isInitialLoadRef.current = true;
-            prevNotificationIdsRef.current = new Set();
-            // Don't reset visibility state here - let the auto-hide effect handle it
-            // This ensures notifications are shown when fetched
-
-            // Initial fetch with a small delay to ensure everything is ready
-            // Show loading state only on initial fetch
-            const initialTimeout = setTimeout(async () => {
-                await fetchNotifications(false, true); // Replace on initial fetch, show loading
-                // After fetching, ensure notifications are visible if they exist
-                // The auto-hide effect will handle the rest
-            }, 500);
-
-            // Poll for new notifications every 5 seconds (reduced frequency)
-            // Use merge mode to preserve notifications added via events
-            // Don't show loading state during polling to avoid flickering
-            const interval = setInterval(() => {
-                fetchNotifications(true, false); // Merge on polling, no loading state
-            }, 5000);
-
-            return () => {
-                clearTimeout(initialTimeout);
-                clearInterval(interval);
-            };
-        } else {
+        if (!session?.access_token) {
             console.log('[NotificationBar] No session, clearing notifications');
             // Clear notifications if session is lost
             setNotifications([]);
@@ -480,7 +455,7 @@ export default function NotificationBar() {
             prevNotificationIdsRef.current = new Set();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [session?.access_token]); // Only depend on session token, not fetchNotifications
+    }, [session?.access_token]);
 
     // Listen for API notification events (from positions API, etc.)
     useEffect(() => {
@@ -613,6 +588,142 @@ export default function NotificationBar() {
             window.removeEventListener(
                 'api-notification',
                 handleApiNotification,
+            );
+        };
+    }, [session?.access_token]);
+
+    // Listen for system-restarted event (from kill switch restart)
+    useEffect(() => {
+        if (!session?.access_token) {
+            return;
+        }
+
+        console.log(
+            '[NotificationBar] Setting up system-restarted event listener',
+        );
+
+        const handleSystemRestarted = (event: Event) => {
+            console.log(
+                '[NotificationBar] 🔔 System restarted event received:',
+                event,
+            );
+            const customEvent = event as CustomEvent;
+            const notificationData = customEvent.detail?.notification;
+            const delay = customEvent.detail?.delay || 10000;
+
+            console.log('[NotificationBar] Event detail:', customEvent.detail);
+            console.log(
+                '[NotificationBar] Notification data:',
+                notificationData,
+            );
+            console.log('[NotificationBar] Delay:', delay);
+
+            if (notificationData) {
+                console.log(
+                    '[NotificationBar] ✅ Processing system-restarted notification:',
+                    notificationData,
+                );
+
+                // Use notification ID from API or generate one
+                const notificationId =
+                    notificationData.id ||
+                    `system-restart-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+                console.log(
+                    '[NotificationBar] Notification ID:',
+                    notificationId,
+                );
+
+                // Create notification with delay from API
+                const newNotification: Notification = {
+                    id: notificationId,
+                    message:
+                        notificationData.message ||
+                        'System restarted successfully',
+                    type: notificationData.type || 'success',
+                    title: notificationData.title || 'System Restarted',
+                    timestamp:
+                        notificationData.created_at ||
+                        notificationData.timestamp ||
+                        customEvent.detail?.timestamp ||
+                        new Date().toISOString(),
+                    created_at:
+                        notificationData.created_at ||
+                        notificationData.timestamp,
+                    hasDelay: true, // System restart notifications have auto-hide delay
+                    redirectRoute: notificationData.redirectRoute || null,
+                };
+
+                // Store delay value for auto-hide
+                notificationDelayRef.current = delay;
+
+                console.log(
+                    '[NotificationBar] Created notification object:',
+                    newNotification,
+                );
+
+                // Add notification to state
+                setNotifications((prev) => {
+                    console.log(
+                        '[NotificationBar] Current notifications count:',
+                        prev.length,
+                    );
+
+                    // Check if notification already exists to avoid duplicates
+                    const exists = prev.some(
+                        (n) =>
+                            n.id === newNotification.id ||
+                            (n.message === newNotification.message &&
+                                n.title === newNotification.title),
+                    );
+
+                    if (exists) {
+                        console.log(
+                            '[NotificationBar] ⚠️ System restart notification already exists, skipping',
+                        );
+                        return prev;
+                    }
+
+                    // Add new notification at the beginning of the array
+                    console.log(
+                        '[NotificationBar] ✅ Adding system restart notification to state',
+                    );
+                    const updated = [newNotification, ...prev];
+                    console.log(
+                        '[NotificationBar] Updated notifications count:',
+                        updated.length,
+                    );
+                    return updated;
+                });
+
+                // Show the bar immediately
+                console.log('[NotificationBar] Setting visibility to true');
+                setIsVisible(true);
+                setIsAnimating(false);
+            } else {
+                console.warn(
+                    '[NotificationBar] ⚠️ System restarted event received but notification data is missing',
+                );
+                console.warn(
+                    '[NotificationBar] Event detail:',
+                    customEvent.detail,
+                );
+            }
+        };
+
+        // Listen for system-restarted event
+        console.log(
+            '[NotificationBar] Adding event listener for system-restarted',
+        );
+        window.addEventListener('system-restarted', handleSystemRestarted);
+
+        return () => {
+            console.log(
+                '[NotificationBar] Removing system-restarted event listener',
+            );
+            window.removeEventListener(
+                'system-restarted',
+                handleSystemRestarted,
             );
         };
     }, [session?.access_token]);

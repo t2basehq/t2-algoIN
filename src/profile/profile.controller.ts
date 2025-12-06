@@ -49,17 +49,17 @@ export class ProfileController {
 
     /**
      * GET /api/v1/profile/dhan-credentials
-     * Get current user's DhanHQ credentials
+     * Get current user's DhanHQ credentials (returns encrypted data)
      */
     @Get('dhan-credentials')
     @ApiOperation({
         summary: 'Get DhanHQ credentials',
         description:
-            "Retrieves the current authenticated user's DhanHQ access token and client ID from their profile.",
+            "Retrieves the current authenticated user's DhanHQ access token and client ID from their profile. Returns encrypted access token (not decrypted).",
     })
     @ApiResponse({
         status: 200,
-        description: 'DhanHQ credentials retrieved successfully',
+        description: 'DhanHQ credentials retrieved successfully (encrypted)',
     })
     @ApiResponse({
         status: 401,
@@ -75,7 +75,8 @@ export class ProfileController {
         try {
             this.logger.log(`Fetching DhanHQ credentials for user: ${userId}`);
 
-            const profile = await this.supabaseService.getProfile(userId);
+            // Get raw profile data (encrypted, not decrypted)
+            const profile = await this.supabaseService.getProfileRaw(userId);
 
             if (!profile) {
                 return {
@@ -148,8 +149,9 @@ export class ProfileController {
             }
 
             // Check if profile exists to see if client_id is already set
-            const existingProfile =
-                await this.supabaseService.getProfile(userId);
+            // Use getProfileRaw to check if client_id exists (we only need to check, not decrypt)
+            const existingProfileRaw =
+                await this.supabaseService.getProfileRaw(userId);
 
             // Prepare update data (only include provided fields)
             const updateData: {
@@ -165,7 +167,7 @@ export class ProfileController {
             // 1. It's provided in the request AND
             // 2. It doesn't already exist in the database (first time save)
             if (credentials.dhan_client_id !== undefined) {
-                if (!existingProfile?.dhan_client_id) {
+                if (!existingProfileRaw?.dhan_client_id) {
                     // First time - allow setting client_id
                     updateData.dhan_client_id = credentials.dhan_client_id;
                 } else {
@@ -179,15 +181,16 @@ export class ProfileController {
             // Validate that we have at least one field to update
             if (Object.keys(updateData).length === 0) {
                 this.logger.warn(`No fields to update for user ${userId}`);
-                // Return existing profile if nothing to update
-                if (existingProfile) {
+                // Return existing profile (raw/encrypted) if nothing to update
+                if (existingProfileRaw) {
                     return {
                         success: true,
                         data: {
                             dhan_access_token:
-                                existingProfile.dhan_access_token || undefined,
+                                existingProfileRaw.dhan_access_token ||
+                                undefined,
                             dhan_client_id:
-                                existingProfile.dhan_client_id || undefined,
+                                existingProfileRaw.dhan_client_id || undefined,
                         },
                         message: 'No changes to update',
                         timestamp: new Date().toISOString(),
@@ -218,6 +221,20 @@ export class ProfileController {
                 );
             }
 
+            // Get raw profile data (encrypted) to return in response
+            const updatedProfileRaw =
+                await this.supabaseService.getProfileRaw(userId);
+
+            if (!updatedProfileRaw) {
+                this.logger.error(
+                    `Failed to retrieve updated profile for user ${userId}`,
+                );
+                throw new HttpException(
+                    'Failed to retrieve updated DhanHQ credentials',
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                );
+            }
+
             this.logger.log(
                 `Successfully updated DhanHQ credentials for user: ${userId}`,
             );
@@ -226,8 +243,9 @@ export class ProfileController {
                 success: true,
                 data: {
                     dhan_access_token:
-                        updatedProfile.dhan_access_token || undefined,
-                    dhan_client_id: updatedProfile.dhan_client_id || undefined,
+                        updatedProfileRaw.dhan_access_token || undefined,
+                    dhan_client_id:
+                        updatedProfileRaw.dhan_client_id || undefined,
                 },
                 message: 'DhanHQ credentials updated successfully',
                 timestamp: new Date().toISOString(),

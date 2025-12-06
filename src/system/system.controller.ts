@@ -262,24 +262,39 @@ export class SystemController {
             // Reconnect DhanHQ WebSocket
             await this.dhanWebSocketService.connect(userId);
 
-            // Create notification immediately
+            // Get current time in IST format
+            const now = new Date();
+            const istTime = now.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+            });
+
+            // Create notification with time included
             const notification = await this.supabaseService.createNotification(
                 userId,
                 {
-                    message: 'System is up and running successfully',
+                    message: `System restarted successfully at ${istTime} IST. All connections have been restored.`,
                     type: 'success',
                     title: 'System Restarted',
                     metadata: {
                         source: 'system',
                         action: 'restart',
-                        timestamp: new Date().toISOString(),
+                        timestamp: now.toISOString(),
+                        istTime: istTime,
+                        restartTime: now.toISOString(),
                     },
                 },
             );
 
             if (notification) {
                 this.logger.log(
-                    `Notification created for user ${userId} after restart`,
+                    `Notification created for user ${userId} after restart at ${istTime}`,
                 );
             } else {
                 this.logger.warn(
@@ -291,11 +306,12 @@ export class SystemController {
             return {
                 success: true,
                 message: 'All connections restarted successfully',
-                timestamp: new Date().toISOString(),
+                timestamp: now.toISOString(),
                 notification: notification || null,
                 delay: 10000, // 10 seconds in milliseconds
             };
         } catch (error: any) {
+            this.logger.error('Failed to restart connections:', error);
             return {
                 success: false,
                 message: error.message || 'Failed to restart connections',

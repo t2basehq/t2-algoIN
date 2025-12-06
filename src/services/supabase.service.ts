@@ -6,1002 +6,1219 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { config } from '../config/config.js';
 import {
-  MarketStatusHistory,
-  TradingLog,
-  SystemEvent,
-  UserSettings,
-  Profile,
-  Notification,
+    MarketStatusHistory,
+    TradingLog,
+    SystemEvent,
+    UserSettings,
+    Profile,
+    Notification,
 } from '../common/types/database.types.js';
 import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 
 @Injectable()
 export class SupabaseService implements OnModuleInit {
-  private readonly logger = new Logger(SupabaseService.name);
-  private client: SupabaseClient;
-  private serviceRoleClient: SupabaseClient | null = null;
-  private isConnected = false;
+    private readonly logger = new Logger(SupabaseService.name);
+    private client: SupabaseClient;
+    private serviceRoleClient: SupabaseClient | null = null;
+    private isConnected = false;
 
-  constructor() {
-    const supabaseConfig = config.supabase;
-    const url = supabaseConfig.url?.trim() || '';
-    const anonKey = supabaseConfig.anonKey?.trim() || '';
+    constructor() {
+        const supabaseConfig = config.supabase;
+        const url = supabaseConfig.url?.trim() || '';
+        const anonKey = supabaseConfig.anonKey?.trim() || '';
 
-    if (!url || !anonKey) {
-      this.logger.warn(
-        'Supabase credentials not configured. Database features will be disabled.',
-      );
-      this.logger.warn(
-        `URL: ${url ? 'SET' : 'NOT SET'}, ANON_KEY: ${anonKey ? 'SET' : 'NOT SET'}`,
-      );
-      return;
-    }
-
-    // Validate URL format
-    if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
-      this.logger.error(
-        `Invalid Supabase URL format: ${url}. Expected: https://xxxxx.supabase.co`,
-      );
-      return;
-    }
-
-    // Normalize URL (remove trailing slashes)
-    const normalizedUrl = url.replace(/\/+$/, '');
-
-    try {
-      this.client = createClient(normalizedUrl, anonKey, {
-        auth: {
-          persistSession: false,
-        },
-      });
-      
-      // Create service role client for backend operations that need to bypass RLS
-      if (supabaseConfig.serviceRoleKey) {
-        this.serviceRoleClient = createClient(
-          normalizedUrl,
-          supabaseConfig.serviceRoleKey,
-          {
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-            },
-          },
-        );
-        this.logger.log('Supabase service role client initialized');
-      } else {
-        this.logger.warn(
-          'Supabase service role key not configured. Some backend operations may fail.',
-        );
-      }
-      
-      this.logger.log(
-        `Supabase client initialized with URL: ${normalizedUrl.substring(0, 30)}...`,
-      );
-    } catch (error) {
-      this.logger.error('Failed to initialize Supabase client', error);
-    }
-  }
-
-  async onModuleInit() {
-    if (this.client) {
-      await this.testConnection();
-    }
-  }
-
-  /**
-   * Test database connection
-   * First tests the URL directly, then tests with Supabase client
-   */
-  private async testConnection() {
-    const supabaseUrl = config.supabase.url?.trim() || '';
-    const anonKey = config.supabase.anonKey?.trim() || '';
-    
-    if (!supabaseUrl || !anonKey) {
-      this.logger.warn('Cannot test connection: URL or key not configured');
-      this.isConnected = false;
-      return;
-    }
-
-    // Step 1: Test URL directly with HTTP request
-    try {
-      const testUrl = `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/`;
-      this.logger.debug(`Testing Supabase URL: ${testUrl}`);
-      
-      // Create abort controller for timeout
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
-      
-      const response = await fetch(testUrl, {
-        method: 'GET',
-        headers: {
-          'apikey': anonKey,
-          'Authorization': `Bearer ${anonKey}`,
-          'Content-Type': 'application/json',
-        },
-        signal: controller.signal,
-      });
-      
-      clearTimeout(timeoutId);
-
-      const responseText = await response.text();
-      
-      // Check if we got HTML (Cloudflare error page)
-      if (responseText.includes('<html>') || responseText.includes('500 Internal Server Error')) {
-        this.logger.error('Supabase URL test failed: Received HTML response (Cloudflare error)');
-        this.logger.error(`URL: ${supabaseUrl}`);
-        this.logger.error('This usually means:');
-        this.logger.error('1. SUPABASE_URL is incorrect');
-        this.logger.error('2. Supabase project is paused or deleted');
-        this.logger.error('3. Network connectivity issue');
-        this.logger.error('4. The URL might be pointing to wrong endpoint');
-        this.isConnected = false;
-        return;
-      }
-
-      // If we get a response (even if it's an error JSON), the URL is correct
-      if (response.status === 200 || response.status === 401 || response.status === 404) {
-        this.logger.debug('Supabase URL is reachable');
-      } else {
-        this.logger.warn(`Supabase URL returned status ${response.status}, but URL is reachable`);
-      }
-    } catch (fetchError: any) {
-      const errorMessage = fetchError.message || String(fetchError);
-      const errorName = fetchError.name || '';
-      
-      // Check for timeout/abort
-      if (errorName === 'AbortError' || errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
-        this.logger.error('Supabase URL test failed: Connection timeout');
-        this.logger.error(`URL: ${supabaseUrl}`);
-        this.logger.error('This usually means the URL is unreachable or network is slow');
-        this.isConnected = false;
-        return;
-      }
-      
-      // Check for network errors
-      if (errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENOTFOUND')) {
-        this.logger.error('Supabase URL test failed: Network error');
-        this.logger.error(`URL: ${supabaseUrl}`);
-        this.logger.error('This usually means:');
-        this.logger.error('1. URL is incorrect or domain not found');
-        this.logger.error('2. Network connectivity issue');
-        this.isConnected = false;
-        return;
-      }
-      
-      this.logger.warn(`Supabase URL test warning: ${errorMessage}`);
-    }
-
-    // Step 2: Test with Supabase client (if URL test passed)
-    try {
-      // Try a simple query to test connection
-      // We'll try profiles table first, then fallback to system_events
-      const { error: profilesError } = await this.client.from('profiles').select('count').limit(1);
-      
-      if (profilesError) {
-        const errorMessage = profilesError.message || String(profilesError);
-        
-        // Check for HTML response (Cloudflare error, wrong URL, etc.)
-        if (errorMessage.includes('<html>') || errorMessage.includes('500 Internal Server Error')) {
-          this.logger.error('Supabase client test failed: Received HTML response');
-          this.logger.error(`URL: ${supabaseUrl}`);
-          this.isConnected = false;
-          return;
-        }
-        
-        // PGRST116/P42P01 means table doesn't exist, which is okay for first setup
-        if (profilesError.code !== 'PGRST116' && profilesError.code !== '42P01') {
-          // Try system_events as fallback
-          const { error: eventsError } = await this.client.from('system_events').select('count').limit(1);
-          if (eventsError) {
-            const eventsErrorMessage = eventsError.message || String(eventsError);
-            
-            // Check for HTML response in fallback too
-            if (eventsErrorMessage.includes('<html>') || eventsErrorMessage.includes('500 Internal Server Error')) {
-              this.logger.error('Supabase client test failed: Received HTML response');
-              this.logger.error(`URL: ${supabaseUrl}`);
-              this.isConnected = false;
-              return;
-            }
-            
-            if (eventsError.code !== 'PGRST116' && eventsError.code !== '42P01') {
-              this.logger.warn('Supabase client test failed:', eventsErrorMessage);
-              // Still mark as connected - URL is reachable, might be RLS or other issue
-              this.isConnected = true;
-              this.logger.log('Supabase URL is reachable, but query failed (may be RLS or table issue)');
-              return;
-            }
-          }
-        }
-      }
-      
-      // If we get here, connection is working (even if tables don't exist yet)
-      this.isConnected = true;
-      this.logger.log('Supabase connection established');
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      
-      // Check for HTML response in catch block too
-      if (errorMessage.includes('<html>') || errorMessage.includes('500 Internal Server Error')) {
-        this.logger.error('Supabase client test error: Received HTML response');
-        this.logger.error(`URL: ${supabaseUrl}`);
-        this.isConnected = false;
-        return;
-      }
-      
-      this.logger.warn('Supabase client test error:', errorMessage);
-      // Still mark as connected if URL test passed - let actual queries fail if there's a real issue
-      if (this.client) {
-        this.isConnected = true;
-        this.logger.log('Supabase client available (connection test had warning)');
-      }
-    }
-  }
-
-  /**
-   * Get Supabase client instance
-   */
-  getClient(): SupabaseClient | null {
-    return this.client || null;
-  }
-
-  /**
-   * Check if database is connected
-   */
-  isDatabaseConnected(): boolean {
-    // If client exists, we consider it connected
-    // The actual queries will fail if there's a real connection issue
-    return !!this.client;
-  }
-
-  /**
-   * Log market status to database
-   */
-  async logMarketStatus(status: Omit<MarketStatusHistory, 'id' | 'created_at'>) {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('market_status_history')
-        .insert([status])
-        .select()
-        .single();
-
-      if (error) {
-        this.logger.error('Failed to log market status:', (error as any).message || String(error));
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      this.logger.error('Error logging market status:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
-
-  /**
-   * Get market status history
-   */
-  async getMarketStatusHistory(limit = 100) {
-    if (!this.isDatabaseConnected()) {
-      return [];
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('market_status_history')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(limit);
-
-      if (error) {
-        this.logger.error('Failed to get market status history:', (error as any).message || String(error));
-        return [];
-      }
-
-      return data || [];
-    } catch (error) {
-      this.logger.error('Error getting market status history:', error instanceof Error ? error.message : String(error));
-      return [];
-    }
-  }
-
-  /**
-   * Log trading activity
-   */
-  async logTradingActivity(log: Omit<TradingLog, 'id' | 'created_at'>) {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('trading_logs')
-        .insert([log])
-        .select()
-        .single();
-
-      if (error) {
-        this.logger.error('Failed to log trading activity:', (error as any).message || String(error));
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      this.logger.error('Error logging trading activity:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
-
-  /**
-   * Get trading logs
-   */
-  async getTradingLogs(limit = 100) {
-    if (!this.isDatabaseConnected()) {
-      return [];
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('trading_logs')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(limit);
-
-      if (error) {
-        this.logger.error('Failed to get trading logs:', (error as any).message || String(error));
-        return [];
-      }
-
-      return data || [];
-    } catch (error) {
-      this.logger.error('Error getting trading logs:', error instanceof Error ? error.message : String(error));
-      return [];
-    }
-  }
-
-  /**
-   * Log system event
-   */
-  async logSystemEvent(event: Omit<SystemEvent, 'id' | 'created_at'>) {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('system_events')
-        .insert([event])
-        .select()
-        .single();
-
-      if (error) {
-        this.logger.error('Failed to log system event:', (error as any).message || String(error));
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      this.logger.error('Error logging system event:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
-
-  /**
-   * Get system events
-   */
-  async getSystemEvents(limit = 100, eventType?: string) {
-    if (!this.isDatabaseConnected()) {
-      return [];
-    }
-
-    try {
-      let query = this.client
-        .from('system_events')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(limit);
-
-      if (eventType) {
-        query = query.eq('event_type', eventType);
-      }
-
-      const { data, error } = await query;
-
-      if (error) {
-        this.logger.error('Failed to get system events:', (error as any).message || String(error));
-        return [];
-      }
-
-      return data || [];
-    } catch (error) {
-      this.logger.error('Error getting system events:', error instanceof Error ? error.message : String(error));
-      return [];
-    }
-  }
-
-  /**
-   * Get user setting
-   */
-  async getUserSetting(userId: string, key: string) {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('user_settings')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('setting_key', key)
-        .single();
-
-      if (error) {
-        if (error.code === 'PGRST116') {
-          // Not found, return null
-          return null;
-        }
-        this.logger.error('Failed to get user setting:', (error as any).message || String(error));
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      this.logger.error('Error getting user setting:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
-
-  /**
-   * Set user setting
-   */
-  async setUserSetting(
-    userId: string,
-    key: string,
-    value: string,
-  ): Promise<UserSettings | null> {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      // Try to update first
-      const { data: existing } = await this.client
-        .from('user_settings')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('setting_key', key)
-        .single();
-
-      if (existing) {
-        // Update existing
-        const { data, error } = await this.client
-          .from('user_settings')
-          .update({ setting_value: value, updated_at: new Date().toISOString() })
-          .eq('id', existing.id)
-          .select()
-          .single();
-
-        if (error) {
-          this.logger.error('Failed to update user setting:', (error as any).message || String(error));
-          return null;
+        if (!url || !anonKey) {
+            this.logger.warn(
+                'Supabase credentials not configured. Database features will be disabled.',
+            );
+            this.logger.warn(
+                `URL: ${url ? 'SET' : 'NOT SET'}, ANON_KEY: ${anonKey ? 'SET' : 'NOT SET'}`,
+            );
+            return;
         }
 
-        return data;
-      } else {
-        // Insert new
-        const { data, error } = await this.client
-          .from('user_settings')
-          .insert([{ user_id: userId, setting_key: key, setting_value: value }])
-          .select()
-          .single();
-
-        if (error) {
-          this.logger.error('Failed to create user setting:', (error as any).message || String(error));
-          return null;
+        // Validate URL format
+        if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
+            this.logger.error(
+                `Invalid Supabase URL format: ${url}. Expected: https://xxxxx.supabase.co`,
+            );
+            return;
         }
 
-        return data;
-      }
-    } catch (error) {
-      this.logger.error('Error setting user setting:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
+        // Normalize URL (remove trailing slashes)
+        const normalizedUrl = url.replace(/\/+$/, '');
 
-  /**
-   * Get user profile by user ID
-   * Decrypts sensitive fields (dhan_access_token) before returning
-   */
-  async getProfile(userId: string): Promise<Profile | null> {
-    if (!this.isDatabaseConnected()) {
-      return null;
-    }
-
-    try {
-      const { data, error } = await this.client
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-
-      if (error) {
-        if (error.code === 'PGRST116') {
-          // Not found, return null
-          return null;
-        }
-        this.logger.error('Failed to get profile:', (error as any).message || String(error));
-        return null;
-      }
-
-      if (!data) {
-        return null;
-      }
-
-      // Decrypt sensitive fields
-      const decryptedProfile: Profile = {
-        ...data,
-        dhan_access_token: data.dhan_access_token
-          ? await decrypt(data.dhan_access_token).catch((err) => {
-              this.logger.warn('Failed to decrypt access token, returning empty:', err);
-              return '';
-            })
-          : undefined,
-        // Client ID doesn't need encryption (less sensitive)
-        dhan_client_id: data.dhan_client_id,
-      };
-
-      return decryptedProfile;
-    } catch (error) {
-      this.logger.error('Error getting profile:', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  }
-
-  /**
-   * Create or update user profile
-   * Encrypts sensitive fields (dhan_access_token) before saving
-   */
-  async upsertProfile(
-    userId: string,
-    profileData: {
-      dhan_access_token?: string;
-      dhan_client_id?: string;
-    },
-  ): Promise<Profile | null> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return null;
-    }
-
-    try {
-      // Prepare data for database (encrypt sensitive fields)
-      const dbData: any = {
-        id: userId,
-        updated_at: new Date().toISOString(),
-      };
-
-      // Encrypt access token if provided
-      if (profileData.dhan_access_token !== undefined) {
         try {
-          if (profileData.dhan_access_token) {
-            dbData.dhan_access_token = await encrypt(profileData.dhan_access_token);
-            this.logger.debug('Access token encrypted successfully for upsert');
-          } else {
-            dbData.dhan_access_token = null;
-          }
-        } catch (encryptError) {
-          this.logger.error('Encryption error in upsert:', encryptError);
-          throw new Error('Failed to encrypt access token');
+            this.client = createClient(normalizedUrl, anonKey, {
+                auth: {
+                    persistSession: false,
+                },
+            });
+
+            // Create service role client for backend operations that need to bypass RLS
+            if (supabaseConfig.serviceRoleKey) {
+                this.serviceRoleClient = createClient(
+                    normalizedUrl,
+                    supabaseConfig.serviceRoleKey,
+                    {
+                        auth: {
+                            persistSession: false,
+                            autoRefreshToken: false,
+                        },
+                    },
+                );
+                this.logger.log('Supabase service role client initialized');
+            } else {
+                this.logger.warn(
+                    'Supabase service role key not configured. Some backend operations may fail.',
+                );
+            }
+
+            this.logger.log(
+                `Supabase client initialized with URL: ${normalizedUrl.substring(0, 30)}...`,
+            );
+        } catch (error) {
+            this.logger.error('Failed to initialize Supabase client', error);
         }
-      }
-
-      // Client ID doesn't need encryption (less sensitive)
-      if (profileData.dhan_client_id !== undefined) {
-        dbData.dhan_client_id = profileData.dhan_client_id || null;
-      }
-
-      // Set created_at if this is a new profile
-      const { data: existing, error: existingError } = await this.client
-        .from('profiles')
-        .select('id')
-        .eq('id', userId)
-        .single();
-
-      // If profile doesn't exist, set created_at
-      if (existingError && existingError.code === 'PGRST116') {
-        dbData.created_at = new Date().toISOString();
-      } else if (!existing) {
-        dbData.created_at = new Date().toISOString();
-      }
-
-      const { data, error } = await this.client
-        .from('profiles')
-        .upsert(dbData, {
-          onConflict: 'id',
-        })
-        .select()
-        .single();
-
-      if (error) {
-        this.logger.error('Failed to upsert profile:', {
-          error: (error as any).message || String(error),
-          code: (error as any).code,
-          details: (error as any).details,
-          hint: (error as any).hint,
-        });
-        return null;
-      }
-
-      if (!data) {
-        this.logger.error('Upsert succeeded but no data returned');
-        return null;
-      }
-
-      // Return decrypted profile
-      const decryptedProfile = await this.getProfile(userId);
-      if (!decryptedProfile) {
-        this.logger.error('Failed to retrieve profile after upsert');
-      }
-      return decryptedProfile;
-    } catch (error) {
-      this.logger.error('Error upserting profile:', {
-        error: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-      return null;
-    }
-  }
-
-  /**
-   * Update user profile
-   * Encrypts sensitive fields (dhan_access_token) before saving
-   */
-  async updateProfile(
-    userId: string,
-    profileData: {
-      dhan_access_token?: string;
-      dhan_client_id?: string;
-    },
-  ): Promise<Profile | null> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return null;
     }
 
-    try {
-      // First check if profile exists (without decryption for efficiency)
-      const { data: existing, error: checkError } = await this.client
-        .from('profiles')
-        .select('id')
-        .eq('id', userId)
-        .single();
+    async onModuleInit() {
+        if (this.client) {
+            await this.testConnection();
+        }
+    }
 
-      // If profile doesn't exist, create it
-      if (checkError && checkError.code === 'PGRST116') {
-        this.logger.log(`Profile not found for user ${userId}, creating new profile`);
-        return await this.upsertProfile(userId, profileData);
-      }
+    /**
+     * Test database connection
+     * First tests the URL directly, then tests with Supabase client
+     */
+    private async testConnection() {
+        const supabaseUrl = config.supabase.url?.trim() || '';
+        const anonKey = config.supabase.anonKey?.trim() || '';
 
-      if (checkError) {
-        this.logger.error('Error checking profile existence:', (checkError as any).message || String(checkError));
-        // Continue anyway - might be a different error
-      }
+        if (!supabaseUrl || !anonKey) {
+            this.logger.warn(
+                'Cannot test connection: URL or key not configured',
+            );
+            this.isConnected = false;
+            return;
+        }
 
-      // Prepare update data (encrypt sensitive fields)
-      const updateData: any = {
-        updated_at: new Date().toISOString(),
-      };
-
-      // Encrypt access token if provided
-      if (profileData.dhan_access_token !== undefined) {
+        // Step 1: Test URL directly with HTTP request
         try {
-          if (profileData.dhan_access_token) {
-            updateData.dhan_access_token = await encrypt(profileData.dhan_access_token);
-            this.logger.debug('Access token encrypted successfully');
-          } else {
-            updateData.dhan_access_token = null;
-          }
-        } catch (encryptError) {
-          this.logger.error('Encryption error:', encryptError);
-          throw new Error('Failed to encrypt access token');
+            const testUrl = `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/`;
+            this.logger.debug(`Testing Supabase URL: ${testUrl}`);
+
+            // Create abort controller for timeout
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
+
+            const response = await fetch(testUrl, {
+                method: 'GET',
+                headers: {
+                    apikey: anonKey,
+                    Authorization: `Bearer ${anonKey}`,
+                    'Content-Type': 'application/json',
+                },
+                signal: controller.signal,
+            });
+
+            clearTimeout(timeoutId);
+
+            const responseText = await response.text();
+
+            // Check if we got HTML (Cloudflare error page)
+            if (
+                responseText.includes('<html>') ||
+                responseText.includes('500 Internal Server Error')
+            ) {
+                this.logger.error(
+                    'Supabase URL test failed: Received HTML response (Cloudflare error)',
+                );
+                this.logger.error(`URL: ${supabaseUrl}`);
+                this.logger.error('This usually means:');
+                this.logger.error('1. SUPABASE_URL is incorrect');
+                this.logger.error('2. Supabase project is paused or deleted');
+                this.logger.error('3. Network connectivity issue');
+                this.logger.error(
+                    '4. The URL might be pointing to wrong endpoint',
+                );
+                this.isConnected = false;
+                return;
+            }
+
+            // If we get a response (even if it's an error JSON), the URL is correct
+            if (
+                response.status === 200 ||
+                response.status === 401 ||
+                response.status === 404
+            ) {
+                this.logger.debug('Supabase URL is reachable');
+            } else {
+                this.logger.warn(
+                    `Supabase URL returned status ${response.status}, but URL is reachable`,
+                );
+            }
+        } catch (fetchError: any) {
+            const errorMessage = fetchError.message || String(fetchError);
+            const errorName = fetchError.name || '';
+
+            // Check for timeout/abort
+            if (
+                errorName === 'AbortError' ||
+                errorMessage.includes('timeout') ||
+                errorMessage.includes('aborted')
+            ) {
+                this.logger.error(
+                    'Supabase URL test failed: Connection timeout',
+                );
+                this.logger.error(`URL: ${supabaseUrl}`);
+                this.logger.error(
+                    'This usually means the URL is unreachable or network is slow',
+                );
+                this.isConnected = false;
+                return;
+            }
+
+            // Check for network errors
+            if (
+                errorMessage.includes('ECONNREFUSED') ||
+                errorMessage.includes('ENOTFOUND')
+            ) {
+                this.logger.error('Supabase URL test failed: Network error');
+                this.logger.error(`URL: ${supabaseUrl}`);
+                this.logger.error('This usually means:');
+                this.logger.error('1. URL is incorrect or domain not found');
+                this.logger.error('2. Network connectivity issue');
+                this.isConnected = false;
+                return;
+            }
+
+            this.logger.warn(`Supabase URL test warning: ${errorMessage}`);
         }
-      }
 
-      // Client ID doesn't need encryption (less sensitive)
-      if (profileData.dhan_client_id !== undefined) {
-        updateData.dhan_client_id = profileData.dhan_client_id || null;
-      }
+        // Step 2: Test with Supabase client (if URL test passed)
+        try {
+            // Try a simple query to test connection
+            // We'll try profiles table first, then fallback to system_events
+            const { error: profilesError } = await this.client
+                .from('profiles')
+                .select('count')
+                .limit(1);
 
-      // Check if there's anything to update
-      if (Object.keys(updateData).length === 1 && updateData.updated_at) {
-        this.logger.warn('No fields to update, only updated_at');
-        // Still update to refresh timestamp, but return existing profile
-        return await this.getProfile(userId);
-      }
+            if (profilesError) {
+                const errorMessage =
+                    profilesError.message || String(profilesError);
 
-      // Update existing profile
-      const { data: updatedData, error: updateError } = await this.client
-        .from('profiles')
-        .update(updateData)
-        .eq('id', userId)
-        .select()
-        .single();
+                // Check for HTML response (Cloudflare error, wrong URL, etc.)
+                if (
+                    errorMessage.includes('<html>') ||
+                    errorMessage.includes('500 Internal Server Error')
+                ) {
+                    this.logger.error(
+                        'Supabase client test failed: Received HTML response',
+                    );
+                    this.logger.error(`URL: ${supabaseUrl}`);
+                    this.isConnected = false;
+                    return;
+                }
 
-      if (updateError) {
-        this.logger.error('Failed to update profile:', {
-          error: (updateError as any).message || String(updateError),
-          code: (updateError as any).code,
-          details: (updateError as any).details,
-          hint: (updateError as any).hint,
-        });
-        return null;
-      }
+                // PGRST116/P42P01 means table doesn't exist, which is okay for first setup
+                if (
+                    profilesError.code !== 'PGRST116' &&
+                    profilesError.code !== '42P01'
+                ) {
+                    // Try system_events as fallback
+                    const { error: eventsError } = await this.client
+                        .from('system_events')
+                        .select('count')
+                        .limit(1);
+                    if (eventsError) {
+                        const eventsErrorMessage =
+                            eventsError.message || String(eventsError);
 
-      if (!updatedData) {
-        this.logger.error('Update succeeded but no data returned');
-        // Try to fetch the profile anyway
-        return await this.getProfile(userId);
-      }
+                        // Check for HTML response in fallback too
+                        if (
+                            eventsErrorMessage.includes('<html>') ||
+                            eventsErrorMessage.includes(
+                                '500 Internal Server Error',
+                            )
+                        ) {
+                            this.logger.error(
+                                'Supabase client test failed: Received HTML response',
+                            );
+                            this.logger.error(`URL: ${supabaseUrl}`);
+                            this.isConnected = false;
+                            return;
+                        }
 
-      // Return decrypted profile
-      const decryptedProfile = await this.getProfile(userId);
-      if (!decryptedProfile) {
-        this.logger.error('Failed to retrieve updated profile after decryption');
-      }
-      return decryptedProfile;
-    } catch (error) {
-      this.logger.error('Error updating profile:', {
-        error: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-      return null;
-    }
-  }
+                        if (
+                            eventsError.code !== 'PGRST116' &&
+                            eventsError.code !== '42P01'
+                        ) {
+                            this.logger.warn(
+                                'Supabase client test failed:',
+                                eventsErrorMessage,
+                            );
+                            // Still mark as connected - URL is reachable, might be RLS or other issue
+                            this.isConnected = true;
+                            this.logger.log(
+                                'Supabase URL is reachable, but query failed (may be RLS or table issue)',
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
 
-  /**
-   * Create a new notification for a user
-   * Uses service role client to bypass RLS for backend operations
-   */
-  async createNotification(
-    userId: string,
-    notificationData: {
-      message: string;
-      type: 'info' | 'success' | 'warning' | 'error';
-      title?: string;
-      metadata?: Record<string, any>;
-    },
-  ): Promise<Notification | null> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return null;
-    }
+            // If we get here, connection is working (even if tables don't exist yet)
+            this.isConnected = true;
+            this.logger.log('Supabase connection established');
+        } catch (error) {
+            const errorMessage =
+                error instanceof Error ? error.message : String(error);
 
-    // Use service role client if available (bypasses RLS)
-    // Otherwise fall back to regular client
-    const clientToUse = this.serviceRoleClient || this.client;
+            // Check for HTML response in catch block too
+            if (
+                errorMessage.includes('<html>') ||
+                errorMessage.includes('500 Internal Server Error')
+            ) {
+                this.logger.error(
+                    'Supabase client test error: Received HTML response',
+                );
+                this.logger.error(`URL: ${supabaseUrl}`);
+                this.isConnected = false;
+                return;
+            }
 
-    if (!this.serviceRoleClient) {
-      this.logger.warn(
-        'Service role client not available. Notification creation may fail due to RLS.',
-      );
-    }
-
-    try {
-      const { data, error } = await clientToUse
-        .from('notifications')
-        .insert({
-          user_id: userId,
-          message: notificationData.message,
-          type: notificationData.type,
-          title: notificationData.title || null,
-          metadata: notificationData.metadata || null,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        this.logger.error('Failed to create notification:', error);
-        return null;
-      }
-
-      this.logger.log(`Notification created successfully for user ${userId}`);
-      return data as Notification;
-    } catch (error) {
-      this.logger.error('Error creating notification:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Get notifications for a user
-   */
-  async getNotifications(
-    userId: string,
-    options?: {
-      limit?: number;
-      offset?: number;
-      isRead?: boolean;
-      type?: 'info' | 'success' | 'warning' | 'error';
-    },
-  ): Promise<Notification[]> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return [];
+            this.logger.warn('Supabase client test error:', errorMessage);
+            // Still mark as connected if URL test passed - let actual queries fail if there's a real issue
+            if (this.client) {
+                this.isConnected = true;
+                this.logger.log(
+                    'Supabase client available (connection test had warning)',
+                );
+            }
+        }
     }
 
-    if (!this.client) {
-      this.logger.error('Supabase client not available');
-      return [];
+    /**
+     * Get Supabase client instance
+     */
+    getClient(): SupabaseClient | null {
+        return this.client || null;
     }
 
-    try {
-      let query = this.client
-        .from('notifications')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false });
-
-      if (options?.isRead !== undefined) {
-        query = query.eq('is_read', options.isRead);
-      }
-
-      if (options?.type) {
-        query = query.eq('type', options.type);
-      }
-
-      if (options?.limit) {
-        query = query.limit(options.limit);
-      }
-
-      if (options?.offset) {
-        query = query.range(
-          options.offset,
-          options.offset + (options.limit || 50) - 1,
-        );
-      }
-
-      const { data, error } = await query;
-
-      if (error) {
-        this.logger.error('Failed to get notifications:', error);
-        return [];
-      }
-
-      return (data || []) as Notification[];
-    } catch (error: any) {
-      // Catch all errors including network errors, database connection errors, etc.
-      const errorMessage = error?.message || error?.toString() || 'Unknown error';
-      this.logger.error(`Error getting notifications: ${errorMessage}`, error);
-      return [];
-    }
-  }
-
-  /**
-   * Mark notification as read
-   */
-  async markNotificationAsRead(
-    notificationId: string,
-    userId: string,
-  ): Promise<Notification | null> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return null;
+    /**
+     * Check if database is connected
+     */
+    isDatabaseConnected(): boolean {
+        // If client exists, we consider it connected
+        // The actual queries will fail if there's a real connection issue
+        return !!this.client;
     }
 
-    try {
-      const { data, error } = await this.client
-        .from('notifications')
-        .update({
-          is_read: true,
-          read_at: new Date().toISOString(),
-        })
-        .eq('id', notificationId)
-        .eq('user_id', userId) // Ensure user owns the notification
-        .select()
-        .single();
+    /**
+     * Log market status to database
+     */
+    async logMarketStatus(
+        status: Omit<MarketStatusHistory, 'id' | 'created_at'>,
+    ) {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
 
-      if (error) {
-        this.logger.error('Failed to mark notification as read:', error);
-        return null;
-      }
+        try {
+            const { data, error } = await this.client
+                .from('market_status_history')
+                .insert([status])
+                .select()
+                .single();
 
-      return data as Notification;
-    } catch (error) {
-      this.logger.error('Error marking notification as read:', error);
-      return null;
-    }
-  }
+            if (error) {
+                this.logger.error(
+                    'Failed to log market status:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
 
-  /**
-   * Mark all notifications as read for a user
-   */
-  async markAllNotificationsAsRead(userId: string): Promise<boolean> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return false;
-    }
-
-    try {
-      const { error } = await this.client
-        .from('notifications')
-        .update({
-          is_read: true,
-          read_at: new Date().toISOString(),
-        })
-        .eq('user_id', userId)
-        .eq('is_read', false);
-
-      if (error) {
-        this.logger.error('Failed to mark all notifications as read:', error);
-        return false;
-      }
-
-      return true;
-    } catch (error) {
-      this.logger.error('Error marking all notifications as read:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Delete a notification
-   */
-  async deleteNotification(
-    notificationId: string,
-    userId: string,
-  ): Promise<boolean> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return false;
+            return data;
+        } catch (error) {
+            this.logger.error(
+                'Error logging market status:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
     }
 
-    try {
-      const { error } = await this.client
-        .from('notifications')
-        .delete()
-        .eq('id', notificationId)
-        .eq('user_id', userId); // Ensure user owns the notification
+    /**
+     * Get market status history
+     */
+    async getMarketStatusHistory(limit = 100) {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
 
-      if (error) {
-        this.logger.error('Failed to delete notification:', error);
-        return false;
-      }
+        try {
+            const { data, error } = await this.client
+                .from('market_status_history')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(limit);
 
-      return true;
-    } catch (error) {
-      this.logger.error('Error deleting notification:', error);
-      return false;
+            if (error) {
+                this.logger.error(
+                    'Failed to get market status history:',
+                    (error as any).message || String(error),
+                );
+                return [];
+            }
+
+            return data || [];
+        } catch (error) {
+            this.logger.error(
+                'Error getting market status history:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return [];
+        }
     }
-  }
 
-  /**
-   * Get unread notification count for a user
-   */
-  async getUnreadNotificationCount(userId: string): Promise<number> {
-    if (!this.isDatabaseConnected()) {
-      this.logger.error('Database not connected');
-      return 0;
+    /**
+     * Log trading activity
+     */
+    async logTradingActivity(log: Omit<TradingLog, 'id' | 'created_at'>) {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('trading_logs')
+                .insert([log])
+                .select()
+                .single();
+
+            if (error) {
+                this.logger.error(
+                    'Failed to log trading activity:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error(
+                'Error logging trading activity:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
     }
 
-    try {
-      const { count, error } = await this.client
-        .from('notifications')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('is_read', false);
+    /**
+     * Get trading logs
+     */
+    async getTradingLogs(limit = 100) {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
 
-      if (error) {
-        this.logger.error('Failed to get unread notification count:', error);
-        return 0;
-      }
+        try {
+            const { data, error } = await this.client
+                .from('trading_logs')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(limit);
 
-      return count || 0;
-    } catch (error) {
-      this.logger.error('Error getting unread notification count:', error);
-      return 0;
+            if (error) {
+                this.logger.error(
+                    'Failed to get trading logs:',
+                    (error as any).message || String(error),
+                );
+                return [];
+            }
+
+            return data || [];
+        } catch (error) {
+            this.logger.error(
+                'Error getting trading logs:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return [];
+        }
     }
-  }
+
+    /**
+     * Log system event
+     */
+    async logSystemEvent(event: Omit<SystemEvent, 'id' | 'created_at'>) {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('system_events')
+                .insert([event])
+                .select()
+                .single();
+
+            if (error) {
+                this.logger.error(
+                    'Failed to log system event:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error(
+                'Error logging system event:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Get system events
+     */
+    async getSystemEvents(limit = 100, eventType?: string) {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
+
+        try {
+            let query = this.client
+                .from('system_events')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(limit);
+
+            if (eventType) {
+                query = query.eq('event_type', eventType);
+            }
+
+            const { data, error } = await query;
+
+            if (error) {
+                this.logger.error(
+                    'Failed to get system events:',
+                    (error as any).message || String(error),
+                );
+                return [];
+            }
+
+            return data || [];
+        } catch (error) {
+            this.logger.error(
+                'Error getting system events:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return [];
+        }
+    }
+
+    /**
+     * Get user setting
+     */
+    async getUserSetting(userId: string, key: string) {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('user_settings')
+                .select('*')
+                .eq('user_id', userId)
+                .eq('setting_key', key)
+                .single();
+
+            if (error) {
+                if (error.code === 'PGRST116') {
+                    // Not found, return null
+                    return null;
+                }
+                this.logger.error(
+                    'Failed to get user setting:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error(
+                'Error getting user setting:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Set user setting
+     */
+    async setUserSetting(
+        userId: string,
+        key: string,
+        value: string,
+    ): Promise<UserSettings | null> {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            // Try to update first
+            const { data: existing } = await this.client
+                .from('user_settings')
+                .select('*')
+                .eq('user_id', userId)
+                .eq('setting_key', key)
+                .single();
+
+            if (existing) {
+                // Update existing
+                const { data, error } = await this.client
+                    .from('user_settings')
+                    .update({
+                        setting_value: value,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', existing.id)
+                    .select()
+                    .single();
+
+                if (error) {
+                    this.logger.error(
+                        'Failed to update user setting:',
+                        (error as any).message || String(error),
+                    );
+                    return null;
+                }
+
+                return data;
+            } else {
+                // Insert new
+                const { data, error } = await this.client
+                    .from('user_settings')
+                    .insert([
+                        {
+                            user_id: userId,
+                            setting_key: key,
+                            setting_value: value,
+                        },
+                    ])
+                    .select()
+                    .single();
+
+                if (error) {
+                    this.logger.error(
+                        'Failed to create user setting:',
+                        (error as any).message || String(error),
+                    );
+                    return null;
+                }
+
+                return data;
+            }
+        } catch (error) {
+            this.logger.error(
+                'Error setting user setting:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Get user profile by user ID (raw - returns encrypted data without decryption)
+     * Returns the profile data as stored in the database (encrypted access token)
+     */
+    async getProfileRaw(userId: string): Promise<any | null> {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('profiles')
+                .select('*')
+                .eq('id', userId)
+                .single();
+
+            if (error) {
+                if (error.code === 'PGRST116') {
+                    // Not found, return null
+                    return null;
+                }
+                this.logger.error(
+                    'Failed to get profile:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
+
+            if (!data) {
+                return null;
+            }
+
+            // Return raw data without decryption
+            return data;
+        } catch (error) {
+            this.logger.error(
+                'Error getting profile:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Get user profile by user ID
+     * Decrypts sensitive fields (dhan_access_token) before returning
+     */
+    async getProfile(userId: string): Promise<Profile | null> {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('profiles')
+                .select('*')
+                .eq('id', userId)
+                .single();
+
+            if (error) {
+                if (error.code === 'PGRST116') {
+                    // Not found, return null
+                    return null;
+                }
+                this.logger.error(
+                    'Failed to get profile:',
+                    (error as any).message || String(error),
+                );
+                return null;
+            }
+
+            if (!data) {
+                return null;
+            }
+
+            // Decrypt sensitive fields
+            const decryptedProfile: Profile = {
+                ...data,
+                dhan_access_token: data.dhan_access_token
+                    ? await decrypt(data.dhan_access_token).catch((err) => {
+                          this.logger.warn(
+                              'Failed to decrypt access token, returning empty:',
+                              err,
+                          );
+                          return '';
+                      })
+                    : undefined,
+                // Client ID doesn't need encryption (less sensitive)
+                dhan_client_id: data.dhan_client_id,
+            };
+
+            return decryptedProfile;
+        } catch (error) {
+            this.logger.error(
+                'Error getting profile:',
+                error instanceof Error ? error.message : String(error),
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Create or update user profile
+     * Encrypts sensitive fields (dhan_access_token) before saving
+     */
+    async upsertProfile(
+        userId: string,
+        profileData: {
+            dhan_access_token?: string;
+            dhan_client_id?: string;
+        },
+    ): Promise<Profile | null> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return null;
+        }
+
+        try {
+            // Prepare data for database (encrypt sensitive fields)
+            const dbData: any = {
+                id: userId,
+                updated_at: new Date().toISOString(),
+            };
+
+            // Encrypt access token if provided
+            if (profileData.dhan_access_token !== undefined) {
+                try {
+                    if (profileData.dhan_access_token) {
+                        dbData.dhan_access_token = await encrypt(
+                            profileData.dhan_access_token,
+                        );
+                        this.logger.debug(
+                            'Access token encrypted successfully for upsert',
+                        );
+                    } else {
+                        dbData.dhan_access_token = null;
+                    }
+                } catch (encryptError) {
+                    this.logger.error(
+                        'Encryption error in upsert:',
+                        encryptError,
+                    );
+                    throw new Error('Failed to encrypt access token');
+                }
+            }
+
+            // Client ID doesn't need encryption (less sensitive)
+            if (profileData.dhan_client_id !== undefined) {
+                dbData.dhan_client_id = profileData.dhan_client_id || null;
+            }
+
+            // Set created_at if this is a new profile
+            const { data: existing, error: existingError } = await this.client
+                .from('profiles')
+                .select('id')
+                .eq('id', userId)
+                .single();
+
+            // If profile doesn't exist, set created_at
+            if (existingError && existingError.code === 'PGRST116') {
+                dbData.created_at = new Date().toISOString();
+            } else if (!existing) {
+                dbData.created_at = new Date().toISOString();
+            }
+
+            const { data, error } = await this.client
+                .from('profiles')
+                .upsert(dbData, {
+                    onConflict: 'id',
+                })
+                .select()
+                .single();
+
+            if (error) {
+                this.logger.error('Failed to upsert profile:', {
+                    error: (error as any).message || String(error),
+                    code: (error as any).code,
+                    details: (error as any).details,
+                    hint: (error as any).hint,
+                });
+                return null;
+            }
+
+            if (!data) {
+                this.logger.error('Upsert succeeded but no data returned');
+                return null;
+            }
+
+            // Return decrypted profile
+            const decryptedProfile = await this.getProfile(userId);
+            if (!decryptedProfile) {
+                this.logger.error('Failed to retrieve profile after upsert');
+            }
+            return decryptedProfile;
+        } catch (error) {
+            this.logger.error('Error upserting profile:', {
+                error: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined,
+            });
+            return null;
+        }
+    }
+
+    /**
+     * Update user profile
+     * Encrypts sensitive fields (dhan_access_token) before saving
+     */
+    async updateProfile(
+        userId: string,
+        profileData: {
+            dhan_access_token?: string;
+            dhan_client_id?: string;
+        },
+    ): Promise<Profile | null> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return null;
+        }
+
+        try {
+            // First check if profile exists (without decryption for efficiency)
+            const { data: existing, error: checkError } = await this.client
+                .from('profiles')
+                .select('id')
+                .eq('id', userId)
+                .single();
+
+            // If profile doesn't exist, create it
+            if (checkError && checkError.code === 'PGRST116') {
+                this.logger.log(
+                    `Profile not found for user ${userId}, creating new profile`,
+                );
+                return await this.upsertProfile(userId, profileData);
+            }
+
+            if (checkError) {
+                this.logger.error(
+                    'Error checking profile existence:',
+                    (checkError as any).message || String(checkError),
+                );
+                // Continue anyway - might be a different error
+            }
+
+            // Prepare update data (encrypt sensitive fields)
+            const updateData: any = {
+                updated_at: new Date().toISOString(),
+            };
+
+            // Encrypt access token if provided
+            if (profileData.dhan_access_token !== undefined) {
+                try {
+                    if (profileData.dhan_access_token) {
+                        updateData.dhan_access_token = await encrypt(
+                            profileData.dhan_access_token,
+                        );
+                        this.logger.debug(
+                            'Access token encrypted successfully',
+                        );
+                    } else {
+                        updateData.dhan_access_token = null;
+                    }
+                } catch (encryptError) {
+                    this.logger.error('Encryption error:', encryptError);
+                    throw new Error('Failed to encrypt access token');
+                }
+            }
+
+            // Client ID doesn't need encryption (less sensitive)
+            if (profileData.dhan_client_id !== undefined) {
+                updateData.dhan_client_id = profileData.dhan_client_id || null;
+            }
+
+            // Check if there's anything to update
+            if (Object.keys(updateData).length === 1 && updateData.updated_at) {
+                this.logger.warn('No fields to update, only updated_at');
+                // Still update to refresh timestamp, but return existing profile
+                return await this.getProfile(userId);
+            }
+
+            // Update existing profile
+            const { data: updatedData, error: updateError } = await this.client
+                .from('profiles')
+                .update(updateData)
+                .eq('id', userId)
+                .select()
+                .single();
+
+            if (updateError) {
+                this.logger.error('Failed to update profile:', {
+                    error: (updateError as any).message || String(updateError),
+                    code: (updateError as any).code,
+                    details: (updateError as any).details,
+                    hint: (updateError as any).hint,
+                });
+                return null;
+            }
+
+            if (!updatedData) {
+                this.logger.error('Update succeeded but no data returned');
+                // Try to fetch the profile anyway
+                return await this.getProfile(userId);
+            }
+
+            // Return decrypted profile
+            const decryptedProfile = await this.getProfile(userId);
+            if (!decryptedProfile) {
+                this.logger.error(
+                    'Failed to retrieve updated profile after decryption',
+                );
+            }
+            return decryptedProfile;
+        } catch (error) {
+            this.logger.error('Error updating profile:', {
+                error: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined,
+            });
+            return null;
+        }
+    }
+
+    /**
+     * Create a new notification for a user
+     * Uses service role client to bypass RLS for backend operations
+     */
+    async createNotification(
+        userId: string,
+        notificationData: {
+            message: string;
+            type: 'info' | 'success' | 'warning' | 'error';
+            title?: string;
+            metadata?: Record<string, any>;
+        },
+    ): Promise<Notification | null> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return null;
+        }
+
+        // Use service role client if available (bypasses RLS)
+        // Otherwise fall back to regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!this.serviceRoleClient) {
+            this.logger.warn(
+                'Service role client not available. Notification creation may fail due to RLS.',
+            );
+        }
+
+        try {
+            const { data, error } = await clientToUse
+                .from('notifications')
+                .insert({
+                    user_id: userId,
+                    message: notificationData.message,
+                    type: notificationData.type,
+                    title: notificationData.title || null,
+                    metadata: notificationData.metadata || null,
+                })
+                .select()
+                .single();
+
+            if (error) {
+                this.logger.error('Failed to create notification:', error);
+                return null;
+            }
+
+            this.logger.log(
+                `Notification created successfully for user ${userId}`,
+            );
+            return data as Notification;
+        } catch (error) {
+            this.logger.error('Error creating notification:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Get notifications for a user
+     */
+    async getNotifications(
+        userId: string,
+        options?: {
+            limit?: number;
+            offset?: number;
+            isRead?: boolean;
+            type?: 'info' | 'success' | 'warning' | 'error';
+        },
+    ): Promise<Notification[]> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return [];
+        }
+
+        if (!this.client) {
+            this.logger.error('Supabase client not available');
+            return [];
+        }
+
+        try {
+            let query = this.client
+                .from('notifications')
+                .select('*')
+                .eq('user_id', userId)
+                .order('created_at', { ascending: false });
+
+            if (options?.isRead !== undefined) {
+                query = query.eq('is_read', options.isRead);
+            }
+
+            if (options?.type) {
+                query = query.eq('type', options.type);
+            }
+
+            if (options?.limit) {
+                query = query.limit(options.limit);
+            }
+
+            if (options?.offset) {
+                query = query.range(
+                    options.offset,
+                    options.offset + (options.limit || 50) - 1,
+                );
+            }
+
+            const { data, error } = await query;
+
+            if (error) {
+                this.logger.error('Failed to get notifications:', error);
+                return [];
+            }
+
+            return (data || []) as Notification[];
+        } catch (error: any) {
+            // Catch all errors including network errors, database connection errors, etc.
+            const errorMessage =
+                error?.message || error?.toString() || 'Unknown error';
+            this.logger.error(
+                `Error getting notifications: ${errorMessage}`,
+                error,
+            );
+            return [];
+        }
+    }
+
+    /**
+     * Mark notification as read
+     */
+    async markNotificationAsRead(
+        notificationId: string,
+        userId: string,
+    ): Promise<Notification | null> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.client
+                .from('notifications')
+                .update({
+                    is_read: true,
+                    read_at: new Date().toISOString(),
+                })
+                .eq('id', notificationId)
+                .eq('user_id', userId) // Ensure user owns the notification
+                .select()
+                .single();
+
+            if (error) {
+                this.logger.error(
+                    'Failed to mark notification as read:',
+                    error,
+                );
+                return null;
+            }
+
+            return data as Notification;
+        } catch (error) {
+            this.logger.error('Error marking notification as read:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Mark all notifications as read for a user
+     */
+    async markAllNotificationsAsRead(userId: string): Promise<boolean> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return false;
+        }
+
+        try {
+            const { error } = await this.client
+                .from('notifications')
+                .update({
+                    is_read: true,
+                    read_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('is_read', false);
+
+            if (error) {
+                this.logger.error(
+                    'Failed to mark all notifications as read:',
+                    error,
+                );
+                return false;
+            }
+
+            return true;
+        } catch (error) {
+            this.logger.error(
+                'Error marking all notifications as read:',
+                error,
+            );
+            return false;
+        }
+    }
+
+    /**
+     * Delete a notification
+     */
+    async deleteNotification(
+        notificationId: string,
+        userId: string,
+    ): Promise<boolean> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return false;
+        }
+
+        try {
+            const { error } = await this.client
+                .from('notifications')
+                .delete()
+                .eq('id', notificationId)
+                .eq('user_id', userId); // Ensure user owns the notification
+
+            if (error) {
+                this.logger.error('Failed to delete notification:', error);
+                return false;
+            }
+
+            return true;
+        } catch (error) {
+            this.logger.error('Error deleting notification:', error);
+            return false;
+        }
+    }
+
+    /**
+     * Get unread notification count for a user
+     */
+    async getUnreadNotificationCount(userId: string): Promise<number> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return 0;
+        }
+
+        try {
+            const { count, error } = await this.client
+                .from('notifications')
+                .select('*', { count: 'exact', head: true })
+                .eq('user_id', userId)
+                .eq('is_read', false);
+
+            if (error) {
+                this.logger.error(
+                    'Failed to get unread notification count:',
+                    error,
+                );
+                return 0;
+            }
+
+            return count || 0;
+        } catch (error) {
+            this.logger.error(
+                'Error getting unread notification count:',
+                error,
+            );
+            return 0;
+        }
+    }
 }
-
