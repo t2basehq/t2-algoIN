@@ -116,17 +116,27 @@ export function usePortfolioData() {
                                 errorData = JSON.parse(errorText);
                                 console.log('[usePortfolioData] Parsed error data:', errorData);
                                 
-                                errorMessage =
-                                    errorData.error?.message ||
-                                    errorData.message ||
-                                    (typeof errorData.error === 'string' ? errorData.error : null) ||
-                                    errorMessage;
+                                // Extract error message from various possible locations
+                                // Priority: notification.message > error.message > message > error (string) > default
+                                if (errorData.notification?.message) {
+                                    errorMessage = errorData.notification.message;
+                                } else if (errorData.error?.message) {
+                                    errorMessage = errorData.error.message;
+                                } else if (errorData.message) {
+                                    errorMessage = errorData.message;
+                                } else if (typeof errorData.error === 'string') {
+                                    errorMessage = errorData.error;
+                                }
                                 
                                 // Check if error response contains a notification
                                 console.log('[usePortfolioData] Checking for notification in error response...');
                                 const notification = extractAndDispatchNotification(errorData, 'portfolio-api');
                                 if (notification) {
-                                    console.log('[usePortfolioData] ✅ Notification extracted and dispatched');
+                                    console.log('[usePortfolioData] ✅ Notification extracted and dispatched:', notification);
+                                    // Use the notification message as the error message if available
+                                    if (notification.message) {
+                                        errorMessage = notification.message;
+                                    }
                                 } else {
                                     console.log('[usePortfolioData] No notification found in error response');
                                 }

@@ -31,15 +31,31 @@ export function extractAndDispatchNotification(
 
   // Check for notification in multiple possible locations:
   // 1. Root level: responseData.notification
-  // 2. Nested in error: responseData.error.notification
-  // 3. Direct error object (if error itself is the notification)
+  // 2. NestJS HttpException response structure: responseData.response?.notification (when thrown with object)
+  // 3. Nested in error: responseData.error.notification
+  // 4. Direct error object (if error itself is the notification)
   let notification = null;
+  
+  // Log for debugging
+  console.log('[extractAndDispatchNotification] Checking responseData:', {
+    hasNotification: !!responseData.notification,
+    hasResponse: !!responseData.response,
+    hasResponseNotification: !!responseData.response?.notification,
+    hasError: !!responseData.error,
+    hasErrorNotification: !!responseData.error?.notification,
+  });
   
   if (responseData.notification) {
     notification = responseData.notification;
+    console.log('[extractAndDispatchNotification] Found notification at root level');
+  } else if (responseData.response?.notification) {
+    // NestJS HttpException wraps the response in a 'response' field when thrown with object
+    notification = responseData.response.notification;
+    console.log('[extractAndDispatchNotification] Found notification in response field');
   } else if (responseData.error) {
     if (typeof responseData.error === 'object' && responseData.error.notification) {
       notification = responseData.error.notification;
+      console.log('[extractAndDispatchNotification] Found notification in error.notification');
     } else if (typeof responseData.error === 'object' && responseData.error.message && responseData.error.type) {
       // Sometimes the error itself might be structured like a notification
       const errorObj = responseData.error;
@@ -48,7 +64,9 @@ export function extractAndDispatchNotification(
           message: errorObj.message,
           type: errorObj.type,
           title: errorObj.title || 'Error',
+          redirectRoute: errorObj.redirectRoute || null,
         };
+        console.log('[extractAndDispatchNotification] Created notification from error object');
       }
     }
   }
