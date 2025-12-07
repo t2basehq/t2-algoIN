@@ -4406,6 +4406,31 @@ input:focus {
     flex-direction: column;
 }
 
+.system-health-container .card {
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+    padding: 24px;
+}
+
+.system-health-container .card::-webkit-scrollbar {
+    width: 8px;
+}
+
+.system-health-container .card::-webkit-scrollbar-track {
+    background: var(--bg-secondary);
+    border-radius: 4px;
+}
+
+.system-health-container .card::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+    transition: background var(--transition-fast);
+}
+
+.system-health-container .card::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-color);
+}
+
 .system-health-content {
     background: var(--bg-card);
     border: 1px solid var(--border-color);
@@ -4413,12 +4438,34 @@ input:focus {
     padding: 20px;
     box-shadow: var(--shadow-md);
     display: flex;
+    flex-direction: column;
     align-items: flex-start;
     justify-content: flex-start;
     position: relative;
-    overflow: visible;
+    overflow-y: auto;
+    overflow-x: hidden;
     height: 100%;
-    min-height: calc(100vh - 100px);
+    max-height: 100%;
+    min-height: 0;
+}
+
+.system-health-content::-webkit-scrollbar {
+    width: 8px;
+}
+
+.system-health-content::-webkit-scrollbar-track {
+    background: var(--bg-secondary);
+    border-radius: 4px;
+}
+
+.system-health-content::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+    transition: background var(--transition-fast);
+}
+
+.system-health-content::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-color);
 }
 
 .system-health-placeholder {
