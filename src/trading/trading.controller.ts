@@ -94,6 +94,11 @@ export class TradingController {
                 // Server error
                 restReachable = true;
                 lastError = 'UPSTREAM_5XX';
+            } else if (response.status === 400) {
+                // Bad request - API is reachable but request is invalid (missing params, etc.)
+                restReachable = true;
+                tokenValid = false; // Request is invalid, can't verify token
+                lastError = 'HTTP_400';
             } else {
                 // Other errors
                 restReachable = true;
@@ -110,7 +115,8 @@ export class TradingController {
         let status: 'operational' | 'warning' | 'down' = 'down';
         if (restReachable && tokenValid && lastRestLatencyMs <= 1000 && !rateLimited) {
             status = 'operational';
-        } else if (restReachable && (rateLimited || lastRestLatencyMs > 1000 || lastError?.includes('5XX'))) {
+        } else if (restReachable && (rateLimited || lastRestLatencyMs > 1000 || lastError?.includes('5XX') || lastError === 'HTTP_400')) {
+            // HTTP 400 means API is reachable but request is invalid - treat as warning
             status = 'warning';
         } else {
             status = 'down';

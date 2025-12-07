@@ -14,6 +14,7 @@ import {
 import { SupabaseService } from '../services/supabase.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import { DatabaseStatusResponseDto } from '../common/dto/system.dto.js';
+import { DATABASE_THRESHOLDS } from '../common/constants/health-thresholds.constants.js';
 
 @ApiTags('Database')
 @Controller('api/v1/database')
@@ -111,7 +112,7 @@ export class DatabaseController {
     // Determine status
     let status: 'operational' | 'degraded' | 'down' = 'down';
     if (bothSuccess) {
-      if (totalLatency <= 300) {
+      if (totalLatency <= DATABASE_THRESHOLDS.LATENCY_OPERATIONAL) {
         status = 'operational';
       } else {
         status = 'degraded';
