@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSystemHealth } from '../hooks/useSystemHealth';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 
@@ -854,14 +854,7 @@ export default function SystemHealth() {
 
     if (isLoading && !systemHealth) {
         return (
-            <div
-                className="system-health-container"
-                style={{
-                    opacity: isKilled ? 0.5 : 1,
-                    pointerEvents: isKilled ? 'none' : 'auto',
-                    transition: 'opacity 0.3s ease-in-out',
-                }}
-            >
+            <div className="system-health-container">
                 <div className="system-health-content">
                     <div className="text-center py-12">
                         <div
@@ -880,69 +873,29 @@ export default function SystemHealth() {
         );
     }
 
-    return (
-        <div
-            className="system-health-container"
-            style={{
-                opacity: isKilled ? 0.5 : 1,
-                pointerEvents: isKilled ? 'none' : 'auto',
-                transition: 'opacity 0.3s ease-in-out',
-            }}
-        >
-            <div className="system-health-content">
-                {/* Header Section */}
-                <div
-                    className="mb-5 pb-4 border-b flex-shrink-0 w-full rounded-lg px-4 py-3"
-                    style={{
-                        backgroundColor: 'var(--bg-card)',
-                        borderColor: 'var(--border-color)',
-                    }}
-                >
-                    <div className="flex items-center gap-2 mb-2">
-                        <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></div>
-                        <h1
-                            className="tracking-tight"
-                            style={{
-                                color: 'var(--text-tertiary)',
-                                fontSize: '1.5rem',
-                                fontWeight: 500,
-                                textAlign: 'center',
-                            }}
-                        >
-                            System Health
-                        </h1>
-                    </div>
-                    <div className="pl-3.5">
-                        <p
-                            className="font-medium"
-                            style={{
-                                color: 'var(--text-secondary)',
-                                fontSize: '0.65rem',
-                                textAlign: 'center',
-                            }}
-                        >
-                            Last updated at{' '}
-                            <span
-                                className="font-normal"
-                                style={{
-                                    color: 'var(--text-tertiary)',
-                                    fontSize: '0.6rem',
-                                }}
-                            >
-                                {lastUpdated ? (
-                                    formatDateTime(lastUpdated)
-                                ) : (
-                                    <span className="system-health-placeholder">
-                                        Loading...
-                                    </span>
-                                )}
-                            </span>
-                        </p>
-                    </div>
-                </div>
+    // Calculate health status for each card and prepare card configurations
+    type CardConfig = {
+        id: string;
+        name: string;
+        status: 'green' | 'yellow' | 'red';
+        render: () => React.ReactNode;
+        isTrading?: boolean;
+    };
 
-                {/* Health Cards Grid */}
-                <div className="flex flex-col gap-10 w-full px-2 md:px-4 lg:px-6 pb-10">
+    const cards: CardConfig[] = [];
+
+    // Market Data Card
+    if (webSocketStatus) {
+        const marketDataStatus = getMarketDataHealthStatus(
+            webSocketStatus.status,
+            webSocketStatus.connected,
+        );
+        cards.push({
+            id: 'market-data',
+            name: 'Market Data',
+            status: marketDataStatus,
+            render: () => (
+                <>
                     {/* Market Data (WebSocket) Card */}
                     {webSocketStatus && (
                         <div
@@ -954,7 +907,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getMarketDataHealthStatus(webSocketStatus.status, webSocketStatus.connected))}`,
+                                border: `2px solid ${getBorderColor(marketDataStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -991,10 +944,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getMarketDataHealthStatus(
-                                                    webSocketStatus.status,
-                                                    webSocketStatus.connected,
-                                                )}
+                                                status={marketDataStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -1172,17 +1122,26 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {webSocketStatus && tradingStatus && (
-                        <div className="flex items-center justify-center py-2">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // Trading Card (Current Order - default)
+    if (tradingStatus) {
+        const tradingCardStatus = getTradingHealthStatus(
+            tradingStatus.status,
+            tradingStatus.restReachable,
+            tradingStatus.lastRestLatencyMs,
+            tradingStatus.tokenValid,
+        );
+        cards.push({
+            id: 'trading',
+            name: 'Trading',
+            status: tradingCardStatus,
+            isTrading: true,
+            render: () => (
+                <>
                     {/* Trading Card */}
                     {tradingStatus && (
                         <div
@@ -1194,7 +1153,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getTradingHealthStatus(tradingStatus.status, tradingStatus.restReachable, tradingStatus.lastRestLatencyMs, tradingStatus.tokenValid))}`,
+                                border: `2px solid ${getBorderColor(tradingCardStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -1231,12 +1190,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getTradingHealthStatus(
-                                                    tradingStatus.status,
-                                                    tradingStatus.restReachable,
-                                                    tradingStatus.lastRestLatencyMs,
-                                                    tradingStatus.tokenValid,
-                                                )}
+                                                status={tradingCardStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -1369,17 +1323,24 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {tradingStatus && systemHealth && (
-                        <div className="flex items-center justify-center py-3">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // System Card
+    if (systemHealth) {
+        const systemCardStatus = getSystemHealthStatus(
+            systemHealth.status,
+            systemHealth.uptimeSeconds,
+            systemHealth.memoryMB,
+        );
+        cards.push({
+            id: 'system',
+            name: 'System',
+            status: systemCardStatus,
+            render: () => (
+                <>
                     {/* System Card */}
                     {systemHealth && (
                         <div
@@ -1391,7 +1352,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getSystemHealthStatus(systemHealth.status, systemHealth.uptimeSeconds, systemHealth.memoryMB))}`,
+                                border: `2px solid ${getBorderColor(systemCardStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -1428,11 +1389,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getSystemHealthStatus(
-                                                    systemHealth.status,
-                                                    systemHealth.uptimeSeconds,
-                                                    systemHealth.memoryMB,
-                                                )}
+                                                status={systemCardStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -1535,17 +1492,24 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {systemHealth && databaseStatus && (
-                        <div className="flex items-center justify-center py-3">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // Database Card
+    if (databaseStatus) {
+        const databaseCardStatus = getDatabaseHealthStatus(
+            databaseStatus.status,
+            databaseStatus.connected,
+            databaseStatus.latencyMs,
+        );
+        cards.push({
+            id: 'database',
+            name: 'Database',
+            status: databaseCardStatus,
+            render: () => (
+                <>
                     {/* Database Card */}
                     {databaseStatus && (
                         <div
@@ -1557,7 +1521,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getDatabaseHealthStatus(databaseStatus.status, databaseStatus.connected, databaseStatus.latencyMs))}`,
+                                border: `2px solid ${getBorderColor(databaseCardStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -1594,11 +1558,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getDatabaseHealthStatus(
-                                                    databaseStatus.status,
-                                                    databaseStatus.connected,
-                                                    databaseStatus.latencyMs,
-                                                )}
+                                                status={databaseCardStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -1705,17 +1665,25 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {databaseStatus && tradingStatus && (
-                        <div className="flex items-center justify-center py-3">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // Exchange Connector Card
+    if (tradingStatus) {
+        const exchangeCardStatus = getExchangeConnectorHealthStatus(
+            tradingStatus.status,
+            tradingStatus.tokenValid,
+            tradingStatus.rateLimited,
+            tradingStatus.restReachable,
+        );
+        cards.push({
+            id: 'exchange-connector',
+            name: 'Exchange Connector',
+            status: exchangeCardStatus,
+            render: () => (
+                <>
                     {/* Exchange Connector Card */}
                     {tradingStatus && (
                         <div
@@ -1727,7 +1695,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getExchangeConnectorHealthStatus(tradingStatus.status, tradingStatus.tokenValid, tradingStatus.rateLimited, tradingStatus.restReachable))}`,
+                                border: `2px solid ${getBorderColor(exchangeCardStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -1764,12 +1732,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getExchangeConnectorHealthStatus(
-                                                    tradingStatus.status,
-                                                    tradingStatus.tokenValid,
-                                                    tradingStatus.rateLimited,
-                                                    tradingStatus.restReachable,
-                                                )}
+                                                status={exchangeCardStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -1905,17 +1868,22 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {tradingStatus && systemHealth && (
-                        <div className="flex items-center justify-center py-3">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // Login/Auth Card
+    if (systemHealth) {
+        const loginAuthStatus = getLoginAuthHealthStatus(
+            systemHealth.services?.auth || 'error',
+        );
+        cards.push({
+            id: 'login-auth',
+            name: 'Login/Auth',
+            status: loginAuthStatus,
+            render: () => (
+                <>
                     {/* Login/Auth Card */}
                     {systemHealth && (
                         <div
@@ -1962,15 +1930,10 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getLoginAuthHealthStatus(
-                                                    systemHealth.services.auth,
-                                                )}
+                                                status={loginAuthStatus}
                                                 noBackground={true}
                                             />
                                         </div>
-                                        <div
-                                            className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${getStatusColor(systemHealth.services.auth)} shadow-lg`}
-                                        ></div>
                                     </div>
                                 </div>
                             </div>
@@ -1992,11 +1955,16 @@ export default function SystemHealth() {
                                             Status:
                                         </span>
                                         <span
-                                            className="font-semibold capitalize text-right truncate min-w-0 px-2 py-0.5 rounded"
+                                            className="font-semibold capitalize text-right truncate min-w-0 px-2 py-0.5 rounded transition-colors duration-300"
                                             style={{
-                                                color: 'var(--text-primary)',
+                                                color:
+                                                    loginAuthStatus === 'green'
+                                                        ? '#10b981'
+                                                        : '#ef4444',
                                                 backgroundColor:
-                                                    'rgba(59, 130, 246, 0.1)',
+                                                    loginAuthStatus === 'green'
+                                                        ? 'rgba(16, 185, 129, 0.2)'
+                                                        : 'rgba(239, 68, 68, 0.2)',
                                             }}
                                         >
                                             {systemHealth.services.auth}
@@ -2006,17 +1974,25 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
 
-                    {/* Separator */}
-                    {systemHealth && workersStatus && (
-                        <div className="flex items-center justify-center py-3">
-                            <div
-                                className="w-full border-t border-dashed opacity-50"
-                                style={{ borderColor: 'var(--border-color)' }}
-                            ></div>
-                        </div>
-                    )}
-
+    // Workers Card
+    if (workersStatus) {
+        const workersCardStatus = getWorkersHealthStatus(
+            workersStatus.ordersPolling,
+            workersStatus.marketFeedWorker,
+            workersStatus.tpEngine,
+            workersStatus.notifications,
+        );
+        cards.push({
+            id: 'workers',
+            name: 'Workers',
+            status: workersCardStatus,
+            render: () => (
+                <>
                     {/* Workers Card */}
                     {workersStatus && (
                         <div
@@ -2028,7 +2004,7 @@ export default function SystemHealth() {
                                 marginLeft: 'auto',
                                 marginRight: '0.5rem',
                                 marginBottom: '1rem',
-                                border: `2px solid ${getBorderColor(getWorkersHealthStatus(workersStatus.ordersPolling, workersStatus.marketFeedWorker, workersStatus.tpEngine, workersStatus.notifications))}`,
+                                border: `2px solid ${getBorderColor(workersCardStatus)}`,
                                 borderRadius: '0.75rem',
                             }}
                         >
@@ -2065,12 +2041,7 @@ export default function SystemHealth() {
                                             style={{ transform: 'scale(1.4)' }}
                                         >
                                             <HealthIcon
-                                                status={getWorkersHealthStatus(
-                                                    workersStatus.ordersPolling,
-                                                    workersStatus.marketFeedWorker,
-                                                    workersStatus.tpEngine,
-                                                    workersStatus.notifications,
-                                                )}
+                                                status={workersCardStatus}
                                                 noBackground={true}
                                             />
                                         </div>
@@ -2263,6 +2234,128 @@ export default function SystemHealth() {
                             </div>
                         </div>
                     )}
+                </>
+            ),
+        });
+    }
+
+    // Sort cards: red first, then Trading (default), then the rest
+    const sortedCards = [...cards].sort((a, b) => {
+        // Priority order: red > Trading (if not red) > others
+
+        // Both are red - maintain original order
+        if (a.status === 'red' && b.status === 'red') {
+            return 0;
+        }
+
+        // a is red, b is not - a comes first
+        if (a.status === 'red' && b.status !== 'red') {
+            return -1;
+        }
+
+        // b is red, a is not - b comes first
+        if (a.status !== 'red' && b.status === 'red') {
+            return 1;
+        }
+
+        // Neither is red - check if one is Trading
+        if (a.isTrading && !b.isTrading) {
+            return -1; // Trading comes first among non-red cards
+        }
+
+        if (!a.isTrading && b.isTrading) {
+            return 1; // Trading comes first among non-red cards
+        }
+
+        // Both are non-red and neither is Trading (or both are Trading) - maintain original order
+        return 0;
+    });
+
+    return (
+        <div
+            className="system-health-container"
+            style={{
+                opacity: isKilled ? 0.5 : 1,
+                pointerEvents: isKilled ? 'none' : 'auto',
+                transition: 'opacity 0.3s ease-in-out',
+            }}
+        >
+            <div className="system-health-content">
+                {/* Header Section */}
+                <div
+                    className="mb-5 pb-4 border-b flex-shrink-0 w-full rounded-lg px-4 py-3"
+                    style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-color)',
+                    }}
+                >
+                    <div className="flex items-center gap-2 mb-2">
+                        <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></div>
+                        <h1
+                            className="tracking-tight"
+                            style={{
+                                color: 'var(--text-tertiary)',
+                                fontSize: '1.5rem',
+                                fontWeight: 500,
+                                textAlign: 'center',
+                            }}
+                        >
+                            System Health
+                        </h1>
+                    </div>
+                    <div className="pl-3.5">
+                        <p
+                            className="font-medium"
+                            style={{
+                                color: 'var(--text-secondary)',
+                                fontSize: '0.65rem',
+                                textAlign: 'center',
+                            }}
+                        >
+                            Last updated at{' '}
+                            <span
+                                className="font-normal"
+                                style={{
+                                    color: 'var(--text-tertiary)',
+                                    fontSize: '0.6rem',
+                                }}
+                            >
+                                {lastUpdated ? (
+                                    formatDateTime(lastUpdated)
+                                ) : (
+                                    <span className="system-health-placeholder">
+                                        Loading...
+                                    </span>
+                                )}
+                            </span>
+                        </p>
+                    </div>
+                </div>
+
+                {/* Health Cards Grid */}
+                <div className="flex flex-col gap-10 w-full px-2 md:px-4 lg:px-6 pb-10">
+                    {sortedCards.map((card, index) => {
+                        const prevCard =
+                            index > 0 ? sortedCards[index - 1] : null;
+                        const shouldShowSeparator = prevCard !== null;
+
+                        return (
+                            <React.Fragment key={card.id}>
+                                {shouldShowSeparator && (
+                                    <div className="flex items-center justify-center py-2">
+                                        <div
+                                            className="w-full border-t border-dashed opacity-50"
+                                            style={{
+                                                borderColor:
+                                                    'var(--border-color)',
+                                            }}
+                                        ></div>
+                                    </div>
+                                )}
+                                {card.render()}
+                            </React.Fragment>
+                        );
+                    })}
                 </div>
             </div>
         </div>

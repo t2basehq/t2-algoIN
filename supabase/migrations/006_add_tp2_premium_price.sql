@@ -22,3 +22,4 @@ COMMENT ON COLUMN trade_orders.tp2_premium_price_hit_at IS 'Timestamp when order
 
 
 
+
