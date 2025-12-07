@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { useValueChangeFlash, ChangeType } from '../hooks/useValueChangeFlash';
 
 export type StatusType = 'operational' | 'degraded' | 'down' | 'connected' | 'ok' | 'warning' | 'stale' | 'disconnected' | 'error' | 'reconnecting';
@@ -27,7 +27,7 @@ interface SystemHealthRowProps {
     updatedAt: Date | null;
     vitals: Vital[];
     rawData?: any;
-    onExpand?: () => void;
+    onClick?: () => void;
 }
 
 /**
@@ -183,6 +183,9 @@ function formatVitalValue(value: string | number | null, label: string): string 
     // If it's already a string, return as is
     if (typeof value === 'string') return value;
     
+    // Ensure value is a number before formatting
+    if (typeof value !== 'number') return String(value);
+    
     // Format numeric values based on label
     const labelLower = label.toLowerCase();
     
@@ -262,16 +265,14 @@ export default function SystemHealthRow({
     updatedAt,
     vitals,
     rawData,
-    onExpand,
+    onClick,
 }: SystemHealthRowProps) {
-    const [isExpanded, setIsExpanded] = useState(false);
     const statusColor = getStatusPillColor(status);
     const statusText = getStatusPillText(status);
     const borderColor = getBorderColor(statusColor);
 
     const handleClick = () => {
-        setIsExpanded(!isExpanded);
-        if (onExpand) onExpand();
+        if (onClick) onClick();
     };
 
     return (
@@ -297,7 +298,6 @@ export default function SystemHealthRow({
                     handleClick();
                 }
             }}
-            aria-expanded={isExpanded}
         >
             {/* Header Row */}
             <div className="flex items-center justify-between">
@@ -375,39 +375,6 @@ export default function SystemHealthRow({
                     ))}
                 </div>
             </div>
-
-            {/* Expandable Drawer */}
-            {isExpanded && rawData && (
-                <div
-                    className="border-t overflow-hidden transition-all duration-200 mt-3"
-                    style={{
-                        borderColor: 'rgba(148, 163, 184, 0.2)',
-                        backgroundColor: '#0b1220',
-                    }}
-                >
-                    <div className="pt-3">
-                        <div className="mb-2">
-                            <span
-                                className="text-xs font-medium"
-                                style={{ color: '#94A3B8' }}
-                            >
-                                Raw Data
-                            </span>
-                        </div>
-                        <pre
-                            className="text-xs overflow-x-auto"
-                            style={{
-                                color: '#E5E7EB',
-                                fontFamily: 'monospace',
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                            }}
-                        >
-                            {JSON.stringify(rawData, null, 2)}
-                        </pre>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

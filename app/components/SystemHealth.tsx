@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSystemHealth } from '../hooks/useSystemHealth';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import SystemHealthRow, { StatusType, Vital } from './SystemHealthRow';
+import SystemHealthModal from './SystemHealthModal';
 
 /**
  * Get status color for traffic light
@@ -559,6 +560,9 @@ export default function SystemHealth() {
         lastUpdated,
         refetch,
     } = useSystemHealth();
+
+    // State for modal
+    const [selectedRow, setSelectedRow] = useState<RowData | null>(null);
 
     // Track which field was most recently updated
     const [latestUpdatedField, setLatestUpdatedField] = useState<string | null>(
@@ -1342,10 +1346,23 @@ export default function SystemHealth() {
                             updatedAt={row.updatedAt}
                             vitals={row.vitals}
                             rawData={row.rawData}
+                            onClick={() => setSelectedRow(row)}
                         />
                     ))}
                 </div>
             </div>
+
+            {/* Modal */}
+            <SystemHealthModal
+                isOpen={!!selectedRow}
+                onClose={() => setSelectedRow(null)}
+                icon={selectedRow?.icon || ''}
+                title={selectedRow?.title || ''}
+                status={selectedRow?.status || 'down'}
+                updatedAt={selectedRow?.updatedAt || null}
+                vitals={selectedRow?.vitals || []}
+                rawData={selectedRow?.rawData}
+            />
         </div>
     );
 }
