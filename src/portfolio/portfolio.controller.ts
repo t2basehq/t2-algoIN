@@ -14,6 +14,7 @@ import {
 import { PortfolioService } from '../services/portfolio.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { HealthService } from '../services/health.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 
@@ -59,6 +60,7 @@ export class PortfolioController {
     constructor(
         private readonly portfolioService: PortfolioService,
         private readonly supabaseService: SupabaseService,
+        private readonly healthService: HealthService,
     ) {}
 
     /**
@@ -133,6 +135,8 @@ export class PortfolioController {
                         this.logger.log(
                             `Notification created for user ${userId} due to DhanHQ auth error`,
                         );
+                        // Update health service after successful notification creation
+                        this.healthService.updateNotificationSuccess();
                     }
                 } catch (notifError) {
                     this.logger.error(
@@ -190,8 +194,9 @@ export class PositionsController {
     constructor(
         private readonly portfolioService: PortfolioService,
         private readonly supabaseService: SupabaseService,
+        private readonly healthService: HealthService,
     ) {}
-
+    
     /**
      * GET /api/v1/positions
      * Alias for /api/v1/portfolio/positions
@@ -265,6 +270,8 @@ export class PositionsController {
                         this.logger.log(
                             `Notification created for user ${userId} due to DhanHQ auth error`,
                         );
+                        // Update health service after successful notification creation
+                        this.healthService.updateNotificationSuccess();
                     }
                 } catch (notifError) {
                     this.logger.error(

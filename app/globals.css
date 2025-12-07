@@ -4406,25 +4406,85 @@ input:focus {
     flex-direction: column;
 }
 
+.system-health-container .card {
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+    padding: 24px;
+}
+
+.system-health-container .card::-webkit-scrollbar {
+    width: 8px;
+}
+
+.system-health-container .card::-webkit-scrollbar-track {
+    background: var(--bg-secondary);
+    border-radius: 4px;
+}
+
+.system-health-container .card::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+    transition: background var(--transition-fast);
+}
+
+.system-health-container .card::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-color);
+}
+
 .system-health-content {
     background: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: var(--shadow-md);
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: var(--shadow-lg);
     display: flex;
-    align-items: flex-start;
+    flex-direction: column;
+    align-items: stretch;
     justify-content: flex-start;
     position: relative;
-    overflow: visible;
+    overflow-y: auto;
+    overflow-x: hidden;
     height: 100%;
-    min-height: calc(100vh - 100px);
+    max-height: 100%;
+    min-height: 0;
+    gap: 16px;
+    width: 100%;
+    scrollbar-width: none; /* Firefox - hide scrollbar */
+    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
+}
+
+.system-health-content::-webkit-scrollbar {
+    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    width: 0;
+    height: 0;
 }
 
 .system-health-placeholder {
     color: var(--text-tertiary);
     font-size: 0.9rem;
     font-weight: 500;
+}
+
+/* Health Card Styling */
+.health-card {
+    transition: all var(--transition-base);
+    box-shadow: var(--shadow-sm);
+}
+
+.health-card:hover {
+    box-shadow: var(--shadow-lg);
+    transform: translateY(-2px);
+}
+
+.health-card-scroll {
+    scrollbar-width: none; /* Firefox - hide scrollbar */
+    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
+}
+
+.health-card-scroll::-webkit-scrollbar {
+    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    width: 0;
+    height: 0;
 }
 
 /* Page Content Section - Right Side */

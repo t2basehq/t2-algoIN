@@ -8,10 +8,10 @@ import {
     HttpStatus,
     Inject,
     forwardRef,
+    Optional,
 } from '@nestjs/common';
 import { SupabaseService } from './supabase.service.js';
 import { SwingEventsService } from './swing-events.service.js';
-import { MarketFeedWorkerService } from './market-feed-worker.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
 
@@ -71,12 +71,19 @@ interface TradeOrder {
 
 @Injectable()
 export class OrdersService {
+    private marketFeedWorkerService: any = null;
+
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly swingEventsService: SwingEventsService,
-        @Inject(forwardRef(() => MarketFeedWorkerService))
-        private readonly marketFeedWorkerService: MarketFeedWorkerService,
     ) {}
+
+    /**
+     * Set MarketFeedWorkerService (called after initialization to avoid circular dependency)
+     */
+    setMarketFeedWorkerService(service: any): void {
+        this.marketFeedWorkerService = service;
+    }
 
     /**
      * Fetch orders from trade_orders database table
@@ -193,8 +200,9 @@ export class OrdersService {
                 const averagePrice = dbOrder.avg_trading_price || 0;
 
                 // Check if order is actively being compared
+                // Use optional chaining to safely access the service if available
                 const comparingSwing =
-                    this.marketFeedWorkerService.getComparingSwing(orderId);
+                    this.marketFeedWorkerService?.getComparingSwing?.(orderId) ?? null;
                 const isComparingS1 = comparingSwing === 's1';
                 const isComparingS2 = comparingSwing === 's2';
 

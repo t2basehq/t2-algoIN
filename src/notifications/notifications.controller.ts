@@ -26,6 +26,7 @@ import {
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { HealthService } from '../services/health.service.js';
 
 interface CreateNotificationDto {
   message: string;
@@ -48,7 +49,10 @@ interface NotificationResponse {
 export class NotificationsController {
   private readonly logger = new Logger(NotificationsController.name);
 
-  constructor(private readonly supabaseService: SupabaseService) {}
+  constructor(
+    private readonly supabaseService: SupabaseService,
+    private readonly healthService: HealthService,
+  ) {}
 
   /**
    * POST /api/v1/notifications
@@ -110,6 +114,9 @@ export class NotificationsController {
       this.logger.log(
         `Successfully created notification ${notification.id} for user: ${userId}`,
       );
+
+      // Update health service after successful notification creation
+      this.healthService.updateNotificationSuccess();
 
       return {
         success: true,

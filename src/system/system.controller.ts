@@ -2,7 +2,16 @@
  * System API Controller v1
  */
 
-import { Controller, Get, Post, UseGuards, Logger } from '@nestjs/common';
+import {
+    Controller,
+    Get,
+    Post,
+    UseGuards,
+    Logger,
+    Header,
+    Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import {
     ApiTags,
     ApiOperation,
@@ -13,13 +22,19 @@ import {
 import { CacheService } from '../services/cache.service.js';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { HealthService } from '../services/health.service.js';
+import { MarketService } from '../services/market.service.js';
 import { TelegramNotificationService } from '../services/telegram-notification.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import {
     HealthResponseDto,
     SystemStatsResponseDto,
+    SystemHealthResponseDto,
+    WebSocketStatusResponseDto,
+    WorkersStatusResponseDto,
 } from '../common/dto/system.dto.js';
+import { CacheTTL } from '../common/decorators/cache.decorator.js';
 
 @ApiTags('System')
 @Controller('api/v1/system')
@@ -30,31 +45,30 @@ export class SystemController {
         private readonly cacheService: CacheService,
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly supabaseService: SupabaseService,
+        private readonly healthService: HealthService,
+        private readonly marketService: MarketService,
         private readonly telegramNotificationService: TelegramNotificationService,
     ) {}
 
     /**
      * GET /api/v1/system/health
-     * Health check endpoint
+     * Overall system health rollup endpoint
      */
     @Get('health')
+    @CacheTTL(12) // Cache for 12 seconds
     @ApiOperation({
-        summary: 'Health check',
+        summary: 'Get overall system health',
         description:
-            'Returns the health status of the system including uptime and memory usage. This endpoint is not rate limited.',
+            'Returns the overall health status of the system including all services. Cached for 10-15s.',
     })
     @ApiOkResponse({
-        description: 'System is healthy',
-        type: HealthResponseDto,
+        description: 'System health retrieved successfully',
+        type: SystemHealthResponseDto,
     })
-    getHealth(): HealthResponseDto {
-        return {
-            success: true,
-            status: 'healthy',
-            timestamp: new Date().toISOString(),
-            uptime: process.uptime(),
-            memory: process.memoryUsage(),
-        };
+    @Header('X-Cache', 'miss')
+    async getHealth(): Promise<SystemHealthResponseDto> {
+        const health = await this.healthService.getSystemHealth();
+        return health;
     }
 
     /**
@@ -95,33 +109,50 @@ export class SystemController {
 
     /**
      * GET /api/v1/system/websocket/status
-     * Get WebSocket connection status
+     * Get WebSocket connection status (Market Data)
      */
     @Get('websocket/status')
+    @CacheTTL(5) // Cache for 5 seconds
     @ApiOperation({
         summary: 'Get WebSocket connection status',
         description:
-            'Returns the current status of the DhanHQ WebSocket connection including connection state and subscription count.',
+            'Returns the current status of the DhanHQ WebSocket connection including last tick, reconnects, and health status.',
     })
     @ApiOkResponse({
         description: 'WebSocket status retrieved successfully',
-        schema: {
-            type: 'object',
-            properties: {
-                success: { type: 'boolean' },
-                connected: { type: 'boolean' },
-                subscribedCount: { type: 'number' },
-                timestamp: { type: 'string' },
-            },
-        },
+        type: WebSocketStatusResponseDto,
     })
-    getWebSocketStatus() {
-        const status = this.dhanWebSocketService.getConnectionStatus();
+    getWebSocketStatus(): WebSocketStatusResponseDto {
+        const metrics = this.dhanWebSocketService.getHealthMetrics();
+        const marketStatus = this.marketService.getMarketStatus();
+
+        // Determine status
+        let status: 'operational' | 'stale' | 'reconnecting' | 'down' = 'down';
+        if (!metrics.connected) {
+            status = 'down';
+        } else if (metrics.isReconnecting) {
+            status = 'reconnecting';
+        } else if (marketStatus.isOpen) {
+            // Market open - check last tick age
+            if (metrics.lastTickAgeSeconds <= 15) {
+                status = 'operational';
+            } else if (metrics.lastTickAgeSeconds <= 60) {
+                status = 'stale';
+            } else {
+                status = 'down';
+            }
+        } else {
+            // Market closed - any connection is operational
+            status = 'operational';
+        }
+
         return {
-            success: true,
-            connected: status.connected,
-            subscribedCount: status.subscribedCount,
-            timestamp: new Date().toISOString(),
+            connected: metrics.connected,
+            lastTickAt: metrics.lastTickAt?.toISOString() ?? null,
+            lastTickAgeSeconds: metrics.lastTickAgeSeconds,
+            subscribedSymbolsCount: metrics.subscribedSymbolsCount,
+            reconnectsLastHour: metrics.reconnectsLastHour,
+            status,
         };
     }
 
@@ -133,7 +164,7 @@ export class SystemController {
     @ApiOperation({
         summary: 'Kill all connections',
         description:
-            'Disconnects all WebSocket connections and stops all API polling. This is a killswitch to completely stop all data feeds.',
+            'Disconnects all WebSocket connections and stops all API polling. This is a killswitch to completely stop all data feeds. Authentication is optional - if a token is provided, notifications will be sent to the logged-in user.',
     })
     @ApiOkResponse({
         description: 'All connections killed successfully',
@@ -143,36 +174,132 @@ export class SystemController {
                 success: { type: 'boolean' },
                 message: { type: 'string' },
                 timestamp: { type: 'string' },
+                notification: { type: 'object' },
+                delay: {
+                    type: 'number',
+                    description:
+                        'Delay in milliseconds for how long the notification should stay visible (default: 10000ms = 10 seconds)',
+                },
             },
         },
     })
-    async killConnections() {
+    async killConnections(@Req() request: Request) {
         try {
             // Disconnect DhanHQ WebSocket
             await this.dhanWebSocketService.disconnect();
 
-            // Send Telegram notification when system disconnects
-            // Using empty string as userId since we use hardcoded chat ID anyway
-            try {
-                await this.telegramNotificationService.sendSystemDisconnectedNotification(
-                    '',
+            // Extract userId from request if token is provided (optional authentication)
+            let userId: string | undefined =
+                (request as any).userId || (request as any).user?.id;
+
+            // If not set by guard, try to extract from authorization header
+            if (!userId) {
+                const authHeader = request.headers.authorization;
+                if (authHeader) {
+                    try {
+                        const token = authHeader.replace('Bearer ', '').trim();
+                        const client = this.supabaseService.getClient();
+                        if (token && client) {
+                            const {
+                                data: { user },
+                                error,
+                            } = await client.auth.getUser(token);
+                            if (!error && user) {
+                                userId = user.id;
+                                this.logger.debug(
+                                    `Extracted userId from token: ${userId}`,
+                                );
+                            } else if (error) {
+                                this.logger.debug(
+                                    `Token verification failed: ${error.message}`,
+                                );
+                            }
+                        }
+                    } catch (error: any) {
+                        // Silent fail - token extraction is optional
+                        this.logger.debug(
+                            `Could not extract userId from token: ${error.message}`,
+                        );
+                    }
+                }
+            }
+
+            // Send Telegram notification when system disconnects (if authenticated)
+            if (userId) {
+                try {
+                    await this.telegramNotificationService.sendSystemDisconnectedNotification(
+                        userId,
+                    );
+                    this.logger.log(
+                        `Telegram notification sent for system disconnection to user ${userId}`,
+                    );
+                } catch (telegramError: any) {
+                    // Silent error handling - don't fail kill if Telegram fails
+                    this.logger.debug(
+                        `Failed to send Telegram notification: ${telegramError.message}`,
+                    );
+                }
+            }
+
+            // Get current time in IST format
+            const now = new Date();
+            const istTime = now.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+            });
+
+            // Create notification with time included (only if userId is available)
+            let notification = null;
+            if (userId) {
+                notification = await this.supabaseService.createNotification(
+                    userId,
+                    {
+                        message: `System disconnected at ${istTime} IST. All connections have been killed.`,
+                        type: 'warning',
+                        title: 'System Disconnected',
+                        metadata: {
+                            source: 'system',
+                            action: 'kill',
+                            timestamp: now.toISOString(),
+                            istTime: istTime,
+                            killTime: now.toISOString(),
+                        },
+                    },
                 );
-                this.logger.log(
-                    `Telegram notification sent for system disconnection`,
-                );
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail kill if Telegram fails
+
+                if (notification) {
+                    this.logger.log(
+                        `Notification created for user ${userId} after kill at ${istTime}`,
+                    );
+                    // Update health service after successful notification creation
+                    this.healthService.updateNotificationSuccess();
+                } else {
+                    this.logger.warn(
+                        `Failed to create notification for user ${userId} after kill`,
+                    );
+                }
+            } else {
                 this.logger.debug(
-                    `Failed to send Telegram notification: ${telegramError.message}`,
+                    'No user authenticated, skipping notification creation',
                 );
             }
 
+            // Return response with notification data and delay
             return {
                 success: true,
                 message: 'All connections killed successfully',
-                timestamp: new Date().toISOString(),
+                timestamp: now.toISOString(),
+                notification: notification || null,
+                delay: 10000, // 10 seconds in milliseconds
             };
         } catch (error: any) {
+            this.logger.error('Failed to kill connections:', error);
             return {
                 success: false,
                 message: error.message || 'Failed to kill connections',
@@ -191,7 +318,7 @@ export class SystemController {
     @ApiOperation({
         summary: 'Manually connect WebSocket',
         description:
-            'Manually triggers a connection to the DhanHQ WebSocket using the authenticated user\'s credentials. Useful for testing and debugging.',
+            "Manually triggers a connection to the DhanHQ WebSocket using the authenticated user's credentials. Useful for testing and debugging.",
     })
     @ApiOkResponse({
         description: 'WebSocket connection initiated',
@@ -211,7 +338,8 @@ export class SystemController {
     })
     async connectWebSocket(@CurrentUserId() userId: string) {
         try {
-            const statusBefore = this.dhanWebSocketService.getConnectionStatus();
+            const statusBefore =
+                this.dhanWebSocketService.getConnectionStatus();
             if (statusBefore.connected) {
                 return {
                     success: true,
@@ -329,6 +457,8 @@ export class SystemController {
                 this.logger.log(
                     `Notification created for user ${userId} after restart at ${istTime}`,
                 );
+                // Update health service after successful notification creation
+                this.healthService.updateNotificationSuccess();
             } else {
                 this.logger.warn(
                     `Failed to create notification for user ${userId} after restart`,
@@ -351,5 +481,24 @@ export class SystemController {
                 timestamp: new Date().toISOString(),
             };
         }
+    }
+
+    /**
+     * GET /api/v1/system/workers/status
+     * Get background workers status
+     */
+    @Get('workers/status')
+    @CacheTTL(8) // Cache for 8 seconds
+    @ApiOperation({
+        summary: 'Get workers status',
+        description:
+            'Returns the status of all background workers including orders polling, market feed, TP engine, and notifications.',
+    })
+    @ApiOkResponse({
+        description: 'Workers status retrieved successfully',
+        type: WorkersStatusResponseDto,
+    })
+    getWorkersStatus(): WorkersStatusResponseDto {
+        return this.healthService.getWorkersStatus();
     }
 }

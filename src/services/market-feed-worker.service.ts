@@ -22,6 +22,9 @@ import { TelegramNotificationService } from './telegram-notification.service.js'
 import { MarketGateway } from '../websocket/market.gateway.js';
 import { logger } from '../utils/logger.js';
 
+// Type-only import to avoid circular dependency at module load time
+type HealthServiceType = import('./health.service.js').HealthService;
+
 /**
  * Active order session for TP monitoring
  */
@@ -72,6 +75,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     // Test mode flag
     private testMode = false;
 
+    private healthService: HealthServiceType | null = null;
+
     constructor(
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly swingEventsService: SwingEventsService,
@@ -80,6 +85,13 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
     ) {}
+
+    /**
+     * Set HealthService (called after initialization to avoid circular dependency)
+     */
+    setHealthService(service: HealthServiceType | null): void {
+        this.healthService = service;
+    }
 
     async onModuleInit() {
         // Subscribe to swing:updated events
@@ -437,6 +449,11 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
         // Acquire lock
         this.acquireLock(session.orderId);
+
+        // Send heartbeat for TP engine
+        if (this.healthService) {
+            this.healthService.updateWorkerHeartbeat('tpEngine');
+        }
 
         try {
             // Check TP1 (S1 swing)

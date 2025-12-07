@@ -105,6 +105,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private isRateLimited = false;
     private rateLimitResetTime: number | null = null;
 
+    // Health monitoring metrics
+    private lastTickAt: Date | null = null;
+    private reconnectTimestamps: Date[] = []; // Track reconnects in last hour
+    private isReconnecting = false;
+
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly telegramNotificationService: TelegramNotificationService,
@@ -194,7 +199,15 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 // Logs removed
                 this.isConnected = true;
                 this.isConnecting = false;
+                this.isReconnecting = false;
                 this.resetReconnectAttempts();
+                // Record reconnect timestamp
+                this.reconnectTimestamps.push(new Date());
+                // Clean up old reconnects (older than 1 hour)
+                const oneHourAgo = Date.now() - 60 * 60 * 1000;
+                this.reconnectTimestamps = this.reconnectTimestamps.filter(
+                    (ts) => ts.getTime() > oneHourAgo,
+                );
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
                 
@@ -423,6 +436,38 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         return {
             connected: this.isConnected,
             subscribedCount: this.subscribedInstruments.size,
+        };
+    }
+
+    /**
+     * Get health metrics for system health monitoring
+     */
+    getHealthMetrics(): {
+        connected: boolean;
+        lastTickAt: Date | null;
+        lastTickAgeSeconds: number;
+        subscribedSymbolsCount: number;
+        reconnectsLastHour: number;
+        isReconnecting: boolean;
+    } {
+        const now = new Date();
+        const lastTickAgeSeconds = this.lastTickAt
+            ? Math.floor((now.getTime() - this.lastTickAt.getTime()) / 1000)
+            : Number.MAX_SAFE_INTEGER;
+
+        // Count reconnects in last hour
+        const oneHourAgo = Date.now() - 60 * 60 * 1000;
+        const reconnectsLastHour = this.reconnectTimestamps.filter(
+            (ts) => ts.getTime() > oneHourAgo,
+        ).length;
+
+        return {
+            connected: this.isConnected,
+            lastTickAt: this.lastTickAt,
+            lastTickAgeSeconds,
+            subscribedSymbolsCount: this.subscribedInstruments.size,
+            reconnectsLastHour,
+            isReconnecting: this.isReconnecting,
         };
     }
 
@@ -711,6 +756,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             | PrevClosePacketDto
             | OIDataPacketDto,
     ): void {
+        // Update last tick timestamp for health monitoring
+        this.lastTickAt = new Date();
+
         this.marketDataCallbacks.forEach((callback) => {
             try {
                 callback(data);
@@ -761,6 +809,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         }
 
         this.clearReconnectTimer();
+        this.isReconnecting = true;
 
         // Increment only if requested (for 1006 errors, it's already incremented)
         if (shouldIncrement) {
