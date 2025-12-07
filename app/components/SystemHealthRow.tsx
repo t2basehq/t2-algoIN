@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useValueChangeFlash, ChangeType } from '../hooks/useValueChangeFlash';
 
 export type StatusType = 'operational' | 'degraded' | 'down' | 'connected' | 'ok' | 'warning' | 'stale' | 'disconnected' | 'error' | 'reconnecting';
 
@@ -8,6 +9,15 @@ export interface Vital {
     label: string;
     value: string | number | null;
     color?: 'normal' | 'warn' | 'danger';
+    /**
+     * Unique key for tracking changes (e.g., 'latency', 'uptime', 'memory')
+     */
+    key?: string;
+    /**
+     * Function to determine if a change is good or bad
+     * Returns true for good change, false for bad change
+     */
+    isGoodChange?: (oldValue: any, newValue: any) => boolean;
 }
 
 interface SystemHealthRowProps {
@@ -84,6 +94,165 @@ function getVitalColor(color?: 'normal' | 'warn' | 'danger'): string {
     if (!color || color === 'normal') return '#E5E7EB';
     if (color === 'warn') return '#FACC15';
     return '#EF4444';
+}
+
+/**
+ * Get text color with flash state
+ */
+function getVitalColorWithFlash(
+    defaultColor: string,
+    flashState: ChangeType,
+): string {
+    if (flashState === 'good') {
+        return '#22C55E'; // Green for good changes
+    }
+    if (flashState === 'bad') {
+        return '#EF4444'; // Red for bad changes
+    }
+    return defaultColor; // Default color when no change
+}
+
+/**
+ * Determine if a change is good based on vital label and value type
+ */
+function getDefaultIsGoodChange(
+    label: string,
+    oldValue: any,
+    newValue: any,
+): boolean {
+    const labelLower = label.toLowerCase();
+
+    // For numeric values, determine based on label context
+    if (typeof oldValue === 'number' && typeof newValue === 'number') {
+        // Higher is better: uptime, memory (if not over limit), subscribed symbols
+        if (
+            labelLower.includes('uptime') ||
+            labelLower.includes('subscribed') ||
+            labelLower.includes('symbols')
+        ) {
+            return newValue > oldValue;
+        }
+
+        // Lower is better: latency, tick age, reconnects, cpu, memory usage
+        if (
+            labelLower.includes('latency') ||
+            labelLower.includes('age') ||
+            labelLower.includes('reconnect') ||
+            labelLower.includes('cpu')
+        ) {
+            return newValue < oldValue;
+        }
+
+        // Default: increase is good
+        return newValue > oldValue;
+    }
+
+    // For boolean values: true is generally good
+    if (typeof oldValue === 'boolean' && typeof newValue === 'boolean') {
+        return newValue && !oldValue;
+    }
+
+    // For string values: check for status improvements
+    if (typeof oldValue === 'string' && typeof newValue === 'string') {
+        const goodStatuses = ['yes', 'valid', 'operational', 'connected', 'ok'];
+        const badStatuses = ['no', 'invalid', 'down', 'disconnected', 'error'];
+
+        const oldLower = oldValue.toLowerCase();
+        const newLower = newValue.toLowerCase();
+
+        // If changed from bad to good
+        if (badStatuses.includes(oldLower) && goodStatuses.includes(newLower)) {
+            return true;
+        }
+        // If changed from good to bad
+        if (goodStatuses.includes(oldLower) && badStatuses.includes(newLower)) {
+            return false;
+        }
+    }
+
+    // Default: any change is neutral (no flash)
+    return false;
+}
+
+/**
+ * Format vital value for display
+ */
+function formatVitalValue(value: string | number | null, label: string): string {
+    if (value === null || value === undefined) return 'N/A';
+    
+    // If it's already a string, return as is
+    if (typeof value === 'string') return value;
+    
+    // Format numeric values based on label
+    const labelLower = label.toLowerCase();
+    
+    if (labelLower.includes('latency')) {
+        return `${value}ms`;
+    }
+    if (labelLower.includes('cpu')) {
+        return `${value.toFixed(1)}%`;
+    }
+    if (labelLower.includes('memory')) {
+        return `${(value / 1024).toFixed(2)}GB`;
+    }
+    if (labelLower.includes('uptime')) {
+        // Format uptime
+        const days = Math.floor(value / 86400);
+        const hours = Math.floor((value % 86400) / 3600);
+        const minutes = Math.floor((value % 3600) / 60);
+        if (days > 0) {
+            return `${days}d ${hours}h ${minutes}m`;
+        } else if (hours > 0) {
+            return `${hours}h ${minutes}m`;
+        } else {
+            return `${minutes}m`;
+        }
+    }
+    if (labelLower.includes('age') && labelLower.includes('tick')) {
+        return `${value}s`;
+    }
+    
+    // Default: return as string
+    return value.toString();
+}
+
+/**
+ * Individual Vital Item Component with change detection
+ */
+function VitalItem({ vital }: { vital: Vital }) {
+    // Use the change flash hook
+    const flashState = useValueChangeFlash(vital.value, {
+        isGoodChange: vital.isGoodChange || ((oldVal, newVal) => 
+            getDefaultIsGoodChange(vital.label, oldVal, newVal)
+        ),
+        flashDuration: 2000,
+    });
+
+    // Get default color
+    const defaultColor = getVitalColor(vital.color);
+    
+    // Get color with flash state
+    const displayColor = getVitalColorWithFlash(defaultColor, flashState);
+    
+    // Format value for display
+    const displayValue = formatVitalValue(vital.value, vital.label);
+
+    return (
+        <div className="flex flex-col">
+            <span
+                className="text-xs font-medium mb-0.5"
+                style={{ color: '#94A3B8' }}
+            >
+                {vital.label}
+            </span>
+            <span
+                className="text-sm font-normal transition-colors duration-200"
+                style={{ color: displayColor }}
+            >
+                {displayValue}
+            </span>
+        </div>
+    );
 }
 
 export default function SystemHealthRow({
@@ -199,20 +368,10 @@ export default function SystemHealthRow({
             <div className="py-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
                     {vitals.map((vital, index) => (
-                        <div key={index} className="flex flex-col">
-                            <span
-                                className="text-xs font-medium mb-0.5"
-                                style={{ color: '#94A3B8' }}
-                            >
-                                {vital.label}
-                            </span>
-                            <span
-                                className="text-sm font-normal"
-                                style={{ color: getVitalColor(vital.color) }}
-                            >
-                                {vital.value ?? 'N/A'}
-                            </span>
-                        </div>
+                        <VitalItem
+                            key={vital.key || `${vital.label}-${index}`}
+                            vital={vital}
+                        />
                     ))}
                 </div>
             </div>

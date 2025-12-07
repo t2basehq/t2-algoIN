@@ -933,29 +933,39 @@ export default function SystemHealth() {
         );
         const tradingVitals: Vital[] = [
             {
+                key: 'trading-latency',
                 label: 'REST Latency',
-                value: `${tradingStatus.lastRestLatencyMs}ms`,
+                value: tradingStatus.lastRestLatencyMs, // Use numeric value for change detection
                 color: colorValue({
                     value: tradingStatus.lastRestLatencyMs,
                     warn: 1000,
                     danger: 2000,
                 }),
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
             {
+                key: 'trading-last-success',
                 label: 'Last REST Success',
                 value: tradingStatus.lastRestSuccessAt
                     ? formatTimeAgo(tradingStatus.lastRestSuccessAt)
                     : 'N/A',
             },
             {
+                key: 'trading-token-valid',
                 label: 'Token Valid',
                 value: tradingStatus.tokenValid ? 'Yes' : 'No',
                 color: tradingStatus.tokenValid ? 'normal' : 'danger',
+                isGoodChange: (oldVal, newVal) =>
+                    newVal === 'Yes' && oldVal === 'No',
             },
             {
+                key: 'trading-rate-limited',
                 label: 'Rate Limited',
                 value: tradingStatus.rateLimited ? 'Yes' : 'No',
                 color: tradingStatus.rateLimited ? 'warn' : 'normal',
+                isGoodChange: (oldVal, newVal) =>
+                    newVal === 'No' && oldVal === 'Yes', // Not rate limited is good
             },
         ];
         if (tradingStatus.lastError) {
@@ -989,28 +999,38 @@ export default function SystemHealth() {
         );
         const marketDataVitals: Vital[] = [
             {
+                key: 'market-connected',
                 label: 'Connected',
                 value: webSocketStatus.connected ? 'Yes' : 'No',
                 color: webSocketStatus.connected ? 'normal' : 'danger',
+                isGoodChange: (oldVal, newVal) =>
+                    newVal === 'Yes' && oldVal === 'No',
             },
             {
+                key: 'market-tick-age',
                 label: 'Last Tick Age',
-                value: `${webSocketStatus.lastTickAgeSeconds}s`,
+                value: webSocketStatus.lastTickAgeSeconds, // Use numeric value
                 color: colorValue({
                     value: webSocketStatus.lastTickAgeSeconds,
                     warn: 30,
                     danger: 60,
                 }),
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
             {
+                key: 'market-symbols',
                 label: 'Subscribed Symbols',
-                value: webSocketStatus.subscribedSymbolsCount.toString(),
+                value: webSocketStatus.subscribedSymbolsCount, // Use numeric value
             },
             {
+                key: 'market-reconnects',
                 label: 'Reconnects (1h)',
-                value: webSocketStatus.reconnectsLastHour.toString(),
+                value: webSocketStatus.reconnectsLastHour, // Use numeric value
                 color:
                     webSocketStatus.reconnectsLastHour > 0 ? 'warn' : 'normal',
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
         ];
         const marketDataRow: RowData = {
@@ -1036,26 +1056,34 @@ export default function SystemHealth() {
         );
         const databaseVitals: Vital[] = [
             {
+                key: 'db-connected',
                 label: 'Connected',
                 value: databaseStatus.connected ? 'Yes' : 'No',
                 color: databaseStatus.connected ? 'normal' : 'danger',
+                isGoodChange: (oldVal, newVal) =>
+                    newVal === 'Yes' && oldVal === 'No',
             },
             {
+                key: 'db-latency',
                 label: 'Latency',
-                value: `${databaseStatus.latencyMs}ms`,
+                value: databaseStatus.latencyMs, // Use numeric value
                 color: colorValue({
                     value: databaseStatus.latencyMs,
                     warn: 1000,
                     danger: 2000,
                 }),
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
             {
+                key: 'db-last-read',
                 label: 'Last Read',
                 value: databaseStatus.lastReadSuccessAt
                     ? formatTimeAgo(databaseStatus.lastReadSuccessAt)
                     : 'N/A',
             },
             {
+                key: 'db-last-write',
                 label: 'Last Write',
                 value: databaseStatus.lastWriteSuccessAt
                     ? formatTimeAgo(databaseStatus.lastWriteSuccessAt)
@@ -1088,6 +1116,7 @@ export default function SystemHealth() {
         // Only show non-operational workers
         if (workersStatus.ordersPolling.status !== 'operational') {
             workersVitals.push({
+                key: 'worker-orders-polling',
                 label: 'Orders Polling',
                 value: workersStatus.ordersPolling.lastHeartbeatAt
                     ? formatTimeAgo(workersStatus.ordersPolling.lastHeartbeatAt)
@@ -1097,6 +1126,7 @@ export default function SystemHealth() {
         }
         if (workersStatus.marketFeedWorker.status !== 'operational') {
             workersVitals.push({
+                key: 'worker-market-feed',
                 label: 'Market Feed',
                 value: workersStatus.marketFeedWorker.lastHeartbeatAt
                     ? formatTimeAgo(
@@ -1108,6 +1138,7 @@ export default function SystemHealth() {
         }
         if (workersStatus.tpEngine.status !== 'operational') {
             workersVitals.push({
+                key: 'worker-tp-engine',
                 label: 'TP Engine',
                 value: workersStatus.tpEngine.lastHeartbeatAt
                     ? formatTimeAgo(workersStatus.tpEngine.lastHeartbeatAt)
@@ -1117,6 +1148,7 @@ export default function SystemHealth() {
         }
         if (workersStatus.notifications.status !== 'operational') {
             workersVitals.push({
+                key: 'worker-notifications',
                 label: 'Notifications',
                 value: workersStatus.notifications.lastHeartbeatAt
                     ? formatTimeAgo(workersStatus.notifications.lastHeartbeatAt)
@@ -1127,6 +1159,7 @@ export default function SystemHealth() {
         // If all operational, show a summary
         if (workersVitals.length === 0) {
             workersVitals.push({
+                key: 'workers-all',
                 label: 'All Workers',
                 value: 'Operational',
             });
@@ -1152,28 +1185,38 @@ export default function SystemHealth() {
         );
         const systemVitals: Vital[] = [
             {
+                key: 'system-uptime',
                 label: 'Uptime',
-                value: formatUptime(systemHealth.uptimeSeconds),
+                value: systemHealth.uptimeSeconds, // Use numeric value
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) > (oldVal as number), // Higher is better
             },
             {
+                key: 'system-cpu',
                 label: 'CPU',
-                value: `${systemHealth.cpuPercent.toFixed(1)}%`,
+                value: systemHealth.cpuPercent, // Use numeric value
                 color: colorValue({
                     value: systemHealth.cpuPercent,
                     warn: 80,
                     danger: 95,
                 }),
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
             {
+                key: 'system-memory',
                 label: 'Memory',
-                value: `${(systemHealth.memoryMB / 1024).toFixed(2)}GB`,
+                value: systemHealth.memoryMB, // Use numeric value
                 color: colorValue({
                     value: systemHealth.memoryMB,
                     warn: 8192,
                     danger: 16384,
                 }),
+                isGoodChange: (oldVal, newVal) =>
+                    (newVal as number) < (oldVal as number), // Lower is better
             },
             {
+                key: 'system-environment',
                 label: 'Environment',
                 value: systemHealth.environment || 'N/A',
             },
@@ -1194,7 +1237,38 @@ export default function SystemHealth() {
 
     // Legacy card building code removed - using row-based UI instead
 
-    // Rows are already in the correct order: Trading, Market Data, Database, Workers, System
+    // Define default order for cards
+    const defaultOrder = [
+        'Trading',
+        'Market Data',
+        'Database',
+        'Workers',
+        'System',
+    ];
+
+    // Step 1: Sort rows - red cards first, then maintain default order
+    const sortedRows = [...rows].sort((a, b) => {
+        const aIsRed = a.statusColor === 'red';
+        const bIsRed = b.statusColor === 'red';
+
+        // If both are red or both are not red, maintain default order
+        if (aIsRed === bIsRed) {
+            const aIndex = defaultOrder.indexOf(a.title);
+            const bIndex = defaultOrder.indexOf(b.title);
+            // If both found in default order, sort by index
+            if (aIndex !== -1 && bIndex !== -1) {
+                return aIndex - bIndex;
+            }
+            // If one not found, keep original order
+            return 0;
+        }
+
+        // If only one is red, red comes first
+        if (aIsRed) return -1;
+        if (bIsRed) return 1;
+
+        return 0;
+    });
 
     return (
         <div
@@ -1259,7 +1333,7 @@ export default function SystemHealth() {
 
                 {/* Health Rows */}
                 <div className="flex flex-col w-full px-2 md:px-4 lg:px-6 pb-10">
-                    {rows.map((row, index) => (
+                    {sortedRows.map((row, index) => (
                         <SystemHealthRow
                             key={`${row.title}-${index}`}
                             icon={row.icon}
