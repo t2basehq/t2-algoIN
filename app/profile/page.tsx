@@ -16,6 +16,7 @@ function ProfilePageContent() {
         isKilled,
         showKillConfirm,
         showRestartConfirm,
+        isProcessing,
         closeKillConfirm,
         closeRestartConfirm,
         kill,
@@ -60,6 +61,7 @@ function ProfilePageContent() {
                 type="danger"
                 onConfirm={handleKillConfirm}
                 onCancel={closeKillConfirm}
+                isLoading={isProcessing}
             />
 
             <ConfirmationDialog
@@ -71,6 +73,7 @@ function ProfilePageContent() {
                 type="info"
                 onConfirm={handleRestartConfirm}
                 onCancel={closeRestartConfirm}
+                isLoading={isProcessing}
             />
         </>
     );

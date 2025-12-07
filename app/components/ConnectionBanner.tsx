@@ -63,24 +63,8 @@ export default function ConnectionBanner() {
         return null;
     }
 
-    return (
-        <div className="connection-banner" style={{
-            opacity: showBanner ? 1 : 0,
-            transition: 'opacity 0.3s ease-in-out',
-        }}>
-            <div className="connection-banner-content">
-                <div className="connection-banner-icon">
-                    ⚠️
-                </div>
-                <div className="connection-banner-text">
-                    <strong>Backend API Disconnected</strong>
-                    <p>
-                        Cannot connect to the backend server. Please ensure the NestJS server is running on http://localhost:3000. Run "npm run dev:backend" or "npm run dev" to start the server.
-                    </p>
-                </div>
-            </div>
-        </div>
-    );
+    // Banner disabled - always return null
+    return null;
 }
 
 

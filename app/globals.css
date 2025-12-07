@@ -150,6 +150,16 @@ body::before {
         filter var(--transition-base);
 }
 
+/* Dim page content section when killswitch is active */
+.page-content-section {
+    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
+}
+
+/* Dim header when killswitch is active (fallback for inline styles) */
+header {
+    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
+}
+
 /* Keep status indicator and killswitch button fully visible and active */
 .container.killswitch-active header .status-indicator,
 .container.killswitch-active .status-indicator {

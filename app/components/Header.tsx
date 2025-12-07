@@ -271,7 +271,18 @@ export default function Header({ connectionStatus }: HeaderProps) {
     return (
         <header>
             <div className="header-inner">
-                <div className="header-content">
+                <div
+                    className="header-content"
+                    style={{
+                        opacity: isKilled ? 0.4 : 1,
+                        filter: isKilled
+                            ? 'grayscale(0.6) brightness(0.6)'
+                            : 'none',
+                        pointerEvents: isKilled ? 'none' : 'auto',
+                        transition:
+                            'opacity 0.3s ease-in-out, filter 0.3s ease-in-out',
+                    }}
+                >
                     <div className="logo-container">
                         <div className="logo-circle">
                             <span className="logo-text">T2</span>
@@ -334,7 +345,18 @@ export default function Header({ connectionStatus }: HeaderProps) {
                     </nav>
                 </div>
                 <div className="header-right">
-                    <div className="market-status-indicator">
+                    <div
+                        className="market-status-indicator"
+                        style={{
+                            opacity: isKilled ? 0.4 : 1,
+                            filter: isKilled
+                                ? 'grayscale(0.6) brightness(0.6)'
+                                : 'none',
+                            pointerEvents: isKilled ? 'none' : 'auto',
+                            transition:
+                                'opacity 0.3s ease-in-out, filter 0.3s ease-in-out',
+                        }}
+                    >
                         <span
                             className={`market-status-dot ${isMarketOpen ? 'market-open' : 'market-closed'}`}
                         ></span>
@@ -342,7 +364,16 @@ export default function Header({ connectionStatus }: HeaderProps) {
                             {isMarketOpen ? 'Market Open' : 'Market Closed'}
                         </span>
                     </div>
-                    <div className="status-indicator">
+                    <div
+                        className="status-indicator"
+                        style={{
+                            opacity: 1,
+                            filter: 'none',
+                            pointerEvents: 'auto',
+                            position: 'relative',
+                            zIndex: 10000,
+                        }}
+                    >
                         <span
                             className={`status-dot ${
                                 connectionStatus === 'connected'
@@ -351,6 +382,10 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                       ? 'disconnected'
                                       : ''
                             }`}
+                            style={{
+                                opacity: 1,
+                                filter: 'none',
+                            }}
                         />
                         <span className="status-text">{getStatusText}</span>
                         {isKillSwitchMounted ? (
@@ -362,6 +397,13 @@ export default function Header({ connectionStatus }: HeaderProps) {
                                         ? 'Restart all connections'
                                         : 'Kill all connections'
                                 }
+                                style={{
+                                    opacity: 1,
+                                    filter: 'none',
+                                    pointerEvents: 'auto',
+                                    position: 'relative',
+                                    zIndex: 10001,
+                                }}
                             >
                                 <svg
                                     width="20"
@@ -402,6 +444,15 @@ export default function Header({ connectionStatus }: HeaderProps) {
                     <Link
                         href="/notifications"
                         className={`notification-icon-button ${pathname === '/notifications' ? 'active' : ''}`}
+                        style={{
+                            opacity: isKilled ? 0.4 : 1,
+                            filter: isKilled
+                                ? 'grayscale(0.6) brightness(0.6)'
+                                : 'none',
+                            pointerEvents: isKilled ? 'none' : 'auto',
+                            transition:
+                                'opacity 0.3s ease-in-out, filter 0.3s ease-in-out',
+                        }}
                     >
                         <svg
                             width="20"
@@ -422,6 +473,15 @@ export default function Header({ connectionStatus }: HeaderProps) {
                             className="user-menu"
                             onMouseEnter={() => setIsUserMenuOpen(true)}
                             onMouseLeave={() => setIsUserMenuOpen(false)}
+                            style={{
+                                opacity: isKilled ? 0.4 : 1,
+                                filter: isKilled
+                                    ? 'grayscale(0.6) brightness(0.6)'
+                                    : 'none',
+                                pointerEvents: isKilled ? 'none' : 'auto',
+                                transition:
+                                    'opacity 0.3s ease-in-out, filter 0.3s ease-in-out',
+                            }}
                         >
                             <Link
                                 href="/profile"

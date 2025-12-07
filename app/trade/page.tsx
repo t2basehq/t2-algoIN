@@ -169,6 +169,7 @@ export default function TradePage() {
         isKilled,
         showKillConfirm,
         showRestartConfirm,
+        isProcessing,
         closeKillConfirm,
         closeRestartConfirm,
         kill,
@@ -460,6 +461,7 @@ export default function TradePage() {
                 type="danger"
                 onConfirm={handleKillConfirm}
                 onCancel={closeKillConfirm}
+                isLoading={isProcessing}
             />
 
             <ConfirmationDialog
@@ -471,6 +473,7 @@ export default function TradePage() {
                 type="info"
                 onConfirm={handleRestartConfirm}
                 onCancel={closeRestartConfirm}
+                isLoading={isProcessing}
             />
         </>
     );

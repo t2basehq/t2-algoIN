@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useSystemHealth } from '../hooks/useSystemHealth';
+import { useKillSwitch } from '../contexts/KillSwitchContext';
 
 /**
  * Get status color for traffic light
@@ -509,6 +510,7 @@ function useValueFlash<T>(
 }
 
 export default function SystemHealth() {
+    const { isKilled } = useKillSwitch();
     const {
         systemHealth,
         webSocketStatus,
@@ -852,7 +854,14 @@ export default function SystemHealth() {
 
     if (isLoading && !systemHealth) {
         return (
-            <div className="system-health-container">
+            <div
+                className="system-health-container"
+                style={{
+                    opacity: isKilled ? 0.5 : 1,
+                    pointerEvents: isKilled ? 'none' : 'auto',
+                    transition: 'opacity 0.3s ease-in-out',
+                }}
+            >
                 <div className="system-health-content">
                     <div className="text-center py-12">
                         <div
@@ -872,7 +881,14 @@ export default function SystemHealth() {
     }
 
     return (
-        <div className="system-health-container">
+        <div
+            className="system-health-container"
+            style={{
+                opacity: isKilled ? 0.5 : 1,
+                pointerEvents: isKilled ? 'none' : 'auto',
+                transition: 'opacity 0.3s ease-in-out',
+            }}
+        >
             <div className="system-health-content">
                 {/* Header Section */}
                 <div
@@ -885,25 +901,41 @@ export default function SystemHealth() {
                     <div className="flex items-center gap-2 mb-2">
                         <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></div>
                         <h1
-                            className="text-lg font-bold tracking-tight"
-                            style={{ color: 'var(--text-primary)' }}
+                            className="tracking-tight"
+                            style={{
+                                color: 'var(--text-tertiary)',
+                                fontSize: '1.5rem',
+                                fontWeight: 500,
+                                textAlign: 'center',
+                            }}
                         >
                             System Health
                         </h1>
                     </div>
                     <div className="pl-3.5">
                         <p
-                            className="text-xs font-medium"
-                            style={{ color: 'var(--text-secondary)' }}
+                            className="font-medium"
+                            style={{
+                                color: 'var(--text-secondary)',
+                                fontSize: '0.65rem',
+                                textAlign: 'center',
+                            }}
                         >
                             Last updated at{' '}
                             <span
-                                className="font-normal text-[10px]"
-                                style={{ color: 'var(--text-tertiary)' }}
+                                className="font-normal"
+                                style={{
+                                    color: 'var(--text-tertiary)',
+                                    fontSize: '0.6rem',
+                                }}
                             >
-                                {lastUpdated
-                                    ? formatDateTime(lastUpdated)
-                                    : 'Loading...'}
+                                {lastUpdated ? (
+                                    formatDateTime(lastUpdated)
+                                ) : (
+                                    <span className="system-health-placeholder">
+                                        Loading...
+                                    </span>
+                                )}
                             </span>
                         </p>
                     </div>

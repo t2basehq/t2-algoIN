@@ -142,6 +142,7 @@ function HomeContent() {
                 type="danger"
                 onConfirm={handleKillConfirm}
                 onCancel={closeKillConfirm}
+                isLoading={isProcessing}
             />
 
             <ConfirmationDialog
@@ -153,6 +154,7 @@ function HomeContent() {
                 type="info"
                 onConfirm={handleRestartConfirm}
                 onCancel={closeRestartConfirm}
+                isLoading={isProcessing}
             />
         </>
     );
