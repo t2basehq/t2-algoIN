@@ -24,6 +24,7 @@ import {
     ApiBearerAuth,
 } from '@nestjs/swagger';
 import { SupabaseService } from '../services/supabase.service.js';
+import { TelegramNotificationService } from '../services/telegram-notification.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SkipCache } from '../common/decorators/cache.decorator.js';
@@ -60,7 +61,10 @@ interface DhanProfileResponseDto {
 export class ProfileController {
     private readonly logger = new Logger(ProfileController.name);
 
-    constructor(private readonly supabaseService: SupabaseService) {}
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly telegramNotificationService: TelegramNotificationService,
+    ) {}
 
     /**
      * GET /api/v1/profile
@@ -521,6 +525,23 @@ export class ProfileController {
                 );
             }
 
+            // Send Telegram notification when token is updated
+            if (updatePayload.dhan_access_token) {
+                try {
+                    await this.telegramNotificationService.sendTokenUpdatedNotification(
+                        userId,
+                    );
+                    this.logger.log(
+                        `Telegram notification sent for token update to user ${userId}`,
+                    );
+                } catch (telegramError: any) {
+                    // Silent error handling - don't fail update if Telegram fails
+                    this.logger.debug(
+                        `Failed to send Telegram notification: ${telegramError.message}`,
+                    );
+                }
+            }
+
             return {
                 success: true,
                 data: {
@@ -711,6 +732,21 @@ export class ProfileController {
                             errorData.errorCode === 'DH-901' ||
                             errorText.includes('invalid or expired')
                         ) {
+                            // Send Telegram notification for expired token
+                            try {
+                                await this.telegramNotificationService.sendTokenExpiredNotification(
+                                    userId,
+                                );
+                                this.logger.log(
+                                    `[dhan-profile] Telegram notification sent for expired token to user ${userId}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail API call if Telegram fails
+                                this.logger.debug(
+                                    `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
+                                );
+                            }
+
                             return {
                                 success: false,
                                 data: {
@@ -726,6 +762,21 @@ export class ProfileController {
                             errorText.includes('invalid') ||
                             errorText.includes('expired')
                         ) {
+                            // Send Telegram notification for expired token
+                            try {
+                                await this.telegramNotificationService.sendTokenExpiredNotification(
+                                    userId,
+                                );
+                                this.logger.log(
+                                    `[dhan-profile] Telegram notification sent for expired token to user ${userId}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail API call if Telegram fails
+                                this.logger.debug(
+                                    `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
+                                );
+                            }
+
                             return {
                                 success: false,
                                 data: {
@@ -772,6 +823,24 @@ export class ProfileController {
 
             // Explicitly set status to 'Active' after spreading to ensure it's always present
             responseData.status = 'Active';
+            
+            // Check if timeToExpiry is "Expired" and send notification
+            if (responseData.timeToExpiry === 'Expired') {
+                try {
+                    await this.telegramNotificationService.sendTokenExpiredNotification(
+                        userId,
+                    );
+                    this.logger.log(
+                        `[dhan-profile] Telegram notification sent for expired token (from response) to user ${userId}`,
+                    );
+                } catch (telegramError: any) {
+                    // Silent error handling - don't fail API call if Telegram fails
+                    this.logger.debug(
+                        `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
+                    );
+                }
+            }
+            
             const prepareTime = Date.now() - prepareStart;
             this.logger.log(
                 `[dhan-profile] STEP 8 SUCCESS: Response prepared in ${prepareTime}ms. Status: ${responseData.status}, Keys: ${Object.keys(responseData).join(', ')}`,

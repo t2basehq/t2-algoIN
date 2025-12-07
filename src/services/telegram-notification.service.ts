@@ -17,21 +17,38 @@ interface TelegramMessage {
 export class TelegramNotificationService implements OnModuleInit {
     private readonly logger = new Logger(TelegramNotificationService.name);
     private readonly TELEGRAM_API_URL = 'https://api.telegram.org/bot';
+    private systemConnectedNotificationSent = false; // Track if connected notification already sent
+    private systemDisconnectedNotificationSent = false; // Track if disconnected notification already sent
+    private webSocketConnectedNotificationSent = false; // Track if WebSocket connected notification already sent
+    private lastWebSocketNotificationTime: number = 0; // Timestamp of last WebSocket notification
+    private readonly WEBSOCKET_NOTIFICATION_COOLDOWN = 60000; // 60 seconds cooldown between notifications
 
     async onModuleInit() {
         this.logger.log('TelegramNotificationService initialized');
     }
 
     /**
-     * Get Telegram bot token from environment
+     * Get Telegram bot token from environment or hardcoded for testing
      */
     private getBotToken(): string | null {
-        const token = process.env.TELEGRAM_BOT_TOKEN;
+        // Hardcoded for testing
+        const HARDCODED_BOT_TOKEN = '8241216328:AAGxpa-R6KLqXypvk1DDK1jj7RjS3dnGvr0';
+        
+        // Use hardcoded token for testing, fallback to env var
+        const token = HARDCODED_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN;
         if (!token) {
             this.logger.warn('TELEGRAM_BOT_TOKEN not found in environment variables');
             return null;
         }
         return token;
+    }
+
+    /**
+     * Get hardcoded test chat ID
+     */
+    private getTestChatId(): string {
+        // Hardcoded for testing
+        return '1180041413';
     }
 
     /**
@@ -144,11 +161,201 @@ export class TelegramNotificationService implements OnModuleInit {
     }
 
     /**
-     * Send system connected notification
+     * Send system connected notification (only once per connection)
      */
     async sendSystemConnectedNotification(userId: string): Promise<boolean> {
-        const message = 'SYSTEM_CONNECTED';
-        return await this.sendNotification(userId, message);
+        // Check if notification already sent
+        if (this.systemConnectedNotificationSent) {
+            this.logger.debug(
+                '[Telegram] SYSTEM CONNECTED notification already sent, skipping',
+            );
+            return true;
+        }
+
+        // Use hardcoded chat ID for testing
+        const testChatId = this.getTestChatId();
+        const message = 'SYSTEM CONNECTED';
+        const botToken = this.getBotToken();
+        
+        this.logger.log(
+            `[Telegram] Sending SYSTEM CONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+        );
+        
+        const result = await this.sendTelegramMessage(testChatId, message);
+        
+        if (result) {
+            this.logger.log(
+                `[Telegram] Successfully sent SYSTEM CONNECTED notification to chat ID: ${testChatId}`,
+            );
+            // Mark as sent so it won't send again until disconnected
+            this.systemConnectedNotificationSent = true;
+            // Reset disconnected flag so it can send again on next disconnect
+            this.systemDisconnectedNotificationSent = false;
+        } else {
+            this.logger.error(
+                `[Telegram] Failed to send SYSTEM CONNECTED notification to chat ID: ${testChatId}`,
+            );
+        }
+        
+        return result;
+    }
+
+    /**
+     * Send WebSocket connected notification (only once per connection with cooldown)
+     */
+    async sendWebSocketConnectedNotification(userId: string): Promise<boolean> {
+        const now = Date.now();
+        const timeSinceLastNotification = now - this.lastWebSocketNotificationTime;
+        
+        // Check if notification already sent in this connection session
+        if (this.webSocketConnectedNotificationSent) {
+            this.logger.debug(
+                '[Telegram] WEBSOCKET CONNECTED notification already sent in this session, skipping',
+            );
+            return true;
+        }
+        
+        // Check cooldown period to prevent spam during rapid reconnections
+        if (timeSinceLastNotification < this.WEBSOCKET_NOTIFICATION_COOLDOWN) {
+            const remainingCooldown = Math.ceil((this.WEBSOCKET_NOTIFICATION_COOLDOWN - timeSinceLastNotification) / 1000);
+            this.logger.debug(
+                `[Telegram] WEBSOCKET CONNECTED notification in cooldown period (${remainingCooldown}s remaining), skipping`,
+            );
+            return true;
+        }
+
+        // Use hardcoded chat ID for testing
+        const testChatId = this.getTestChatId();
+        const message = 'WEBSOCKET CONNECTED';
+        const botToken = this.getBotToken();
+        
+        this.logger.log(
+            `[Telegram] Sending WEBSOCKET CONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+        );
+        
+        const result = await this.sendTelegramMessage(testChatId, message);
+        
+        if (result) {
+            this.logger.log(
+                `[Telegram] Successfully sent WEBSOCKET CONNECTED notification to chat ID: ${testChatId}`,
+            );
+            // Mark as sent so it won't send again until disconnected
+            this.webSocketConnectedNotificationSent = true;
+            // Update timestamp for cooldown
+            this.lastWebSocketNotificationTime = now;
+        } else {
+            this.logger.error(
+                `[Telegram] Failed to send WEBSOCKET CONNECTED notification to chat ID: ${testChatId}`,
+            );
+        }
+        
+        return result;
+    }
+
+    /**
+     * Reset WebSocket connected notification flag (call when WebSocket manually disconnects)
+     * Note: This should only be called on manual disconnect, not on automatic reconnection attempts
+     */
+    resetWebSocketConnectedNotification(): void {
+        this.webSocketConnectedNotificationSent = false;
+        // Don't reset the timestamp - keep cooldown active to prevent spam
+        this.logger.debug('[Telegram] WebSocket connected notification flag reset (manual disconnect)');
+    }
+
+    /**
+     * Send token expired notification
+     */
+    async sendTokenExpiredNotification(userId: string): Promise<boolean> {
+        // Use hardcoded chat ID for testing
+        const testChatId = this.getTestChatId();
+        const message = 'TOKEN EXPIRED';
+        const botToken = this.getBotToken();
+        
+        this.logger.log(
+            `[Telegram] Sending TOKEN EXPIRED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+        );
+        
+        const result = await this.sendTelegramMessage(testChatId, message);
+        
+        if (result) {
+            this.logger.log(
+                `[Telegram] Successfully sent TOKEN EXPIRED notification to chat ID: ${testChatId}`,
+            );
+        } else {
+            this.logger.error(
+                `[Telegram] Failed to send TOKEN EXPIRED notification to chat ID: ${testChatId}`,
+            );
+        }
+        
+        return result;
+    }
+
+    /**
+     * Send token updated notification
+     */
+    async sendTokenUpdatedNotification(userId: string): Promise<boolean> {
+        // Use hardcoded chat ID for testing
+        const testChatId = this.getTestChatId();
+        const message = 'TOKEN UPDATED';
+        const botToken = this.getBotToken();
+        
+        this.logger.log(
+            `[Telegram] Sending TOKEN UPDATED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+        );
+        
+        const result = await this.sendTelegramMessage(testChatId, message);
+        
+        if (result) {
+            this.logger.log(
+                `[Telegram] Successfully sent TOKEN UPDATED notification to chat ID: ${testChatId}`,
+            );
+        } else {
+            this.logger.error(
+                `[Telegram] Failed to send TOKEN UPDATED notification to chat ID: ${testChatId}`,
+            );
+        }
+        
+        return result;
+    }
+
+    /**
+     * Send system disconnected notification (only once per disconnection)
+     */
+    async sendSystemDisconnectedNotification(userId: string): Promise<boolean> {
+        // Check if notification already sent
+        if (this.systemDisconnectedNotificationSent) {
+            this.logger.debug(
+                '[Telegram] SYSTEM DISCONNECTED notification already sent, skipping',
+            );
+            return true;
+        }
+
+        // Use hardcoded chat ID for testing
+        const testChatId = this.getTestChatId();
+        const message = 'SYSTEM DISCONNECTED';
+        const botToken = this.getBotToken();
+        
+        this.logger.log(
+            `[Telegram] Sending SYSTEM DISCONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+        );
+        
+        const result = await this.sendTelegramMessage(testChatId, message);
+        
+        if (result) {
+            this.logger.log(
+                `[Telegram] Successfully sent SYSTEM DISCONNECTED notification to chat ID: ${testChatId}`,
+            );
+            // Mark as sent so it won't send again until connected
+            this.systemDisconnectedNotificationSent = true;
+            // Reset connected flag so it can send again on next connect
+            this.systemConnectedNotificationSent = false;
+        } else {
+            this.logger.error(
+                `[Telegram] Failed to send SYSTEM DISCONNECTED notification to chat ID: ${testChatId}`,
+            );
+        }
+        
+        return result;
     }
 
     /**

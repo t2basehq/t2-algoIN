@@ -198,10 +198,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
                 
-                // Send Telegram notification when system connects
+                // Send Telegram notification when WebSocket connects
+                // The notification service has a flag to prevent spam, so it will only send once per connection session
                 if (this.currentUserId) {
                     this.telegramNotificationService
-                        .sendSystemConnectedNotification(this.currentUserId)
+                        .sendWebSocketConnectedNotification(this.currentUserId)
                         .catch((error) => {
                             // Silent error handling - don't fail connection if Telegram fails
                             this.logger.debug(
@@ -265,6 +266,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.isConnecting = false;
                 this.stopPingPong();
                 this.notifyConnectionStatus('disconnected');
+                
+                // Note: We do NOT reset the notification flag here because this close event
+                // triggers automatic reconnection. The flag should only be reset on manual disconnect.
+                // This prevents spam notifications during automatic reconnection attempts.
 
                 // Handle code 1006 (Abnormal Closure) - usually auth failure
                 if (code === 1006) {
@@ -331,6 +336,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.isConnected = false;
         this.stopPingPong();
         this.clearReconnectTimer();
+        
+        // Reset WebSocket connected notification flag so it can send again on next connect
+        this.telegramNotificationService.resetWebSocketConnectedNotification();
     }
 
     /**

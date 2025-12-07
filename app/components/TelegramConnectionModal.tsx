@@ -19,6 +19,7 @@ export default function TelegramConnectionModal({
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
+    const [isAccordionOpen, setIsAccordionOpen] = useState(false);
 
     // Initialize chatId with current value if available
     useEffect(() => {
@@ -159,28 +160,65 @@ export default function TelegramConnectionModal({
                             about order events, system status, and swing TP hits.
                         </p>
                         <div className="telegram-help-box">
-                            <strong>How to get your Chat ID:</strong>
-                            <ol>
-                                <li>
-                                    Start a conversation with your Telegram bot
-                                </li>
-                                <li>
-                                    Send any message to the bot
-                                </li>
-                                <li>
-                                    Visit:{' '}
-                                    <code>
-                                        https://api.telegram.org/bot{'<YOUR_BOT_TOKEN>'}
-                                        /getUpdates
-                                    </code>
-                                </li>
-                                <li>
-                                    Look for{' '}
-                                    <code>"chat":{'{"id":123456789}'}</code> in
-                                    the response
-                                </li>
-                                <li>Copy the number (e.g., 123456789)</li>
-                            </ol>
+                            <button
+                                type="button"
+                                className="telegram-accordion-header"
+                                onClick={() => setIsAccordionOpen(!isAccordionOpen)}
+                                aria-expanded={isAccordionOpen}
+                            >
+                                <strong>How to get your Chat ID:</strong>
+                                <svg
+                                    className={`telegram-accordion-icon ${isAccordionOpen ? 'open' : ''}`}
+                                    width="20"
+                                    height="20"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                >
+                                    <polyline points="6 9 12 15 18 9"></polyline>
+                                </svg>
+                            </button>
+                            {isAccordionOpen && (
+                                <div className="telegram-accordion-content">
+                                    <ol>
+                                        <li>
+                                            Click to open{' '}
+                                            <a
+                                                href="https://t.me/T2Base_bot"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="telegram-link"
+                                            >
+                                                T2Base_bot
+                                            </a>
+                                        </li>
+                                        <li>
+                                            Start a conversation with your Telegram bot
+                                        </li>
+                                        <li>
+                                            Send any message to the bot
+                                        </li>
+                                        <li>
+                                            Visit:{' '}
+                                            <a
+                                                href="https://api.telegram.org/bot8241216328:AAGxpa-R6KLqXypvk1DDK1jj7RjS3dnGvr0/getUpdates"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="telegram-link"
+                                            >
+                                                Telegram for Chat Id
+                                            </a>
+                                        </li>
+                                        <li>
+                                            Look for{' '}
+                                            <code>"chat":{'{"id":123456789}'}</code> in
+                                            the response
+                                        </li>
+                                        <li>Copy the number (e.g., 123456789)</li>
+                                    </ol>
+                                </div>
+                            )}
                         </div>
                     </div>
 

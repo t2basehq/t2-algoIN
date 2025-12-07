@@ -78,6 +78,22 @@ export default function DhanAPIDashboard() {
         }
     }, [profileData?.tokenValidity, credentials?.dhan_access_token]);
 
+    // Check for expired token from API response and send notification
+    // Note: Backend also sends notification automatically, but we check here for frontend awareness
+    useEffect(() => {
+        if (!profileData?.timeToExpiry) {
+            return;
+        }
+
+        // Check if timeToExpiry is "Expired"
+        if (profileData.timeToExpiry === 'Expired') {
+            // Note: Telegram notification "TOKEN EXPIRED" is sent automatically by backend
+            // when the dhan-profile API returns timeToExpiry: "Expired"
+            // This useEffect is for frontend awareness/logging if needed
+            console.log('[DhanAPIDashboard] Token expired detected from API response');
+        }
+    }, [profileData?.timeToExpiry]);
+
     const handleCopyToken = async (token: string) => {
         try {
             await navigator.clipboard.writeText(token);
@@ -116,6 +132,9 @@ export default function DhanAPIDashboard() {
             if (success) {
                 // Show success message
                 alert('Access token updated successfully!');
+                
+                // Note: Telegram notification "TOKEN UPDATED" is sent automatically by backend
+                // when the token is updated via the API
 
                 // Clear form state
                 setShowUpdateForm(false);
