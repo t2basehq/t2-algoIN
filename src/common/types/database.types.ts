@@ -47,6 +47,7 @@ export interface Profile {
   dhan_access_token?: string;
   dhan_client_id?: string;
   dhan_token_validity?: string; // Format: "06/12/2025 13:09" (DD/MM/YYYY HH:mm)
+  telegram_chat_id?: string; // Telegram chat ID for notifications
   created_at?: string;
   updated_at?: string;
 }

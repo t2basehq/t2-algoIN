@@ -9,6 +9,7 @@ import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js'
 import { SwingEventsService } from '../services/swing-events.service.js';
 import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
 import { HealthService } from '../services/health.service.js';
+import { TelegramNotificationService } from '../services/telegram-notification.service.js';
 import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { CacheInterceptor } from '../common/interceptors/cache.interceptor.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
@@ -23,6 +24,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         SwingEventsService,
         MarketFeedWorkerService,
         HealthService,
+        TelegramNotificationService,
         {
             provide: APP_INTERCEPTOR,
             useClass: CacheInterceptor,
@@ -35,6 +37,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         SwingEventsService,
         MarketFeedWorkerService,
         HealthService,
+        TelegramNotificationService,
     ],
 })
 export class CoreModule implements OnModuleInit {

@@ -18,6 +18,7 @@ import {
     SwingUpdatedEvent,
 } from './swing-events.service.js';
 import { SupabaseService } from './supabase.service.js';
+import { TelegramNotificationService } from './telegram-notification.service.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
 import { logger } from '../utils/logger.js';
 
@@ -80,6 +81,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly swingEventsService: SwingEventsService,
         private readonly supabaseService: SupabaseService,
+        private readonly telegramNotificationService: TelegramNotificationService,
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
     ) {}
@@ -611,6 +613,22 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             } catch (emitError: any) {
                 // Log removed - silent error handling
             }
+
+            // Send Telegram notification to all users with telegram_chat_id
+            try {
+                await this.sendTelegramNotificationToAllUsers('TP1', {
+                    orderId: session.orderId,
+                    tradingSymbol: session.tradingSymbol || 'N/A',
+                    swingValue: session.s1_sp_data!,
+                    spotPrice: spotPrice,
+                    orderSecurityPrice: orderSecurityPrice,
+                });
+            } catch (telegramError: any) {
+                // Silent error handling - don't fail TP hit processing if Telegram fails
+                this.logger.debug(
+                    `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
+                );
+            }
         } catch (error: any) {
             // Log removed
         }
@@ -666,6 +684,22 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 });
             } catch (emitError: any) {
                 // Log removed - silent error handling
+            }
+
+            // Send Telegram notification to all users with telegram_chat_id
+            try {
+                await this.sendTelegramNotificationToAllUsers('TP2', {
+                    orderId: session.orderId,
+                    tradingSymbol: session.tradingSymbol || 'N/A',
+                    swingValue: session.s2_sp_data!,
+                    spotPrice: spotPrice,
+                    orderSecurityPrice: orderSecurityPrice,
+                });
+            } catch (telegramError: any) {
+                // Silent error handling - don't fail TP hit processing if Telegram fails
+                this.logger.debug(
+                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                );
             }
         } catch (error: any) {
             // Log removed
@@ -763,6 +797,66 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             }
         } catch (error: any) {
             throw error;
+        }
+    }
+
+    /**
+     * Send Telegram notification to all users with telegram_chat_id
+     */
+    private async sendTelegramNotificationToAllUsers(
+        tpType: 'TP1' | 'TP2',
+        orderData: {
+            orderId: string;
+            tradingSymbol: string;
+            swingValue: number;
+            spotPrice: number;
+            orderSecurityPrice?: number | null;
+        },
+    ): Promise<void> {
+        try {
+            if (!this.supabaseService.isDatabaseConnected()) {
+                return;
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                return;
+            }
+
+            // Get all users with telegram_chat_id
+            const { data: profiles, error } = await client
+                .from('profiles')
+                .select('id, telegram_chat_id')
+                .not('telegram_chat_id', 'is', null);
+
+            if (error) {
+                this.logger.error(
+                    `Failed to fetch users for Telegram notification: ${error.message}`,
+                );
+                return;
+            }
+
+            if (!profiles || profiles.length === 0) {
+                this.logger.debug('No users with telegram_chat_id found');
+                return;
+            }
+
+            // Send notification to all users with telegram_chat_id
+            const userIds = profiles.map((p) => p.id).filter((id) => id);
+            
+            await Promise.allSettled(
+                userIds.map((userId) =>
+                    this.telegramNotificationService.sendSwingTPHitNotification(
+                        userId,
+                        tpType,
+                        orderData,
+                    ),
+                ),
+            );
+        } catch (error: any) {
+            this.logger.error(
+                `Error sending Telegram notifications to all users: ${error.message}`,
+            );
         }
     }
 

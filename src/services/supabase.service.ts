@@ -802,6 +802,7 @@ export class SupabaseService implements OnModuleInit {
         profileData: {
             dhan_access_token?: string;
             dhan_client_id?: string;
+            telegram_chat_id?: string;
         },
     ): Promise<Profile | null> {
         if (!this.isDatabaseConnected()) {
@@ -841,6 +842,11 @@ export class SupabaseService implements OnModuleInit {
             // Client ID doesn't need encryption (less sensitive)
             if (profileData.dhan_client_id !== undefined) {
                 dbData.dhan_client_id = profileData.dhan_client_id || null;
+            }
+
+            // Telegram chat ID doesn't need encryption
+            if (profileData.telegram_chat_id !== undefined) {
+                dbData.telegram_chat_id = profileData.telegram_chat_id || null;
             }
 
             // Use service role client for backend operations (bypasses RLS)
@@ -912,6 +918,7 @@ export class SupabaseService implements OnModuleInit {
             dhan_access_token?: string;
             dhan_client_id?: string;
             dhan_token_validity?: string;
+            telegram_chat_id?: string;
         },
     ): Promise<Profile | null> {
         if (!this.isDatabaseConnected()) {
@@ -978,6 +985,11 @@ export class SupabaseService implements OnModuleInit {
             // Token validity doesn't need encryption
             if (profileData.dhan_token_validity !== undefined) {
                 updateData.dhan_token_validity = profileData.dhan_token_validity || null;
+            }
+
+            // Telegram chat ID doesn't need encryption
+            if (profileData.telegram_chat_id !== undefined) {
+                updateData.telegram_chat_id = profileData.telegram_chat_id || null;
             }
 
             // Check if there's anything to update

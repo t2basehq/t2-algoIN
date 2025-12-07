@@ -15,6 +15,7 @@ import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js'
 import { SupabaseService } from '../services/supabase.service.js';
 import { HealthService } from '../services/health.service.js';
 import { MarketService } from '../services/market.service.js';
+import { TelegramNotificationService } from '../services/telegram-notification.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import {
@@ -37,6 +38,7 @@ export class SystemController {
         private readonly supabaseService: SupabaseService,
         private readonly healthService: HealthService,
         private readonly marketService: MarketService,
+        private readonly telegramNotificationService: TelegramNotificationService,
     ) {}
 
     /**
@@ -171,6 +173,22 @@ export class SystemController {
             // Disconnect DhanHQ WebSocket
             await this.dhanWebSocketService.disconnect();
 
+            // Send Telegram notification when system disconnects
+            // Using empty string as userId since we use hardcoded chat ID anyway
+            try {
+                await this.telegramNotificationService.sendSystemDisconnectedNotification(
+                    '',
+                );
+                this.logger.log(
+                    `Telegram notification sent for system disconnection`,
+                );
+            } catch (telegramError: any) {
+                // Silent error handling - don't fail kill if Telegram fails
+                this.logger.debug(
+                    `Failed to send Telegram notification: ${telegramError.message}`,
+                );
+            }
+
             return {
                 success: true,
                 message: 'All connections killed successfully',
@@ -283,6 +301,21 @@ export class SystemController {
         try {
             // Reconnect DhanHQ WebSocket
             await this.dhanWebSocketService.connect(userId);
+
+            // Send Telegram notification when system restarts
+            try {
+                await this.telegramNotificationService.sendSystemConnectedNotification(
+                    userId,
+                );
+                this.logger.log(
+                    `Telegram notification sent for system restart to user ${userId}`,
+                );
+            } catch (telegramError: any) {
+                // Silent error handling - don't fail restart if Telegram fails
+                this.logger.debug(
+                    `Failed to send Telegram notification: ${telegramError.message}`,
+                );
+            }
 
             // Get current time in IST format
             const now = new Date();

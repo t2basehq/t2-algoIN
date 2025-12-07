@@ -13,6 +13,7 @@ import {
 import WebSocket from 'ws';
 import { config } from '../config/config.js';
 import { SupabaseService } from './supabase.service.js';
+import { TelegramNotificationService } from './telegram-notification.service.js';
 import {
     SubscribeRequestDto,
     DisconnectRequestDto,
@@ -104,12 +105,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private isRateLimited = false;
     private rateLimitResetTime: number | null = null;
 
+<<<<<<< HEAD
     // Health monitoring metrics
     private lastTickAt: Date | null = null;
     private reconnectTimestamps: Date[] = []; // Track reconnects in last hour
     private isReconnecting = false;
 
-    constructor(private readonly supabaseService: SupabaseService) {}
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly telegramNotificationService: TelegramNotificationService,
+    ) {}
 
     async onModuleInit() {
         // Service initialized - logs removed for cleaner output
@@ -206,6 +211,19 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 );
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
+                
+                // Send Telegram notification when WebSocket connects
+                // The notification service has a flag to prevent spam, so it will only send once per connection session
+                if (this.currentUserId) {
+                    this.telegramNotificationService
+                        .sendWebSocketConnectedNotification(this.currentUserId)
+                        .catch((error) => {
+                            // Silent error handling - don't fail connection if Telegram fails
+                            this.logger.debug(
+                                `Failed to send Telegram notification: ${error.message}`,
+                            );
+                        });
+                }
             });
 
             this.ws.on('message', (data: WebSocket.Data) => {
@@ -262,6 +280,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.isConnecting = false;
                 this.stopPingPong();
                 this.notifyConnectionStatus('disconnected');
+                
+                // Note: We do NOT reset the notification flag here because this close event
+                // triggers automatic reconnection. The flag should only be reset on manual disconnect.
+                // This prevents spam notifications during automatic reconnection attempts.
 
                 // Handle code 1006 (Abnormal Closure) - usually auth failure
                 if (code === 1006) {
@@ -328,6 +350,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.isConnected = false;
         this.stopPingPong();
         this.clearReconnectTimer();
+        
+        // Reset WebSocket connected notification flag so it can send again on next connect
+        this.telegramNotificationService.resetWebSocketConnectedNotification();
     }
 
     /**
