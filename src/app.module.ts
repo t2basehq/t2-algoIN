@@ -15,6 +15,7 @@ import { PortfolioModule } from './portfolio/portfolio.module.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { TradingModule } from './trading/trading.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
@@ -41,6 +42,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     ProfileModule, // User profile management
     OrdersModule, // Orders management
     NotificationsModule, // Notifications management
+    TradingModule, // Trading API health
   ],
   controllers: [AppController],
   providers: [

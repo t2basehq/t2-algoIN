@@ -1,0 +1,523 @@
+/**
+ * Health Service
+ * Aggregates health checks from all services and provides unified health status
+ */
+
+import { Injectable, Logger } from '@nestjs/common';
+import { DhanHQWebSocketService } from './dhanhq-websocket.service.js';
+import { SupabaseService } from './supabase.service.js';
+import { MarketService } from './market.service.js';
+// Type-only imports to avoid circular dependency at module load time
+type OrdersPollingServiceType =
+    import('./orders-polling.service.js').OrdersPollingService;
+type MarketFeedWorkerServiceType =
+    import('./market-feed-worker.service.js').MarketFeedWorkerService;
+import { config } from '../config/config.js';
+import {
+    WS_THRESHOLDS,
+    TRADING_THRESHOLDS,
+    DATABASE_THRESHOLDS,
+    WORKER_THRESHOLDS,
+    AUTH_THRESHOLDS,
+    NOTIFICATIONS_THRESHOLDS,
+} from '../common/constants/health-thresholds.constants.js';
+
+/**
+ * Worker heartbeat storage
+ */
+interface WorkerHeartbeat {
+    lastHeartbeatAt: Date | null;
+    lastCycleMs: number | null;
+    metadata?: Record<string, any>;
+}
+
+@Injectable()
+export class HealthService {
+    private readonly logger = new Logger(HealthService.name);
+
+    // Worker heartbeats
+    private workerHeartbeats = new Map<string, WorkerHeartbeat>();
+
+    // Trading API health cache
+    private tradingHealthCache: {
+        data: any;
+        timestamp: Date;
+    } | null = null;
+    private readonly TRADING_CACHE_TTL = 30000; // 30 seconds
+
+    // Auth health tracking
+    private lastAuthValidationAt: Date | null = null;
+    private lastAuthValidationSuccess = false;
+
+    // Notifications health tracking
+    private lastNotificationSuccessAt: Date | null = null;
+
+    private ordersPollingService: OrdersPollingServiceType | null = null;
+    private marketFeedWorkerService: MarketFeedWorkerServiceType | null = null;
+
+    constructor(
+        private readonly dhanWebSocketService: DhanHQWebSocketService,
+        private readonly supabaseService: SupabaseService,
+        private readonly marketService: MarketService,
+    ) {}
+
+    /**
+     * Set OrdersPollingService (called after initialization to avoid circular dependency)
+     */
+    setOrdersPollingService(service: OrdersPollingServiceType | null): void {
+        this.ordersPollingService = service;
+    }
+
+    /**
+     * Set MarketFeedWorkerService (called after initialization to avoid circular dependency)
+     */
+    setMarketFeedWorkerService(
+        service: MarketFeedWorkerServiceType | null,
+    ): void {
+        this.marketFeedWorkerService = service;
+    }
+
+    /**
+     * Update worker heartbeat
+     */
+    updateWorkerHeartbeat(
+        workerName: string,
+        lastCycleMs?: number,
+        metadata?: Record<string, any>,
+    ): void {
+        this.workerHeartbeats.set(workerName, {
+            lastHeartbeatAt: new Date(),
+            lastCycleMs: lastCycleMs ?? null,
+            metadata,
+        });
+    }
+
+    /**
+     * Update auth validation status
+     */
+    updateAuthValidation(success: boolean): void {
+        this.lastAuthValidationAt = new Date();
+        this.lastAuthValidationSuccess = success;
+    }
+
+    /**
+     * Update notifications success
+     */
+    updateNotificationSuccess(): void {
+        this.lastNotificationSuccessAt = new Date();
+    }
+
+    /**
+     * Get overall system health
+     */
+    async getSystemHealth(): Promise<{
+        status: 'operational' | 'degraded' | 'down';
+        uptimeSeconds: number;
+        cpuPercent: number;
+        memoryMB: number;
+        environment: string;
+        lastUpdated: string;
+        services: {
+            auth: 'ok' | 'error';
+            database: 'ok' | 'error';
+            market_ws: 'connected' | 'stale' | 'disconnected';
+            trading_api: 'ok' | 'warning' | 'down';
+            notifications: 'ok' | 'error';
+        };
+    }> {
+        // Get system stats
+        const uptimeSeconds = process.uptime();
+        const memoryUsage = process.memoryUsage();
+        const memoryMB = Math.round(memoryUsage.heapUsed / 1024 / 1024);
+
+        // Calculate CPU percent (simplified - actual CPU monitoring requires more complex logic)
+        const cpuUsage = process.cpuUsage();
+        const cpuPercent = 0; // Placeholder - would need time-based calculation
+
+        const environment = process.env.NODE_ENV || 'development';
+
+        // Get service statuses
+        const authStatus = this.getAuthStatus();
+        const databaseStatus = await this.getDatabaseStatus();
+        const marketWsStatus = this.getMarketWsStatus();
+        const tradingApiStatus = await this.getTradingApiStatus();
+        const notificationsStatus = this.getNotificationsStatus();
+
+        // Map to overall status
+        const serviceStatuses = [
+            authStatus === 'ok' ? 'operational' : 'down',
+            databaseStatus === 'ok' ? 'operational' : 'down',
+            marketWsStatus === 'connected'
+                ? 'operational'
+                : marketWsStatus === 'stale'
+                  ? 'degraded'
+                  : 'down',
+            tradingApiStatus === 'ok'
+                ? 'operational'
+                : tradingApiStatus === 'warning'
+                  ? 'degraded'
+                  : 'down',
+            notificationsStatus === 'ok' ? 'operational' : 'down',
+        ];
+
+        // Determine overall status (worst case)
+        let overallStatus: 'operational' | 'degraded' | 'down' = 'operational';
+        if (serviceStatuses.includes('down')) {
+            overallStatus = 'down';
+        } else if (serviceStatuses.includes('degraded')) {
+            overallStatus = 'degraded';
+        }
+
+        return {
+            status: overallStatus,
+            uptimeSeconds,
+            cpuPercent,
+            memoryMB,
+            environment,
+            lastUpdated: new Date().toISOString(),
+            services: {
+                auth: authStatus,
+                database: databaseStatus,
+                market_ws: marketWsStatus,
+                trading_api: tradingApiStatus,
+                notifications: notificationsStatus,
+            },
+        };
+    }
+
+    /**
+     * Get auth status
+     */
+    private getAuthStatus(): 'ok' | 'error' {
+        if (!this.lastAuthValidationAt) {
+            // Check if required env vars exist
+            const hasRequiredEnvs = !!(
+                config.supabase.url && config.supabase.anonKey
+            );
+            return hasRequiredEnvs ? 'ok' : 'error';
+        }
+
+        const ageSeconds = Math.floor(
+            (Date.now() - this.lastAuthValidationAt.getTime()) / 1000,
+        );
+
+        if (
+            this.lastAuthValidationSuccess &&
+            ageSeconds <= AUTH_THRESHOLDS.LAST_VALIDATION_AGE_OK
+        ) {
+            return 'ok';
+        }
+
+        return 'error';
+    }
+
+    /**
+     * Get database status
+     */
+    private async getDatabaseStatus(): Promise<'ok' | 'error'> {
+        const isConnected = this.supabaseService.isDatabaseConnected();
+        if (!isConnected) {
+            return 'error';
+        }
+
+        // Try a simple probe
+        try {
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                return 'error';
+            }
+
+            const startTime = Date.now();
+            const { error } = (await Promise.race([
+                client.from('profiles').select('count').limit(1),
+                new Promise<{ error: any }>((resolve) =>
+                    setTimeout(
+                        () => resolve({ error: new Error('Timeout') }),
+                        500,
+                    ),
+                ),
+            ])) as any;
+
+            if (error && error.message === 'Timeout') {
+                return 'error';
+            }
+
+            return 'ok';
+        } catch {
+            return 'error';
+        }
+    }
+
+    /**
+     * Get market WebSocket status
+     */
+    private getMarketWsStatus(): 'connected' | 'stale' | 'disconnected' {
+        const metrics = this.dhanWebSocketService.getHealthMetrics();
+
+        if (!metrics.connected) {
+            return 'disconnected';
+        }
+
+        if (metrics.isReconnecting) {
+            return 'stale';
+        }
+
+        // Check if market is open
+        const marketStatus = this.marketService.getMarketStatus();
+        if (!marketStatus.isOpen) {
+            // Market closed - any connection is fine
+            return 'connected';
+        }
+
+        // Market open - check last tick age
+        if (
+            metrics.lastTickAgeSeconds <=
+            WS_THRESHOLDS.LAST_TICK_AGE_OPERATIONAL
+        ) {
+            return 'connected';
+        } else if (
+            metrics.lastTickAgeSeconds <= WS_THRESHOLDS.LAST_TICK_AGE_STALE
+        ) {
+            return 'stale';
+        } else {
+            return 'disconnected';
+        }
+    }
+
+    /**
+     * Get trading API status
+     */
+    private async getTradingApiStatus(): Promise<'ok' | 'warning' | 'down'> {
+        // Check cache first
+        if (this.tradingHealthCache) {
+            const age =
+                Date.now() - this.tradingHealthCache.timestamp.getTime();
+            if (age < this.TRADING_CACHE_TTL) {
+                return this.tradingHealthCache.data.status;
+            }
+        }
+
+        // Run probe
+        try {
+            const startTime = Date.now();
+            const response = await Promise.race([
+                fetch(`${config.dhan.baseUrl}/v2/profile`, {
+                    method: 'GET',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        // Note: This probe might fail without auth, but we're checking reachability
+                    },
+                }),
+                new Promise<Response>((resolve) =>
+                    setTimeout(
+                        () => resolve({ ok: false, status: 408 } as Response),
+                        800,
+                    ),
+                ),
+            ]);
+
+            const latencyMs = Date.now() - startTime;
+
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) {
+                    // Token invalid - but API is reachable
+                    this.tradingHealthCache = {
+                        data: { status: 'warning' as const },
+                        timestamp: new Date(),
+                    };
+                    return 'warning';
+                }
+
+                if (response.status === 429) {
+                    // Rate limited
+                    this.tradingHealthCache = {
+                        data: { status: 'warning' as const },
+                        timestamp: new Date(),
+                    };
+                    return 'warning';
+                }
+
+                if (response.status >= 500) {
+                    // Server error
+                    this.tradingHealthCache = {
+                        data: { status: 'warning' as const },
+                        timestamp: new Date(),
+                    };
+                    return 'warning';
+                }
+
+                // Other errors - API might be down
+                this.tradingHealthCache = {
+                    data: { status: 'down' as const },
+                    timestamp: new Date(),
+                };
+                return 'down';
+            }
+
+            // Success
+            const status =
+                latencyMs <= TRADING_THRESHOLDS.LATENCY_OPERATIONAL
+                    ? 'ok'
+                    : 'warning';
+
+            this.tradingHealthCache = {
+                data: { status },
+                timestamp: new Date(),
+            };
+
+            return status;
+        } catch (error) {
+            // Network error or timeout
+            this.tradingHealthCache = {
+                data: { status: 'down' as const },
+                timestamp: new Date(),
+            };
+            return 'down';
+        }
+    }
+
+    /**
+     * Get notifications status
+     */
+    private getNotificationsStatus(): 'ok' | 'error' {
+        if (!this.lastNotificationSuccessAt) {
+            return 'ok'; // Assume ok if never tried
+        }
+
+        const ageSeconds = Math.floor(
+            (Date.now() - this.lastNotificationSuccessAt.getTime()) / 1000,
+        );
+
+        if (ageSeconds <= NOTIFICATIONS_THRESHOLDS.LAST_SUCCESS_AGE_OK) {
+            return 'ok';
+        }
+
+        return 'error';
+    }
+
+    /**
+     * Get workers status
+     */
+    getWorkersStatus(): {
+        ordersPolling: {
+            lastHeartbeatAt: string | null;
+            lastCycleMs: number | null;
+            status: 'operational' | 'degraded' | 'down';
+        };
+        marketFeedWorker: {
+            lastHeartbeatAt: string | null;
+            lastCycleMs: number | null;
+            status: 'operational' | 'degraded' | 'down';
+        };
+        tpEngine: {
+            lastHeartbeatAt: string | null;
+            lastCycleMs: number | null;
+            status: 'operational' | 'degraded' | 'down';
+        };
+        notifications: {
+            lastHeartbeatAt: string | null;
+            lastCycleMs: number | null;
+            status: 'operational' | 'degraded' | 'down';
+        };
+        status: 'operational' | 'degraded' | 'down';
+    } {
+        const now = new Date();
+
+        // Orders polling worker
+        const ordersPollingHeartbeat =
+            this.workerHeartbeats.get('ordersPolling');
+        const ordersPollingStatus = this.getWorkerStatus(
+            ordersPollingHeartbeat,
+            now,
+        );
+
+        // Market feed worker (use last tick from WS service)
+        const wsMetrics = this.dhanWebSocketService.getHealthMetrics();
+        const marketFeedWorkerStatus = this.getWorkerStatus(
+            {
+                lastHeartbeatAt: wsMetrics.lastTickAt,
+                lastCycleMs: null,
+            },
+            now,
+        );
+
+        // TP engine (use market feed worker's last compare)
+        const tpEngineHeartbeat = this.workerHeartbeats.get('tpEngine');
+        const tpEngineStatus = this.getWorkerStatus(tpEngineHeartbeat, now);
+
+        // Notifications (use last notification success)
+        const notificationsStatus = this.getWorkerStatus(
+            {
+                lastHeartbeatAt: this.lastNotificationSuccessAt,
+                lastCycleMs: null,
+            },
+            now,
+        );
+
+        // Overall status (worst case)
+        const statuses = [
+            ordersPollingStatus,
+            marketFeedWorkerStatus,
+            tpEngineStatus,
+            notificationsStatus,
+        ];
+        let overallStatus: 'operational' | 'degraded' | 'down' = 'operational';
+        if (statuses.includes('down')) {
+            overallStatus = 'down';
+        } else if (statuses.includes('degraded')) {
+            overallStatus = 'degraded';
+        }
+
+        return {
+            ordersPolling: {
+                lastHeartbeatAt:
+                    ordersPollingHeartbeat?.lastHeartbeatAt?.toISOString() ??
+                    null,
+                lastCycleMs: ordersPollingHeartbeat?.lastCycleMs ?? null,
+                status: ordersPollingStatus,
+            },
+            marketFeedWorker: {
+                lastHeartbeatAt: wsMetrics.lastTickAt?.toISOString() ?? null,
+                lastCycleMs: null,
+                status: marketFeedWorkerStatus,
+            },
+            tpEngine: {
+                lastHeartbeatAt:
+                    tpEngineHeartbeat?.lastHeartbeatAt?.toISOString() ?? null,
+                lastCycleMs: null,
+                status: tpEngineStatus,
+            },
+            notifications: {
+                lastHeartbeatAt:
+                    this.lastNotificationSuccessAt?.toISOString() ?? null,
+                lastCycleMs: null,
+                status: notificationsStatus,
+            },
+            status: overallStatus,
+        };
+    }
+
+    /**
+     * Get worker status based on heartbeat
+     */
+    private getWorkerStatus(
+        heartbeat: WorkerHeartbeat | undefined,
+        now: Date,
+    ): 'operational' | 'degraded' | 'down' {
+        if (!heartbeat || !heartbeat.lastHeartbeatAt) {
+            return 'down';
+        }
+
+        const ageSeconds = Math.floor(
+            (now.getTime() - heartbeat.lastHeartbeatAt.getTime()) / 1000,
+        );
+
+        if (ageSeconds <= WORKER_THRESHOLDS.HEARTBEAT_OPERATIONAL) {
+            return 'operational';
+        } else if (ageSeconds <= WORKER_THRESHOLDS.HEARTBEAT_DEGRADED) {
+            return 'degraded';
+        } else {
+            return 'down';
+        }
+    }
+}

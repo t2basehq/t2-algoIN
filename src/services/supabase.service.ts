@@ -1134,6 +1134,7 @@ export class SupabaseService implements OnModuleInit {
             this.logger.log(
                 `Notification created successfully for user ${userId}`,
             );
+            
             return data as Notification;
         } catch (error) {
             this.logger.error('Error creating notification:', error);

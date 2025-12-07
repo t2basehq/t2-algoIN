@@ -2,7 +2,7 @@
  * System API Controller v1
  */
 
-import { Controller, Get, Post, UseGuards, Logger } from '@nestjs/common';
+import { Controller, Get, Post, UseGuards, Logger, Header } from '@nestjs/common';
 import {
     ApiTags,
     ApiOperation,
@@ -13,12 +13,18 @@ import {
 import { CacheService } from '../services/cache.service.js';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { HealthService } from '../services/health.service.js';
+import { MarketService } from '../services/market.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import {
     HealthResponseDto,
     SystemStatsResponseDto,
+    SystemHealthResponseDto,
+    WebSocketStatusResponseDto,
+    WorkersStatusResponseDto,
 } from '../common/dto/system.dto.js';
+import { CacheTTL } from '../common/decorators/cache.decorator.js';
 
 @ApiTags('System')
 @Controller('api/v1/system')
@@ -29,30 +35,29 @@ export class SystemController {
         private readonly cacheService: CacheService,
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly supabaseService: SupabaseService,
+        private readonly healthService: HealthService,
+        private readonly marketService: MarketService,
     ) {}
 
     /**
      * GET /api/v1/system/health
-     * Health check endpoint
+     * Overall system health rollup endpoint
      */
     @Get('health')
+    @CacheTTL(12) // Cache for 12 seconds
     @ApiOperation({
-        summary: 'Health check',
+        summary: 'Get overall system health',
         description:
-            'Returns the health status of the system including uptime and memory usage. This endpoint is not rate limited.',
+            'Returns the overall health status of the system including all services. Cached for 10-15s.',
     })
     @ApiOkResponse({
-        description: 'System is healthy',
-        type: HealthResponseDto,
+        description: 'System health retrieved successfully',
+        type: SystemHealthResponseDto,
     })
-    getHealth(): HealthResponseDto {
-        return {
-            success: true,
-            status: 'healthy',
-            timestamp: new Date().toISOString(),
-            uptime: process.uptime(),
-            memory: process.memoryUsage(),
-        };
+    @Header('X-Cache', 'miss')
+    async getHealth(): Promise<SystemHealthResponseDto> {
+        const health = await this.healthService.getSystemHealth();
+        return health;
     }
 
     /**
@@ -93,33 +98,50 @@ export class SystemController {
 
     /**
      * GET /api/v1/system/websocket/status
-     * Get WebSocket connection status
+     * Get WebSocket connection status (Market Data)
      */
     @Get('websocket/status')
+    @CacheTTL(5) // Cache for 5 seconds
     @ApiOperation({
         summary: 'Get WebSocket connection status',
         description:
-            'Returns the current status of the DhanHQ WebSocket connection including connection state and subscription count.',
+            'Returns the current status of the DhanHQ WebSocket connection including last tick, reconnects, and health status.',
     })
     @ApiOkResponse({
         description: 'WebSocket status retrieved successfully',
-        schema: {
-            type: 'object',
-            properties: {
-                success: { type: 'boolean' },
-                connected: { type: 'boolean' },
-                subscribedCount: { type: 'number' },
-                timestamp: { type: 'string' },
-            },
-        },
+        type: WebSocketStatusResponseDto,
     })
-    getWebSocketStatus() {
-        const status = this.dhanWebSocketService.getConnectionStatus();
+    getWebSocketStatus(): WebSocketStatusResponseDto {
+        const metrics = this.dhanWebSocketService.getHealthMetrics();
+        const marketStatus = this.marketService.getMarketStatus();
+
+        // Determine status
+        let status: 'operational' | 'stale' | 'reconnecting' | 'down' = 'down';
+        if (!metrics.connected) {
+            status = 'down';
+        } else if (metrics.isReconnecting) {
+            status = 'reconnecting';
+        } else if (marketStatus.isOpen) {
+            // Market open - check last tick age
+            if (metrics.lastTickAgeSeconds <= 15) {
+                status = 'operational';
+            } else if (metrics.lastTickAgeSeconds <= 60) {
+                status = 'stale';
+            } else {
+                status = 'down';
+            }
+        } else {
+            // Market closed - any connection is operational
+            status = 'operational';
+        }
+
         return {
-            success: true,
-            connected: status.connected,
-            subscribedCount: status.subscribedCount,
-            timestamp: new Date().toISOString(),
+            connected: metrics.connected,
+            lastTickAt: metrics.lastTickAt?.toISOString() ?? null,
+            lastTickAgeSeconds: metrics.lastTickAgeSeconds,
+            subscribedSymbolsCount: metrics.subscribedSymbolsCount,
+            reconnectsLastHour: metrics.reconnectsLastHour,
+            status,
         };
     }
 
@@ -296,6 +318,8 @@ export class SystemController {
                 this.logger.log(
                     `Notification created for user ${userId} after restart at ${istTime}`,
                 );
+                // Update health service after successful notification creation
+                this.healthService.updateNotificationSuccess();
             } else {
                 this.logger.warn(
                     `Failed to create notification for user ${userId} after restart`,
@@ -318,5 +342,24 @@ export class SystemController {
                 timestamp: new Date().toISOString(),
             };
         }
+    }
+
+    /**
+     * GET /api/v1/system/workers/status
+     * Get background workers status
+     */
+    @Get('workers/status')
+    @CacheTTL(8) // Cache for 8 seconds
+    @ApiOperation({
+        summary: 'Get workers status',
+        description:
+            'Returns the status of all background workers including orders polling, market feed, TP engine, and notifications.',
+    })
+    @ApiOkResponse({
+        description: 'Workers status retrieved successfully',
+        type: WorkersStatusResponseDto,
+    })
+    getWorkersStatus(): WorkersStatusResponseDto {
+        return this.healthService.getWorkersStatus();
     }
 }

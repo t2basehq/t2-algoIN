@@ -96,3 +96,132 @@ export class SystemStatsResponseDto {
   timestamp: string;
 }
 
+export class SystemHealthResponseDto {
+  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down'] })
+  status: 'operational' | 'degraded' | 'down';
+
+  @ApiProperty({ example: 3600.5 })
+  uptimeSeconds: number;
+
+  @ApiProperty({ example: 25.5 })
+  cpuPercent: number;
+
+  @ApiProperty({ example: 150 })
+  memoryMB: number;
+
+  @ApiProperty({ example: 'production', enum: ['development', 'production'] })
+  environment: string;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z' })
+  lastUpdated: string;
+
+  @ApiProperty({
+    type: 'object',
+    properties: {
+      auth: { type: 'string', enum: ['ok', 'error'] },
+      database: { type: 'string', enum: ['ok', 'error'] },
+      market_ws: { type: 'string', enum: ['connected', 'stale', 'disconnected'] },
+      trading_api: { type: 'string', enum: ['ok', 'warning', 'down'] },
+      notifications: { type: 'string', enum: ['ok', 'error'] },
+    },
+  })
+  services: {
+    auth: 'ok' | 'error';
+    database: 'ok' | 'error';
+    market_ws: 'connected' | 'stale' | 'disconnected';
+    trading_api: 'ok' | 'warning' | 'down';
+    notifications: 'ok' | 'error';
+  };
+}
+
+export class WebSocketStatusResponseDto {
+  @ApiProperty({ example: true })
+  connected: boolean;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
+  lastTickAt: string | null;
+
+  @ApiProperty({ example: 5 })
+  lastTickAgeSeconds: number;
+
+  @ApiProperty({ example: 5 })
+  subscribedSymbolsCount: number;
+
+  @ApiProperty({ example: 2 })
+  reconnectsLastHour: number;
+
+  @ApiProperty({ example: 'operational', enum: ['operational', 'stale', 'reconnecting', 'down'] })
+  status: 'operational' | 'stale' | 'reconnecting' | 'down';
+}
+
+export class DatabaseStatusResponseDto {
+  @ApiProperty({ example: true })
+  connected: boolean;
+
+  @ApiProperty({ example: 50 })
+  latencyMs: number;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
+  lastReadSuccessAt: string | null;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
+  lastWriteSuccessAt: string | null;
+
+  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down'] })
+  status: 'operational' | 'degraded' | 'down';
+}
+
+export class TradingStatusResponseDto {
+  @ApiProperty({ example: 'dhan' })
+  broker: string;
+
+  @ApiProperty({ example: true })
+  restReachable: boolean;
+
+  @ApiProperty({ example: 150 })
+  lastRestLatencyMs: number;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
+  lastRestSuccessAt: string | null;
+
+  @ApiProperty({ example: null, nullable: true })
+  lastError: string | null;
+
+  @ApiProperty({ example: true })
+  tokenValid: boolean;
+
+  @ApiProperty({ example: false })
+  rateLimited: boolean;
+
+  @ApiProperty({ example: 'operational', enum: ['operational', 'warning', 'down'] })
+  status: 'operational' | 'warning' | 'down';
+}
+
+export class WorkerStatusDto {
+  @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
+  lastHeartbeatAt: string | null;
+
+  @ApiProperty({ example: 1000, nullable: true })
+  lastCycleMs: number | null;
+
+  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down'] })
+  status: 'operational' | 'degraded' | 'down';
+}
+
+export class WorkersStatusResponseDto {
+  @ApiProperty({ type: WorkerStatusDto })
+  ordersPolling: WorkerStatusDto;
+
+  @ApiProperty({ type: WorkerStatusDto })
+  marketFeedWorker: WorkerStatusDto;
+
+  @ApiProperty({ type: WorkerStatusDto })
+  tpEngine: WorkerStatusDto;
+
+  @ApiProperty({ type: WorkerStatusDto })
+  notifications: WorkerStatusDto;
+
+  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down'] })
+  status: 'operational' | 'degraded' | 'down';
+}
+

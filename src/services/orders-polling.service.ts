@@ -18,6 +18,9 @@ import { MarketGateway } from '../websocket/market.gateway.js';
 import { config } from '../config/config.js';
 import { logger } from '../utils/logger.js';
 
+// Type-only import to avoid circular dependency at module load time
+type HealthServiceType = import('./health.service.js').HealthService;
+
 /**
  * Order snapshot for comparison
  */
@@ -82,12 +85,21 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
     // Track last skip log time to avoid log spam
     private lastSkipLogTime = 0;
 
+    private healthService: HealthServiceType | null = null;
+
     constructor(
         private readonly ordersService: OrdersService,
         private readonly supabaseService: SupabaseService,
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
     ) {}
+
+    /**
+     * Set HealthService (called after initialization to avoid circular dependency)
+     */
+    setHealthService(service: HealthServiceType | null): void {
+        this.healthService = service;
+    }
 
     async onModuleInit() {
         this.logger.log('OrdersPollingService initialized');
@@ -310,7 +322,13 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
      * Poll orders from DhanHQ API for all active users
      */
     private async pollOrders(): Promise<void> {
+        const cycleStartTime = Date.now();
+        
         if (this.activeUserIds.size === 0) {
+            // Still send heartbeat even if no active users
+            if (this.healthService) {
+                this.healthService.updateWorkerHeartbeat('ordersPolling', null);
+            }
             return;
         }
 
@@ -349,6 +367,12 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         );
 
         await Promise.allSettled(pollPromises);
+
+        // Send heartbeat
+        const cycleMs = Date.now() - cycleStartTime;
+        if (this.healthService) {
+            this.healthService.updateWorkerHeartbeat('ordersPolling', cycleMs);
+        }
     }
 
     /**
