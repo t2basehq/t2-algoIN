@@ -58,6 +58,8 @@ interface DhanProfileResponseDto {
 @Controller('api/v1/profile')
 @UseGuards(SupabaseAuthGuard)
 @ApiBearerAuth()
+
+
 export class ProfileController {
     private readonly logger = new Logger(ProfileController.name);
 
@@ -71,6 +73,13 @@ export class ProfileController {
      * Get current user's profile (including telegram_chat_id)
      */
     @Get()
+    @SkipCache()
+    @Header(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate, proxy-revalidate',
+    )
+    @Header('Pragma', 'no-cache')
+    @Header('Expires', '0')
     @Throttle({ default: { limit: 60, ttl: 60000 } })
     @ApiOperation({
         summary: 'Get user profile',
