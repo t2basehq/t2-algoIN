@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { KillSwitchProvider } from './contexts/KillSwitchContext';
 import { AuthProvider } from './contexts/AuthContext';
+import { WebSocketProvider } from './contexts/WebSocketContext';
 import NotificationBar from './components/NotificationBar';
 import ConsoleErrorHandler from './components/ConsoleErrorHandler';
 
@@ -24,9 +25,11 @@ export default function RootLayout({
             <body suppressHydrationWarning>
                 <AuthProvider>
                     <KillSwitchProvider>
-                        <ConsoleErrorHandler />
-                        <NotificationBar />
-                        {children}
+                        <WebSocketProvider>
+                            <ConsoleErrorHandler />
+                            <NotificationBar />
+                            {children}
+                        </WebSocketProvider>
                     </KillSwitchProvider>
                 </AuthProvider>
             </body>

@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update portfolio every 30 seconds
+const CACHE_DURATION = 15000; // Cache portfolio data for 15 seconds
+const VISIBILITY_DEBOUNCE = 2000; // 2 seconds debounce for visibility changes
 
 interface PortfolioPosition {
     // Core identification fields
@@ -51,6 +53,11 @@ export function usePortfolioData() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [isMounted, setIsMounted] = useState(false);
+    
+    // Cache timestamp
+    const lastFetchRef = useRef<number>(0);
+    const visibilityDebounceRef = useRef<NodeJS.Timeout | null>(null);
+    const isInitialMountRef = useRef(true);
 
     // Set mounted flag only on client side to avoid hydration issues
     useEffect(() => {
@@ -58,7 +65,7 @@ export function usePortfolioData() {
     }, []);
 
     const fetchPortfolio = useCallback(
-        async (showLoading = true) => {
+        async (showLoading = true, force = false) => {
             // Early return if not in browser or not mounted
             if (typeof window === 'undefined' || !isMounted) {
                 return null;
@@ -74,6 +81,12 @@ export function usePortfolioData() {
                 setError('Not authenticated. Please sign in.');
                 setIsLoading(false);
                 return null;
+            }
+
+            // Check cache - skip if recently fetched (unless forced)
+            const now = Date.now();
+            if (!force && now - lastFetchRef.current < CACHE_DURATION) {
+                return portfolio;
             }
 
             try {
@@ -181,6 +194,7 @@ export function usePortfolioData() {
                     setPortfolio(responseData.data);
                     setError(null);
                     setIsLoading(false);
+                    lastFetchRef.current = now; // Update cache timestamp
                     return responseData.data;
                 } catch (fetchError: any) {
                     clearTimeout(timeoutId);
@@ -222,26 +236,42 @@ export function usePortfolioData() {
 
         // Only fetch if user is authenticated
         if (session?.access_token) {
-            // Initial load
-            fetchPortfolio(true).catch(() => {
-                // Silently handle errors - error state is already set in fetchPortfolio
-            });
+            // Initial load (force fetch on mount)
+            const isInitialMount = isInitialMountRef.current;
+            if (isInitialMount) {
+                isInitialMountRef.current = false;
+                fetchPortfolio(true, true).catch(() => {
+                    // Silently handle errors - error state is already set in fetchPortfolio
+                });
+            }
 
             // Set up interval
             const interval = setInterval(() => {
                 if (!isKilled && session?.access_token) {
-                    fetchPortfolio(false).catch(() => {
+                    fetchPortfolio(false, false).catch(() => {
                         // Silently handle errors
                     });
                 }
             }, UPDATE_INTERVAL);
 
-            // Handle visibility change
+            // Handle visibility change with debouncing
             const handleVisibilityChange = () => {
                 if (!document.hidden && !isKilled && session?.access_token) {
-                    fetchPortfolio(false).catch(() => {
-                        // Silently handle errors
-                    });
+                    // Clear existing debounce timer
+                    if (visibilityDebounceRef.current) {
+                        clearTimeout(visibilityDebounceRef.current);
+                    }
+                    
+                    // Debounce the API call
+                    visibilityDebounceRef.current = setTimeout(() => {
+                        // Only fetch if cache is stale
+                        const now = Date.now();
+                        if (now - lastFetchRef.current >= CACHE_DURATION) {
+                            fetchPortfolio(false, false).catch(() => {
+                                // Silently handle errors
+                            });
+                        }
+                    }, VISIBILITY_DEBOUNCE);
                 }
             };
 
@@ -253,6 +283,9 @@ export function usePortfolioData() {
                     'visibilitychange',
                     handleVisibilityChange,
                 );
+                if (visibilityDebounceRef.current) {
+                    clearTimeout(visibilityDebounceRef.current);
+                }
             };
         } else {
             // User not authenticated - set loading to false
@@ -279,7 +312,7 @@ export function usePortfolioData() {
         portfolio,
         isLoading,
         error,
-        refetch: () => fetchPortfolio(true),
+        refetch: () => fetchPortfolio(true, true),
         formatCurrency,
         formatPercentage,
     };

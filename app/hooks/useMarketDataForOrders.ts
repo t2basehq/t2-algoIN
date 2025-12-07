@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { io, Socket } from 'socket.io-client';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
+import { useWebSocket } from '../contexts/WebSocketContext';
 import { MarketData } from './useDhanMarketData';
 
 /**
@@ -66,6 +66,7 @@ export function useMarketDataForOrders(
 
     const { isKilled } = useKillSwitch();
     const { user } = useAuth();
+    const { socket, isConnected: isSocketConnected, connectionStatus: wsConnectionStatus } = useWebSocket();
 
     const [marketDataMap, setMarketDataMap] = useState<MarketDataMap>(
         new Map(),
@@ -78,23 +79,8 @@ export function useMarketDataForOrders(
         connected: false,
     });
 
-    const socketRef = useRef<Socket | null>(null);
     const listenersSetupRef = useRef(false);
     const subscribedInstrumentsRef = useRef<Set<string>>(new Set());
-
-    /**
-     * Get WebSocket URL
-     */
-    const getSocketUrl = useCallback(() => {
-        if (typeof window !== 'undefined') {
-            const protocol =
-                window.location.protocol === 'https:' ? 'https:' : 'http:';
-            const host = window.location.hostname;
-            const port = process.env.NODE_ENV === 'production' ? '' : ':3000';
-            return `${protocol}//${host}${port}`;
-        }
-        return 'http://localhost:3000';
-    }, []);
 
     /**
      * Get unique instruments (deduplicate by exchangeSegment:securityId)
@@ -115,222 +101,119 @@ export function useMarketDataForOrders(
     }, [instruments]);
 
     /**
-     * Connect to WebSocket server
+     * Connect - uses global WebSocket, just sets up listeners
      */
     const connect = useCallback(() => {
-        if (isKilled) {
+        if (isKilled || !socket) {
             return;
         }
 
-        if (socketRef.current?.connected && listenersSetupRef.current) {
-            return;
-        }
-
-        if (socketRef.current && !socketRef.current.connected) {
-            socketRef.current.removeAllListeners();
-            socketRef.current = null;
-            listenersSetupRef.current = false;
-        }
-
-        const url = getSocketUrl();
-        const socketUrl = url.includes('3001')
-            ? url.replace(':3001', ':3000')
-            : url;
-        const namespace = '/market';
-
-        console.log(
-            '[useMarketDataForOrders] Connecting to WebSocket:',
-            `${socketUrl}${namespace}`,
-        );
-
-        const socket = io(`${socketUrl}${namespace}`, {
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionDelay: 1000,
-            reconnectionDelayMax: 5000,
-            reconnectionAttempts: 5,
+        // Update connection status from global socket
+        setConnectionStatus({
+            connected: isSocketConnected,
+            error: wsConnectionStatus.error,
         });
 
-        socket.on('connect', () => {
-            console.log(
-                '[useMarketDataForOrders] ✅ WebSocket connected successfully',
-            );
-            setConnectionStatus({ connected: true });
+        // Set up listeners only once
+        if (!listenersSetupRef.current && socket) {
+            console.log('[useMarketDataForOrders] Setting up WebSocket listeners');
 
-            // Auto-subscribe if enabled - use a small delay to ensure connection is fully established
-            if (autoSubscribe && user?.id) {
-                setTimeout(() => {
-                    const uniqueInstruments = getUniqueInstruments();
-                    console.log(
-                        '[useMarketDataForOrders] 📡 Auto-subscribing to',
-                        uniqueInstruments.length,
-                        'instruments',
-                    );
-                    uniqueInstruments.forEach((instrument) => {
-                        const key = `${instrument.exchangeSegment}:${instrument.securityId}`;
-                        if (!subscribedInstrumentsRef.current.has(key)) {
-                            const subscribeData = {
-                                userId: user.id,
-                                exchangeSegment: instrument.exchangeSegment,
-                                securityId: instrument.securityId,
-                                requestCode: requestCode,
-                            };
-                            console.log(
-                                '[useMarketDataForOrders] 📡 Emitting subscribe for:',
-                                key,
-                            );
-                            socket.emit('subscribe', subscribeData);
-                            subscribedInstrumentsRef.current.add(key);
-                        }
-                    });
-                    console.log(
-                        '[useMarketDataForOrders] ✅ Auto-subscribed to',
-                        subscribedInstrumentsRef.current.size,
-                        'instruments',
-                    );
-                }, 100);
-            }
-        });
+            // Handle market data updates
+            const updateMarketData = (payload: MarketData) => {
+                if (!payload?.instrument || !payload?.data) {
+                    return;
+                }
 
-        socket.on('disconnect', (reason) => {
-            console.log(
-                '[useMarketDataForOrders] ❌ WebSocket disconnected. Reason:',
-                reason,
-            );
-            setConnectionStatus({ connected: false });
-            subscribedInstrumentsRef.current.clear();
-        });
+                const key = `${payload.instrument.exchangeSegment}:${payload.instrument.securityId}`;
 
-        socket.on('connect_error', (error: any) => {
-            console.error(
-                '[useMarketDataForOrders] ❌ WebSocket connection error:',
-                error?.message || error,
-            );
-            const errorMessage =
-                error?.message ||
-                (typeof error === 'string' ? error : String(error)) ||
-                'Connection error occurred';
-            setConnectionStatus({
-                connected: false,
-                error: errorMessage,
-            });
-        });
+                setMarketDataMap((prev) => {
+                    const newMap = new Map(prev);
+                    // Only update if data actually changed
+                    const existing = newMap.get(key);
+                    if (
+                        existing?.data?.lastTradedPrice ===
+                            payload.data?.lastTradedPrice &&
+                        existing?.data?.lastTradeTime ===
+                            payload.data?.lastTradeTime
+                    ) {
+                        return prev; // No change, return previous map
+                    }
+                    newMap.set(key, payload);
+                    return newMap;
+                });
+            };
 
-        socket.on('connection-status', (status: any) => {
-            setConnectionStatus(status);
-        });
+            socket.on('quote-data', updateMarketData);
+            socket.on('ticker-data', updateMarketData);
+            socket.on('full-data', updateMarketData);
 
-        // Handle market data updates
-        const updateMarketData = (payload: MarketData) => {
-            if (!payload?.instrument || !payload?.data) {
-                return;
-            }
-
-            const key = `${payload.instrument.exchangeSegment}:${payload.instrument.securityId}`;
-
-            setMarketDataMap((prev) => {
-                const newMap = new Map(prev);
-                // Only update if data actually changed
-                const existing = newMap.get(key);
+            // Handle market data events from onAny as fallback
+            socket.onAny((eventName: string, ...args: any[]) => {
                 if (
-                    existing?.data?.lastTradedPrice ===
-                        payload.data?.lastTradedPrice &&
-                    existing?.data?.lastTradeTime ===
-                        payload.data?.lastTradeTime
+                    !['connect', 'disconnect', 'connect_error', 'error'].includes(
+                        eventName,
+                    ) &&
+                    [
+                        'ticker-data',
+                        'quote-data',
+                        'full-data',
+                        'market-data',
+                    ].includes(eventName)
                 ) {
-                    return prev; // No change, return previous map
+                    if (
+                        args[0] &&
+                        typeof args[0] === 'object' &&
+                        'data' in args[0]
+                    ) {
+                        updateMarketData(args[0] as MarketData);
+                    }
                 }
-                newMap.set(key, payload);
-                return newMap;
             });
-        };
 
-        socket.on('quote-data', updateMarketData);
-        socket.on('ticker-data', updateMarketData);
-        socket.on('full-data', updateMarketData);
-
-        // Handle market data events from onAny as fallback
-        socket.onAny((eventName: string, ...args: any[]) => {
-            if (
-                !['connect', 'disconnect', 'connect_error', 'error'].includes(
-                    eventName,
-                ) &&
-                [
-                    'ticker-data',
-                    'quote-data',
-                    'full-data',
-                    'market-data',
-                ].includes(eventName)
-            ) {
-                if (
-                    args[0] &&
-                    typeof args[0] === 'object' &&
-                    'data' in args[0]
-                ) {
-                    updateMarketData(args[0] as MarketData);
-                }
-            }
-        });
-
-        socket.on('error', (error: any) => {
-            console.error(
-                '[useMarketDataForOrders] ❌ WebSocket error event:',
-                error?.message || error,
-            );
-            let errorMessage = 'Connection error occurred';
-            if (error) {
-                if (typeof error === 'string') {
-                    errorMessage = error;
-                } else if (error?.message) {
-                    errorMessage = error.message;
-                }
-            }
-            setConnectionStatus({
-                connected: socket.connected,
-                error: errorMessage,
+            socket.on('connection-status', (status: any) => {
+                setConnectionStatus(status);
             });
-        });
 
-        socketRef.current = socket;
-        listenersSetupRef.current = true;
+            listenersSetupRef.current = true;
+        }
     }, [
-        getSocketUrl,
         isKilled,
-        user?.id,
-        autoSubscribe,
-        requestCode,
-        getUniqueInstruments,
+        socket,
+        isSocketConnected,
+        wsConnectionStatus,
     ]);
 
     /**
-     * Disconnect from WebSocket server
+     * Unsubscribe from all instruments
      */
-    const disconnect = useCallback(() => {
-        if (socketRef.current) {
-            console.log(
-                '[useMarketDataForOrders] 🔌 Disconnecting WebSocket...',
-            );
-            socketRef.current.removeAllListeners();
-            socketRef.current.disconnect();
-            socketRef.current = null;
-            listenersSetupRef.current = false;
-            subscribedInstrumentsRef.current.clear();
-            setConnectionStatus({ connected: false });
-            console.log('[useMarketDataForOrders] ✅ WebSocket disconnected');
+    const unsubscribe = useCallback(() => {
+        if (!socket || !isSocketConnected) {
+            return;
         }
-    }, []);
+
+        subscribedInstrumentsRef.current.forEach((key) => {
+            const [exchangeSegment, securityIdStr] = key.split(':');
+            const securityId = parseInt(securityIdStr, 10);
+            if (!isNaN(securityId)) {
+                socket.emit('unsubscribe', {
+                    exchangeSegment,
+                    securityId,
+                });
+            }
+        });
+        subscribedInstrumentsRef.current.clear();
+    }, [socket, isSocketConnected]);
 
     /**
      * Subscribe to all unique instruments
      */
     const subscribe = useCallback(() => {
-        const socket = socketRef.current;
-        if (!socket || !socket.connected || !user?.id) {
+        if (!socket || !isSocketConnected || !user?.id) {
             console.log(
                 '[useMarketDataForOrders] ⚠️ Cannot subscribe - socket:',
                 !!socket,
                 'connected:',
-                socket?.connected,
+                isSocketConnected,
                 'user:',
                 !!user?.id,
             );
@@ -367,39 +250,38 @@ export function useMarketDataForOrders(
             subscribedInstrumentsRef.current.size,
             'total instruments',
         );
-    }, [getUniqueInstruments, user?.id, requestCode]);
+    }, [socket, isSocketConnected, getUniqueInstruments, user?.id, requestCode]);
 
     /**
-     * Unsubscribe from all instruments
+     * Disconnect - just unsubscribe, don't disconnect global socket
      */
-    const unsubscribe = useCallback(() => {
-        const socket = socketRef.current;
-        if (!socket || !socket.connected) {
-            return;
+    const disconnect = useCallback(() => {
+        // Inline unsubscribe logic to avoid circular dependency
+        if (socket && isSocketConnected) {
+            subscribedInstrumentsRef.current.forEach((key) => {
+                const [exchangeSegment, securityIdStr] = key.split(':');
+                const securityId = parseInt(securityIdStr, 10);
+                if (!isNaN(securityId)) {
+                    socket.emit('unsubscribe', {
+                        exchangeSegment,
+                        securityId,
+                    });
+                }
+            });
+            subscribedInstrumentsRef.current.clear();
         }
-
-        subscribedInstrumentsRef.current.forEach((key) => {
-            const [exchangeSegment, securityIdStr] = key.split(':');
-            const securityId = parseInt(securityIdStr, 10);
-            if (!isNaN(securityId)) {
-                socket.emit('unsubscribe', {
-                    exchangeSegment,
-                    securityId,
-                });
-            }
-        });
-        subscribedInstrumentsRef.current.clear();
-    }, []);
+        setConnectionStatus({ connected: false });
+    }, [socket, isSocketConnected]);
 
     /**
-     * Reconnect to WebSocket server
+     * Reconnect - just resubscribe
      */
     const reconnect = useCallback(() => {
-        disconnect();
+        unsubscribe();
         setTimeout(() => {
-            connect();
+            subscribe();
         }, 1000);
-    }, [connect, disconnect]);
+    }, [subscribe, unsubscribe]);
 
     /**
      * Auto-connect on mount and when instruments change
@@ -411,34 +293,51 @@ export function useMarketDataForOrders(
         }
 
         if (autoConnect) {
-            const uniqueInstruments = getUniqueInstruments();
-            if (uniqueInstruments.length > 0) {
-                if (socketRef.current?.connected) {
-                    // Already connected, just resubscribe with new instruments
-                    // Use a small delay to ensure socket is ready
-                    setTimeout(() => {
-                        subscribe();
-                    }, 50);
-                } else {
-                    // Not connected, connect first
-                    connect();
-                }
-            }
+            // Set up listeners first
+            connect();
         }
 
         return () => {
-            // Only disconnect on unmount
-            if (socketRef.current) {
-                disconnect();
-            }
+            // Unsubscribe on unmount, but don't disconnect global socket
+            unsubscribe();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [autoConnect, instruments, isKilled]);
+    }, [autoConnect, isKilled, connect, unsubscribe]);
+
+    /**
+     * Auto-subscribe when socket connects and instruments are available
+     */
+    useEffect(() => {
+        if (!autoSubscribe || !isSocketConnected || !user?.id || isKilled) {
+            return;
+        }
+
+        const uniqueInstruments = getUniqueInstruments();
+        if (uniqueInstruments.length > 0) {
+            // Use a small delay to ensure socket is ready
+            const timeoutId = setTimeout(() => {
+                subscribe();
+            }, 100);
+
+            return () => {
+                clearTimeout(timeoutId);
+            };
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [autoSubscribe, isSocketConnected, instruments, user?.id, isKilled, subscribe]);
+
+    // Update connection status from global socket
+    useEffect(() => {
+        setConnectionStatus({
+            connected: isSocketConnected,
+            error: wsConnectionStatus.error,
+        });
+    }, [isSocketConnected, wsConnectionStatus.error]);
 
     return {
         marketDataMap,
         connectionStatus,
-        isConnected: connectionStatus.connected,
+        isConnected: connectionStatus.connected || isSocketConnected,
         connect,
         disconnect,
         subscribe,

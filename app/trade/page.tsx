@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
-import { useOrdersData } from '../hooks/useOrdersData';
+import { useOrdersDataGlobal } from '../hooks/useOrdersDataGlobal';
 import {
     useMarketDataForOrders,
     InstrumentConfig,
@@ -104,7 +104,7 @@ export default function TradePage() {
         formatCurrency,
         formatDate,
         refetch: refetchOrders,
-    } = useOrdersData();
+    } = useOrdersDataGlobal();
 
     // Extract unique instruments from orders for market data subscription
     // Includes both order instruments and spot instruments
