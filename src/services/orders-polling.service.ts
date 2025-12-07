@@ -40,6 +40,16 @@ interface OrderChange {
     current: OrderSnapshot;
 }
 
+/**
+ * Cached credentials for a user
+ */
+interface CachedCredentials {
+    accessToken: string;
+    clientId: string;
+    cachedAt: number;
+    expiresAt: number;
+}
+
 @Injectable()
 export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(OrdersPollingService.name);
@@ -59,6 +69,19 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
     // Track active user IDs to poll for
     private activeUserIds = new Set<string>();
 
+    // Credential cache: userId -> CachedCredentials
+    // Cache TTL: 1 hour (credentials rarely change)
+    private credentialCache = new Map<string, CachedCredentials>();
+    private readonly CREDENTIAL_CACHE_TTL = 3600000; // 1 hour in milliseconds
+
+    // Market hours configuration (IST)
+    private readonly MARKET_OPEN_TIME = { hour: 9, minute: 15 }; // 9:15 AM IST
+    private readonly MARKET_CLOSE_TIME = { hour: 15, minute: 30 }; // 3:30 PM IST
+    private readonly MARKET_TIMEZONE = 'Asia/Kolkata';
+
+    // Track last skip log time to avoid log spam
+    private lastSkipLogTime = 0;
+
     constructor(
         private readonly ordersService: OrdersService,
         private readonly supabaseService: SupabaseService,
@@ -73,6 +96,8 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
 
     async onModuleDestroy() {
         this.stopPolling();
+        // Clear credential cache on destroy
+        this.credentialCache.clear();
         this.logger.log('OrdersPollingService destroyed');
     }
 
@@ -100,9 +125,153 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         this.activeUserIds.delete(userId);
         this.logger.log(`Stopped polling for user: ${userId}`);
 
+        // Clear credential cache for this user when stopping polling
+        this.invalidateCredentialsCache(userId);
+
         // If no active users, stop polling
         if (this.activeUserIds.size === 0) {
             this.stopPolling();
+        }
+    }
+
+    /**
+     * Invalidate credentials cache for a user
+     * Called when credentials might have changed (auth errors, updates, etc.)
+     */
+    invalidateCredentialsCache(userId: string): void {
+        if (this.credentialCache.has(userId)) {
+            this.credentialCache.delete(userId);
+            this.logger.debug(`Invalidated credential cache for user: ${userId}`);
+        }
+    }
+
+    /**
+     * Check if market is currently open
+     * Market is open Monday-Friday, 9:15 AM - 3:30 PM IST
+     */
+    private isMarketOpen(): boolean {
+        const now = new Date();
+        const istTime = new Date(
+            now.toLocaleString('en-US', { timeZone: this.MARKET_TIMEZONE }),
+        );
+
+        // Check if it's a weekday (Monday = 1, Friday = 5)
+        const dayOfWeek = istTime.getDay();
+        const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+
+        if (!isWeekday) {
+            return false; // Market is closed on weekends
+        }
+
+        // Check if current time is within market hours
+        const currentHour = istTime.getHours();
+        const currentMinute = istTime.getMinutes();
+
+        // Market opens at 9:15 AM
+        const isAfterOpen =
+            currentHour > this.MARKET_OPEN_TIME.hour ||
+            (currentHour === this.MARKET_OPEN_TIME.hour &&
+                currentMinute >= this.MARKET_OPEN_TIME.minute);
+
+        // Market closes at 3:30 PM
+        const isBeforeClose =
+            currentHour < this.MARKET_CLOSE_TIME.hour ||
+            (currentHour === this.MARKET_CLOSE_TIME.hour &&
+                currentMinute < this.MARKET_CLOSE_TIME.minute);
+
+        return isAfterOpen && isBeforeClose;
+    }
+
+    /**
+     * Check if any active user has pending orders (non-terminal status)
+     * Pending orders are those that are not FILLED, COMPLETE, CANCELLED, or REJECTED
+     * Returns true if cache is empty (to allow at least one poll to populate cache)
+     */
+    private async hasAnyPendingOrders(): Promise<boolean> {
+        // If cache is empty, return true to allow at least one poll
+        if (this.lastOrdersCache.size === 0) {
+            return true;
+        }
+
+        // Check cached orders for pending status
+        for (const [userId, orders] of this.lastOrdersCache.entries()) {
+            // Skip if this user is not in active users list
+            if (!this.activeUserIds.has(userId)) {
+                continue;
+            }
+
+            for (const order of orders.values()) {
+                const status = order.orderStatus?.toUpperCase() || '';
+                const isTerminal =
+                    status === 'FILLED' ||
+                    status === 'COMPLETE' ||
+                    status === 'CANCELLED' ||
+                    status === 'REJECTED';
+
+                if (!isTerminal) {
+                    // Found at least one pending order
+                    return true;
+                }
+            }
+        }
+
+        // All orders in cache are terminal (no pending orders)
+        return false;
+    }
+
+    /**
+     * Get cached credentials for a user
+     * Fetches from database only if not cached or cache expired
+     */
+    private async getCachedCredentials(userId: string): Promise<{
+        accessToken: string;
+        clientId: string;
+    } | null> {
+        const now = Date.now();
+        const cached = this.credentialCache.get(userId);
+
+        // Return cached credentials if valid
+        if (cached && now < cached.expiresAt) {
+            return {
+                accessToken: cached.accessToken,
+                clientId: cached.clientId,
+            };
+        }
+
+        // Cache expired or doesn't exist - fetch from database
+        try {
+            const profile = await this.supabaseService.getProfile(userId);
+
+            if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
+                // No credentials available - clear cache if exists
+                if (cached) {
+                    this.credentialCache.delete(userId);
+                }
+                return null;
+            }
+
+            // Cache the credentials
+            const expiresAt = now + this.CREDENTIAL_CACHE_TTL;
+            this.credentialCache.set(userId, {
+                accessToken: profile.dhan_access_token,
+                clientId: profile.dhan_client_id,
+                cachedAt: now,
+                expiresAt,
+            });
+
+            this.logger.debug(
+                `Cached credentials for user: ${userId} (expires at ${new Date(expiresAt).toISOString()})`,
+            );
+
+            return {
+                accessToken: profile.dhan_access_token,
+                clientId: profile.dhan_client_id,
+            };
+        } catch (error: any) {
+            this.logger.error(
+                `Error fetching credentials for user ${userId}: ${error.message}`,
+            );
+            return null;
         }
     }
 
@@ -145,6 +314,31 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
             return;
         }
 
+        // Check if market is open
+        const isMarketOpen = this.isMarketOpen();
+        
+        // If market is closed, check if any user has pending orders
+        if (!isMarketOpen) {
+            const hasPendingOrders = await this.hasAnyPendingOrders();
+            
+            if (!hasPendingOrders) {
+                // Market is closed and no pending orders - skip polling
+                // Log only once per minute to avoid log spam
+                const now = Date.now();
+                if (now - this.lastSkipLogTime > 60000) { // Log once per minute
+                    this.logger.debug(
+                        'Market is closed and no pending orders - skipping polling',
+                    );
+                    this.lastSkipLogTime = now;
+                }
+                return;
+            }
+            // Market is closed but there are pending orders - continue polling
+            this.logger.debug(
+                'Market is closed but pending orders exist - continuing polling',
+            );
+        }
+
         // Poll for each active user
         const pollPromises = Array.from(this.activeUserIds).map((userId) =>
             this.pollOrdersForUser(userId).catch((error) => {
@@ -162,28 +356,37 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
      */
     private async pollOrdersForUser(userId: string): Promise<void> {
         try {
-            // Get user's profile to retrieve access token
-            const profile = await this.supabaseService.getProfile(userId);
+            // Get cached credentials (fetches from DB only if not cached or expired)
+            const credentials = await this.getCachedCredentials(userId);
 
-            if (!profile || !profile.dhan_access_token) {
+            if (!credentials) {
                 // User doesn't have credentials, skip polling for this user
                 return;
             }
 
-            const accessToken = profile.dhan_access_token;
-
-            // Fetch orders from DhanHQ API
+            // Fetch orders from DhanHQ API using cached token
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
             const response = await fetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     Accept: 'application/json',
                     'Content-Type': 'application/json',
-                    'access-token': accessToken,
+                    'access-token': credentials.accessToken,
                 },
             });
 
             if (!response.ok) {
+                // Check if it's an authentication error (401/403)
+                if (response.status === 401 || response.status === 403) {
+                    // Invalid token - invalidate cache and log
+                    this.invalidateCredentialsCache(userId);
+                    this.logger.warn(
+                        `Authentication error for user ${userId} (${response.status}). Credential cache invalidated. Will refresh on next poll.`,
+                    );
+                    return;
+                }
+
+                // Other errors - log but don't invalidate cache
                 const errorText = await response.text();
                 this.logger.error(
                     `DhanHQ API error for user ${userId}: ${response.status} - ${errorText}`,
