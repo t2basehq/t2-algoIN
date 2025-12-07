@@ -13,6 +13,7 @@ import {
 import WebSocket from 'ws';
 import { config } from '../config/config.js';
 import { SupabaseService } from './supabase.service.js';
+import { TelegramNotificationService } from './telegram-notification.service.js';
 import {
     SubscribeRequestDto,
     DisconnectRequestDto,
@@ -104,7 +105,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private isRateLimited = false;
     private rateLimitResetTime: number | null = null;
 
-    constructor(private readonly supabaseService: SupabaseService) {}
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly telegramNotificationService: TelegramNotificationService,
+    ) {}
 
     async onModuleInit() {
         // Service initialized - logs removed for cleaner output
@@ -193,6 +197,18 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.resetReconnectAttempts();
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
+                
+                // Send Telegram notification when system connects
+                if (this.currentUserId) {
+                    this.telegramNotificationService
+                        .sendSystemConnectedNotification(this.currentUserId)
+                        .catch((error) => {
+                            // Silent error handling - don't fail connection if Telegram fails
+                            this.logger.debug(
+                                `Failed to send Telegram notification: ${error.message}`,
+                            );
+                        });
+                }
             });
 
             this.ws.on('message', (data: WebSocket.Data) => {

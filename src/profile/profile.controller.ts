@@ -7,6 +7,7 @@ import {
     Controller,
     Get,
     Put,
+    Patch,
     Body,
     HttpException,
     HttpStatus,
@@ -60,6 +61,169 @@ export class ProfileController {
     private readonly logger = new Logger(ProfileController.name);
 
     constructor(private readonly supabaseService: SupabaseService) {}
+
+    /**
+     * GET /api/v1/profile
+     * Get current user's profile (including telegram_chat_id)
+     */
+    @Get()
+    @Throttle({ default: { limit: 60, ttl: 60000 } })
+    @ApiOperation({
+        summary: 'Get user profile',
+        description:
+            "Retrieves the current authenticated user's profile including Telegram chat ID.",
+    })
+    @ApiOkResponse({
+        description: 'Profile retrieved successfully',
+        type: Object,
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Authentication required',
+    })
+    async getProfile(
+        @CurrentUserId() userId: string,
+    ): Promise<{
+        success: boolean;
+        data: {
+            telegram_chat_id?: string | null;
+            dhan_client_id?: string;
+        };
+        timestamp: string;
+    }> {
+        try {
+            if (!userId || typeof userId !== 'string') {
+                throw new HttpException(
+                    'Invalid user ID. Please authenticate again.',
+                    HttpStatus.UNAUTHORIZED,
+                );
+            }
+
+            const profileRaw = await this.supabaseService.getProfileRaw(userId);
+
+            if (!profileRaw) {
+                return {
+                    success: true,
+                    data: {
+                        telegram_chat_id: null,
+                        dhan_client_id: undefined,
+                    },
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            return {
+                success: true,
+                data: {
+                    telegram_chat_id: profileRaw.telegram_chat_id || null,
+                    dhan_client_id: profileRaw.dhan_client_id || undefined,
+                },
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error) {
+            if (error instanceof HttpException) {
+                throw error;
+            }
+            this.logger.error('Error fetching profile:', error);
+            throw new HttpException(
+                'Failed to fetch profile',
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
+    /**
+     * PATCH /api/v1/profile
+     * Update current user's profile (including telegram_chat_id)
+     */
+    @Patch()
+    @Throttle({ default: { limit: 30, ttl: 60000 } })
+    @ApiOperation({
+        summary: 'Update user profile',
+        description:
+            "Updates the current authenticated user's profile including Telegram chat ID.",
+    })
+    @ApiOkResponse({
+        description: 'Profile updated successfully',
+        type: Object,
+    })
+    @ApiResponse({
+        status: 400,
+        description: 'Invalid input data',
+    })
+    @ApiResponse({
+        status: 401,
+        description: 'Unauthorized - Authentication required',
+    })
+    async updateProfile(
+        @CurrentUserId() userId: string,
+        @Body()
+        updateData: {
+            telegram_chat_id?: string | null;
+        },
+    ): Promise<{
+        success: boolean;
+        data: {
+            telegram_chat_id?: string | null;
+        };
+        message: string;
+        timestamp: string;
+    }> {
+        try {
+            if (!userId || typeof userId !== 'string') {
+                throw new HttpException(
+                    'Invalid user ID. Please authenticate again.',
+                    HttpStatus.UNAUTHORIZED,
+                );
+            }
+
+            if (!updateData || Object.keys(updateData).length === 0) {
+                throw new HttpException(
+                    'No update data provided',
+                    HttpStatus.BAD_REQUEST,
+                );
+            }
+
+            const profileData: { telegram_chat_id?: string | null } = {};
+            if (updateData.telegram_chat_id !== undefined) {
+                profileData.telegram_chat_id =
+                    updateData.telegram_chat_id === null ||
+                    updateData.telegram_chat_id === ''
+                        ? null
+                        : updateData.telegram_chat_id;
+            }
+
+            const updatedProfile = await this.supabaseService.updateProfile(
+                userId,
+                profileData,
+            );
+
+            if (!updatedProfile) {
+                throw new HttpException(
+                    'Failed to update profile',
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                );
+            }
+
+            return {
+                success: true,
+                data: {
+                    telegram_chat_id: updatedProfile.telegram_chat_id || null,
+                },
+                message: 'Profile updated successfully',
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error) {
+            if (error instanceof HttpException) {
+                throw error;
+            }
+            this.logger.error('Error updating profile:', error);
+            throw new HttpException(
+                'Failed to update profile',
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
 
     /**
      * GET /api/v1/profile/dhan-credentials
