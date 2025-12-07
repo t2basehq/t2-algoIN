@@ -44,14 +44,6 @@ export class TelegramNotificationService implements OnModuleInit {
     }
 
     /**
-     * Get hardcoded test chat ID
-     */
-    private getTestChatId(): string {
-        // Hardcoded for testing
-        return '1180041413';
-    }
-
-    /**
      * Get user's Telegram chat ID from profile
      */
     private async getUserChatId(userId: string): Promise<string | null> {
@@ -161,6 +153,64 @@ export class TelegramNotificationService implements OnModuleInit {
     }
 
     /**
+     * Get all user IDs that have telegram_chat_id set
+     */
+    private async getAllUsersWithTelegramChatId(): Promise<string[]> {
+        try {
+            if (!this.supabaseService.isDatabaseConnected()) {
+                this.logger.warn('Database not connected, cannot fetch users with telegram_chat_id');
+                return [];
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                this.logger.warn('Supabase client not available, cannot fetch users with telegram_chat_id');
+                return [];
+            }
+
+            const { data: profiles, error } = await client
+                .from('profiles')
+                .select('id, telegram_chat_id')
+                .not('telegram_chat_id', 'is', null);
+
+            if (error) {
+                this.logger.error(
+                    `Failed to fetch users with telegram_chat_id: ${error.message}`,
+                );
+                return [];
+            }
+
+            if (!profiles || profiles.length === 0) {
+                this.logger.debug('No users with telegram_chat_id found');
+                return [];
+            }
+
+            return profiles.map((p) => p.id).filter((id) => id);
+        } catch (error: any) {
+            this.logger.error(
+                `Error fetching users with telegram_chat_id: ${error.message}`,
+            );
+            return [];
+        }
+    }
+
+    /**
+     * Send notification to all users with telegram_chat_id
+     */
+    async sendNotificationToAllUsers(
+        message: string,
+        parseMode: 'HTML' | 'Markdown' | 'MarkdownV2' = 'HTML',
+    ): Promise<{ success: number; failed: number }> {
+        const userIds = await this.getAllUsersWithTelegramChatId();
+        if (userIds.length === 0) {
+            this.logger.debug('No users with telegram_chat_id found, skipping notification');
+            return { success: 0, failed: 0 };
+        }
+
+        return await this.sendNotificationToMultiple(userIds, message, parseMode);
+    }
+
+    /**
      * Send system connected notification (only once per connection)
      */
     async sendSystemConnectedNotification(userId: string): Promise<boolean> {
@@ -172,20 +222,27 @@ export class TelegramNotificationService implements OnModuleInit {
             return true;
         }
 
-        // Use hardcoded chat ID for testing
-        const testChatId = this.getTestChatId();
+        // Get user's chat ID from profile
+        const chatId = await this.getUserChatId(userId);
+        if (!chatId) {
+            this.logger.warn(
+                `[Telegram] Cannot send SYSTEM CONNECTED notification: Chat ID not found for user ${userId}`,
+            );
+            return false;
+        }
+
         const message = 'SYSTEM CONNECTED';
         const botToken = this.getBotToken();
         
         this.logger.log(
-            `[Telegram] Sending SYSTEM CONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+            `[Telegram] Sending SYSTEM CONNECTED notification to chat ID: ${chatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
         );
         
-        const result = await this.sendTelegramMessage(testChatId, message);
+        const result = await this.sendTelegramMessage(chatId, message);
         
         if (result) {
             this.logger.log(
-                `[Telegram] Successfully sent SYSTEM CONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Successfully sent SYSTEM CONNECTED notification to chat ID: ${chatId}`,
             );
             // Mark as sent so it won't send again until disconnected
             this.systemConnectedNotificationSent = true;
@@ -193,7 +250,7 @@ export class TelegramNotificationService implements OnModuleInit {
             this.systemDisconnectedNotificationSent = false;
         } else {
             this.logger.error(
-                `[Telegram] Failed to send SYSTEM CONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Failed to send SYSTEM CONNECTED notification to chat ID: ${chatId}`,
             );
         }
         
@@ -224,20 +281,27 @@ export class TelegramNotificationService implements OnModuleInit {
             return true;
         }
 
-        // Use hardcoded chat ID for testing
-        const testChatId = this.getTestChatId();
+        // Get user's chat ID from profile
+        const chatId = await this.getUserChatId(userId);
+        if (!chatId) {
+            this.logger.warn(
+                `[Telegram] Cannot send WEBSOCKET CONNECTED notification: Chat ID not found for user ${userId}`,
+            );
+            return false;
+        }
+
         const message = 'WEBSOCKET CONNECTED';
         const botToken = this.getBotToken();
         
         this.logger.log(
-            `[Telegram] Sending WEBSOCKET CONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+            `[Telegram] Sending WEBSOCKET CONNECTED notification to chat ID: ${chatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
         );
         
-        const result = await this.sendTelegramMessage(testChatId, message);
+        const result = await this.sendTelegramMessage(chatId, message);
         
         if (result) {
             this.logger.log(
-                `[Telegram] Successfully sent WEBSOCKET CONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Successfully sent WEBSOCKET CONNECTED notification to chat ID: ${chatId}`,
             );
             // Mark as sent so it won't send again until disconnected
             this.webSocketConnectedNotificationSent = true;
@@ -245,7 +309,7 @@ export class TelegramNotificationService implements OnModuleInit {
             this.lastWebSocketNotificationTime = now;
         } else {
             this.logger.error(
-                `[Telegram] Failed to send WEBSOCKET CONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Failed to send WEBSOCKET CONNECTED notification to chat ID: ${chatId}`,
             );
         }
         
@@ -266,24 +330,31 @@ export class TelegramNotificationService implements OnModuleInit {
      * Send token expired notification
      */
     async sendTokenExpiredNotification(userId: string): Promise<boolean> {
-        // Use hardcoded chat ID for testing
-        const testChatId = this.getTestChatId();
+        // Get user's chat ID from profile
+        const chatId = await this.getUserChatId(userId);
+        if (!chatId) {
+            this.logger.warn(
+                `[Telegram] Cannot send TOKEN EXPIRED notification: Chat ID not found for user ${userId}`,
+            );
+            return false;
+        }
+
         const message = 'TOKEN EXPIRED';
         const botToken = this.getBotToken();
         
         this.logger.log(
-            `[Telegram] Sending TOKEN EXPIRED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+            `[Telegram] Sending TOKEN EXPIRED notification to chat ID: ${chatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
         );
         
-        const result = await this.sendTelegramMessage(testChatId, message);
+        const result = await this.sendTelegramMessage(chatId, message);
         
         if (result) {
             this.logger.log(
-                `[Telegram] Successfully sent TOKEN EXPIRED notification to chat ID: ${testChatId}`,
+                `[Telegram] Successfully sent TOKEN EXPIRED notification to chat ID: ${chatId}`,
             );
         } else {
             this.logger.error(
-                `[Telegram] Failed to send TOKEN EXPIRED notification to chat ID: ${testChatId}`,
+                `[Telegram] Failed to send TOKEN EXPIRED notification to chat ID: ${chatId}`,
             );
         }
         
@@ -294,24 +365,31 @@ export class TelegramNotificationService implements OnModuleInit {
      * Send token updated notification
      */
     async sendTokenUpdatedNotification(userId: string): Promise<boolean> {
-        // Use hardcoded chat ID for testing
-        const testChatId = this.getTestChatId();
+        // Get user's chat ID from profile
+        const chatId = await this.getUserChatId(userId);
+        if (!chatId) {
+            this.logger.warn(
+                `[Telegram] Cannot send TOKEN UPDATED notification: Chat ID not found for user ${userId}`,
+            );
+            return false;
+        }
+
         const message = 'TOKEN UPDATED';
         const botToken = this.getBotToken();
         
         this.logger.log(
-            `[Telegram] Sending TOKEN UPDATED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+            `[Telegram] Sending TOKEN UPDATED notification to chat ID: ${chatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
         );
         
-        const result = await this.sendTelegramMessage(testChatId, message);
+        const result = await this.sendTelegramMessage(chatId, message);
         
         if (result) {
             this.logger.log(
-                `[Telegram] Successfully sent TOKEN UPDATED notification to chat ID: ${testChatId}`,
+                `[Telegram] Successfully sent TOKEN UPDATED notification to chat ID: ${chatId}`,
             );
         } else {
             this.logger.error(
-                `[Telegram] Failed to send TOKEN UPDATED notification to chat ID: ${testChatId}`,
+                `[Telegram] Failed to send TOKEN UPDATED notification to chat ID: ${chatId}`,
             );
         }
         
@@ -330,20 +408,27 @@ export class TelegramNotificationService implements OnModuleInit {
             return true;
         }
 
-        // Use hardcoded chat ID for testing
-        const testChatId = this.getTestChatId();
+        // Get user's chat ID from profile
+        const chatId = await this.getUserChatId(userId);
+        if (!chatId) {
+            this.logger.warn(
+                `[Telegram] Cannot send SYSTEM DISCONNECTED notification: Chat ID not found for user ${userId}`,
+            );
+            return false;
+        }
+
         const message = 'SYSTEM DISCONNECTED';
         const botToken = this.getBotToken();
         
         this.logger.log(
-            `[Telegram] Sending SYSTEM DISCONNECTED notification to chat ID: ${testChatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
+            `[Telegram] Sending SYSTEM DISCONNECTED notification to chat ID: ${chatId} using bot token: ${botToken ? botToken.substring(0, 10) + '...' : 'NOT FOUND'}`,
         );
         
-        const result = await this.sendTelegramMessage(testChatId, message);
+        const result = await this.sendTelegramMessage(chatId, message);
         
         if (result) {
             this.logger.log(
-                `[Telegram] Successfully sent SYSTEM DISCONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Successfully sent SYSTEM DISCONNECTED notification to chat ID: ${chatId}`,
             );
             // Mark as sent so it won't send again until connected
             this.systemDisconnectedNotificationSent = true;
@@ -351,7 +436,7 @@ export class TelegramNotificationService implements OnModuleInit {
             this.systemConnectedNotificationSent = false;
         } else {
             this.logger.error(
-                `[Telegram] Failed to send SYSTEM DISCONNECTED notification to chat ID: ${testChatId}`,
+                `[Telegram] Failed to send SYSTEM DISCONNECTED notification to chat ID: ${chatId}`,
             );
         }
         

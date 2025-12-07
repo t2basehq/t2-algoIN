@@ -105,7 +105,6 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private isRateLimited = false;
     private rateLimitResetTime: number | null = null;
 
-<<<<<<< HEAD
     // Health monitoring metrics
     private lastTickAt: Date | null = null;
     private reconnectTimestamps: Date[] = []; // Track reconnects in last hour

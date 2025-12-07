@@ -2,7 +2,16 @@
  * System API Controller v1
  */
 
-import { Controller, Get, Post, UseGuards, Logger, Header } from '@nestjs/common';
+import {
+    Controller,
+    Get,
+    Post,
+    UseGuards,
+    Logger,
+    Header,
+    Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import {
     ApiTags,
     ApiOperation,
@@ -155,7 +164,7 @@ export class SystemController {
     @ApiOperation({
         summary: 'Kill all connections',
         description:
-            'Disconnects all WebSocket connections and stops all API polling. This is a killswitch to completely stop all data feeds.',
+            'Disconnects all WebSocket connections and stops all API polling. This is a killswitch to completely stop all data feeds. Authentication is optional - if a token is provided, notifications will be sent to the logged-in user.',
     })
     @ApiOkResponse({
         description: 'All connections killed successfully',
@@ -165,36 +174,132 @@ export class SystemController {
                 success: { type: 'boolean' },
                 message: { type: 'string' },
                 timestamp: { type: 'string' },
+                notification: { type: 'object' },
+                delay: {
+                    type: 'number',
+                    description:
+                        'Delay in milliseconds for how long the notification should stay visible (default: 10000ms = 10 seconds)',
+                },
             },
         },
     })
-    async killConnections() {
+    async killConnections(@Req() request: Request) {
         try {
             // Disconnect DhanHQ WebSocket
             await this.dhanWebSocketService.disconnect();
 
-            // Send Telegram notification when system disconnects
-            // Using empty string as userId since we use hardcoded chat ID anyway
-            try {
-                await this.telegramNotificationService.sendSystemDisconnectedNotification(
-                    '',
+            // Extract userId from request if token is provided (optional authentication)
+            let userId: string | undefined =
+                (request as any).userId || (request as any).user?.id;
+
+            // If not set by guard, try to extract from authorization header
+            if (!userId) {
+                const authHeader = request.headers.authorization;
+                if (authHeader) {
+                    try {
+                        const token = authHeader.replace('Bearer ', '').trim();
+                        const client = this.supabaseService.getClient();
+                        if (token && client) {
+                            const {
+                                data: { user },
+                                error,
+                            } = await client.auth.getUser(token);
+                            if (!error && user) {
+                                userId = user.id;
+                                this.logger.debug(
+                                    `Extracted userId from token: ${userId}`,
+                                );
+                            } else if (error) {
+                                this.logger.debug(
+                                    `Token verification failed: ${error.message}`,
+                                );
+                            }
+                        }
+                    } catch (error: any) {
+                        // Silent fail - token extraction is optional
+                        this.logger.debug(
+                            `Could not extract userId from token: ${error.message}`,
+                        );
+                    }
+                }
+            }
+
+            // Send Telegram notification when system disconnects (if authenticated)
+            if (userId) {
+                try {
+                    await this.telegramNotificationService.sendSystemDisconnectedNotification(
+                        userId,
+                    );
+                    this.logger.log(
+                        `Telegram notification sent for system disconnection to user ${userId}`,
+                    );
+                } catch (telegramError: any) {
+                    // Silent error handling - don't fail kill if Telegram fails
+                    this.logger.debug(
+                        `Failed to send Telegram notification: ${telegramError.message}`,
+                    );
+                }
+            }
+
+            // Get current time in IST format
+            const now = new Date();
+            const istTime = now.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+            });
+
+            // Create notification with time included (only if userId is available)
+            let notification = null;
+            if (userId) {
+                notification = await this.supabaseService.createNotification(
+                    userId,
+                    {
+                        message: `System disconnected at ${istTime} IST. All connections have been killed.`,
+                        type: 'warning',
+                        title: 'System Disconnected',
+                        metadata: {
+                            source: 'system',
+                            action: 'kill',
+                            timestamp: now.toISOString(),
+                            istTime: istTime,
+                            killTime: now.toISOString(),
+                        },
+                    },
                 );
-                this.logger.log(
-                    `Telegram notification sent for system disconnection`,
-                );
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail kill if Telegram fails
+
+                if (notification) {
+                    this.logger.log(
+                        `Notification created for user ${userId} after kill at ${istTime}`,
+                    );
+                    // Update health service after successful notification creation
+                    this.healthService.updateNotificationSuccess();
+                } else {
+                    this.logger.warn(
+                        `Failed to create notification for user ${userId} after kill`,
+                    );
+                }
+            } else {
                 this.logger.debug(
-                    `Failed to send Telegram notification: ${telegramError.message}`,
+                    'No user authenticated, skipping notification creation',
                 );
             }
 
+            // Return response with notification data and delay
             return {
                 success: true,
                 message: 'All connections killed successfully',
-                timestamp: new Date().toISOString(),
+                timestamp: now.toISOString(),
+                notification: notification || null,
+                delay: 10000, // 10 seconds in milliseconds
             };
         } catch (error: any) {
+            this.logger.error('Failed to kill connections:', error);
             return {
                 success: false,
                 message: error.message || 'Failed to kill connections',
@@ -213,7 +318,7 @@ export class SystemController {
     @ApiOperation({
         summary: 'Manually connect WebSocket',
         description:
-            'Manually triggers a connection to the DhanHQ WebSocket using the authenticated user\'s credentials. Useful for testing and debugging.',
+            "Manually triggers a connection to the DhanHQ WebSocket using the authenticated user's credentials. Useful for testing and debugging.",
     })
     @ApiOkResponse({
         description: 'WebSocket connection initiated',
@@ -233,7 +338,8 @@ export class SystemController {
     })
     async connectWebSocket(@CurrentUserId() userId: string) {
         try {
-            const statusBefore = this.dhanWebSocketService.getConnectionStatus();
+            const statusBefore =
+                this.dhanWebSocketService.getConnectionStatus();
             if (statusBefore.connected) {
                 return {
                     success: true,
