@@ -910,17 +910,17 @@ export default function SystemHealth() {
                 </div>
 
                 {/* Health Cards Grid */}
-                <div className="flex flex-col gap-10 w-full px-4 md:px-8 lg:px-12 pb-10">
+                <div className="flex flex-col gap-10 w-full px-2 md:px-4 lg:px-6 pb-10">
                     {/* Market Data (WebSocket) Card */}
                     {webSocketStatus && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getMarketDataHealthStatus(webSocketStatus.status, webSocketStatus.connected))}`,
                                 borderRadius: '0.75rem',
@@ -1154,13 +1154,13 @@ export default function SystemHealth() {
                     {/* Trading Card */}
                     {tradingStatus && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getTradingHealthStatus(tradingStatus.status, tradingStatus.restReachable, tradingStatus.lastRestLatencyMs, tradingStatus.tokenValid))}`,
                                 borderRadius: '0.75rem',
@@ -1351,13 +1351,13 @@ export default function SystemHealth() {
                     {/* System Card */}
                     {systemHealth && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getSystemHealthStatus(systemHealth.status, systemHealth.uptimeSeconds, systemHealth.memoryMB))}`,
                                 borderRadius: '0.75rem',
@@ -1517,13 +1517,13 @@ export default function SystemHealth() {
                     {/* Database Card */}
                     {databaseStatus && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getDatabaseHealthStatus(databaseStatus.status, databaseStatus.connected, databaseStatus.latencyMs))}`,
                                 borderRadius: '0.75rem',
@@ -1687,13 +1687,13 @@ export default function SystemHealth() {
                     {/* Exchange Connector Card */}
                     {tradingStatus && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getExchangeConnectorHealthStatus(tradingStatus.status, tradingStatus.tokenValid, tradingStatus.rateLimited, tradingStatus.restReachable))}`,
                                 borderRadius: '0.75rem',
@@ -1887,13 +1887,13 @@ export default function SystemHealth() {
                     {/* Login/Auth Card */}
                     {systemHealth && (
                         <div
-                            className="health-card rounded-xl p-5 overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl p-5 overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                             }}
                         >
@@ -1988,13 +1988,13 @@ export default function SystemHealth() {
                     {/* Workers Card */}
                     {workersStatus && (
                         <div
-                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 w-full transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
+                            className="health-card rounded-xl overflow-hidden flex flex-col max-h-72 transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                             style={{
                                 backgroundColor: 'var(--bg-card)',
-                                width: '100%',
-                                maxWidth: '100%',
+                                width: 'calc(100% - 0.5rem)',
+                                maxWidth: 'calc(100% - 0.5rem)',
                                 marginLeft: 'auto',
-                                marginRight: '1rem',
+                                marginRight: '0.5rem',
                                 marginBottom: '1rem',
                                 border: `2px solid ${getBorderColor(getWorkersHealthStatus(workersStatus.ordersPolling, workersStatus.marketFeedWorker, workersStatus.tpEngine, workersStatus.notifications))}`,
                                 borderRadius: '0.75rem',

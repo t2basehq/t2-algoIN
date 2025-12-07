@@ -4435,7 +4435,7 @@ input:focus {
     background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 16px;
-    padding: 24px 0 24px 24px;
+    padding: 24px;
     box-shadow: var(--shadow-lg);
     display: flex;
     flex-direction: column;
@@ -4449,25 +4449,14 @@ input:focus {
     min-height: 0;
     gap: 16px;
     width: 100%;
+    scrollbar-width: none; /* Firefox - hide scrollbar */
+    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
 }
 
 .system-health-content::-webkit-scrollbar {
-    width: 8px;
-}
-
-.system-health-content::-webkit-scrollbar-track {
-    background: var(--bg-secondary);
-    border-radius: 4px;
-}
-
-.system-health-content::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 4px;
-    transition: background var(--transition-fast);
-}
-
-.system-health-content::-webkit-scrollbar-thumb:hover {
-    background: var(--primary-color);
+    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    width: 0;
+    height: 0;
 }
 
 .system-health-placeholder {
@@ -4488,27 +4477,14 @@ input:focus {
 }
 
 .health-card-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) transparent;
+    scrollbar-width: none; /* Firefox - hide scrollbar */
+    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
 }
 
 .health-card-scroll::-webkit-scrollbar {
-    width: 6px;
-}
-
-.health-card-scroll::-webkit-scrollbar-track {
-    background: transparent;
-    border-radius: 3px;
-}
-
-.health-card-scroll::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 3px;
-    transition: background var(--transition-fast);
-}
-
-.health-card-scroll::-webkit-scrollbar-thumb:hover {
-    background: var(--primary-color);
+    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    width: 0;
+    height: 0;
 }
 
 /* Page Content Section - Right Side */
