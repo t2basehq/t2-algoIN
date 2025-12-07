@@ -34,3 +34,5 @@ COMMENT ON COLUMN trade_orders.is_tp2_hit IS 'Boolean flag indicating if TP2 (S2
 COMMENT ON COLUMN trade_orders.tp1_hit_at IS 'Timestamp when TP1 was hit';
 COMMENT ON COLUMN trade_orders.tp2_hit_at IS 'Timestamp when TP2 was hit';
 
+
+

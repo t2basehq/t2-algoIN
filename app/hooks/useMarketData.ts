@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 
@@ -8,6 +8,13 @@ const API_BASE = '/api';
 const UPDATE_INTERVALS = {
   STATUS: 30000, // Check status every 30 seconds
 };
+// Cache duration in milliseconds
+const CACHE_DURATION = {
+  STATUS: 10000, // Cache status for 10 seconds
+  MARKET_TIME: 5000, // Cache market time for 5 seconds
+};
+// Debounce delay for visibility change
+const VISIBILITY_DEBOUNCE = 2000; // 2 seconds
 // Market open/close times in IST
 const MARKET_OPEN_TIME = { hour: 9, minute: 15 };
 const MARKET_CLOSE_TIME = { hour: 15, minute: 30 };
@@ -38,6 +45,14 @@ export function useMarketData() {
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connecting');
   const [activities, setActivities] = useState<Activity[]>([]);
   const [isMounted, setIsMounted] = useState(false);
+  
+  // Cache timestamps
+  const lastStatusFetchRef = useRef<number>(0);
+  const lastMarketTimeFetchRef = useRef<number>(0);
+  const visibilityDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const isInitialMountRef = useRef(true);
+  const consecutiveFailuresRef = useRef<number>(0);
+  const failureTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     setIsMounted(true);
@@ -60,7 +75,13 @@ export function useMarketData() {
     });
   }, []);
 
-  const checkStatus = useCallback(async () => {
+  const checkStatus = useCallback(async (force = false) => {
+    const now = Date.now();
+    // Check cache - skip if recently fetched (unless forced)
+    if (!force && now - lastStatusFetchRef.current < CACHE_DURATION.STATUS) {
+      return marketStatus ? { market: marketStatus } : null;
+    }
+
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
@@ -96,20 +117,59 @@ export function useMarketData() {
       setMarketStatus(data.market);
       setIsConnected(true);
       setConnectionStatus('connected');
+      lastStatusFetchRef.current = now; // Update cache timestamp
+      consecutiveFailuresRef.current = 0; // Reset failure count on success
+      
+      // Clear any pending failure timeout
+      if (failureTimeoutRef.current) {
+        clearTimeout(failureTimeoutRef.current);
+        failureTimeoutRef.current = null;
+      }
+      
       return data;
     } catch (error: any) {
       if (error.name !== 'AbortError') {
         const errorMessage = error.message || 'Failed to connect to API. Make sure the backend server is running.';
         console.error('[useMarketData] checkStatus error:', errorMessage, error);
-        setConnectionStatus('disconnected');
-        setIsConnected(false);
-        addActivity(errorMessage, 'error');
+        
+        // Increment failure count
+        consecutiveFailuresRef.current += 1;
+        
+        // Only set to disconnected after 2 consecutive failures (prevents flickering on transient errors)
+        // Clear any existing timeout first
+        if (failureTimeoutRef.current) {
+          clearTimeout(failureTimeoutRef.current);
+        }
+        
+        if (consecutiveFailuresRef.current >= 2) {
+          // Set to disconnected after a short delay to allow for quick recovery
+          failureTimeoutRef.current = setTimeout(() => {
+            // Double-check we still have failures before setting to disconnected
+            if (consecutiveFailuresRef.current >= 2) {
+              setConnectionStatus('disconnected');
+              setIsConnected(false);
+              // Only add activity for persistent errors (not transient ones)
+              if (consecutiveFailuresRef.current === 2) {
+                addActivity(errorMessage, 'error');
+              }
+            }
+          }, 1000); // 1 second delay before showing as disconnected
+        } else {
+          // Keep as 'connecting' for first failure (transient error)
+          setConnectionStatus('connecting');
+        }
       }
       return null;
     }
-  }, [addActivity]);
+  }, [addActivity, marketStatus]);
 
-  const updateMarketTime = useCallback(async () => {
+  const updateMarketTime = useCallback(async (force = false) => {
+    const now = Date.now();
+    // Check cache - skip if recently fetched (unless forced)
+    if (!force && now - lastMarketTimeFetchRef.current < CACHE_DURATION.MARKET_TIME) {
+      return;
+    }
+
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
@@ -142,6 +202,7 @@ export function useMarketData() {
       extractAndDispatchNotification(data, 'market-time-api');
       
       setMarketTime(data);
+      lastMarketTimeFetchRef.current = now; // Update cache timestamp
     } catch (error: any) {
       // Only log non-abort errors, and only once to avoid spam
       if (error.name !== 'AbortError') {
@@ -181,37 +242,57 @@ export function useMarketData() {
       return;
     }
 
-    // Initial load with error handling
-    Promise.all([checkStatus(), updateMarketTime()])
-      .then((results) => {
-        // Only show success message if both calls succeeded and killswitch is still not active
-        const statusSuccess = results[0] !== null;
-        if (!isKilled && statusSuccess) {
-          addActivity('System initialized and connected', 'success');
-        } else if (!statusSuccess) {
-          addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
-        }
-      })
-      .catch((error) => {
-        console.error('[useMarketData] Initial load error:', error);
-        addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
-      });
+    // Initial load with error handling (force fetch on mount)
+    const isInitialMount = isInitialMountRef.current;
+    if (isInitialMount) {
+      isInitialMountRef.current = false;
+      Promise.all([checkStatus(true), updateMarketTime(true)])
+        .then((results) => {
+          // Only show success message if both calls succeeded and killswitch is still not active
+          const statusSuccess = results[0] !== null;
+          if (!isKilled && statusSuccess) {
+            addActivity('System initialized and connected', 'success');
+          } else if (!statusSuccess) {
+            addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
+          }
+        })
+        .catch((error) => {
+          console.error('[useMarketData] Initial load error:', error);
+          addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
+        });
+    }
 
     // Set up status check interval (every 30 seconds)
-    const statusInterval = setInterval(checkStatus, UPDATE_INTERVALS.STATUS);
+    const statusInterval = setInterval(() => {
+      checkStatus(false); // Use cache if available
+    }, UPDATE_INTERVALS.STATUS);
 
     // Check every minute if we need to update market time (at 9:15 AM or 3:30 PM)
     const marketTimeCheckInterval = setInterval(() => {
       if (shouldUpdateMarketTime()) {
-        updateMarketTime();
+        updateMarketTime(true); // Force update at market open/close
       }
     }, 60000); // Check every minute
 
-    // Handle visibility change (page refresh/focus)
+    // Handle visibility change (page refresh/focus) with debouncing
     const handleVisibilityChange = () => {
       if (!document.hidden && !isKilled) {
-        updateMarketTime();
-        checkStatus();
+        // Clear existing debounce timer
+        if (visibilityDebounceRef.current) {
+          clearTimeout(visibilityDebounceRef.current);
+        }
+        
+        // Debounce the API calls
+        visibilityDebounceRef.current = setTimeout(() => {
+          // Only fetch if cache is stale
+          const now = Date.now();
+          if (now - lastMarketTimeFetchRef.current >= CACHE_DURATION.MARKET_TIME) {
+            updateMarketTime(false);
+          }
+          if (now - lastStatusFetchRef.current >= CACHE_DURATION.STATUS) {
+            checkStatus(false);
+          }
+        }, VISIBILITY_DEBOUNCE);
       }
     };
 
@@ -221,6 +302,12 @@ export function useMarketData() {
       clearInterval(statusInterval);
       clearInterval(marketTimeCheckInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (visibilityDebounceRef.current) {
+        clearTimeout(visibilityDebounceRef.current);
+      }
+      if (failureTimeoutRef.current) {
+        clearTimeout(failureTimeoutRef.current);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isKilled]); // Only depend on isKilled, callbacks are stable

@@ -13,7 +13,7 @@ import { tap } from 'rxjs/operators';
 import { Reflector } from '@nestjs/core';
 import { CacheService } from '../../services/cache.service.js';
 import { logger } from '../../utils/logger.js';
-import { CACHE_TTL_KEY } from '../decorators/cache.decorator.js';
+import { CACHE_TTL_KEY, SKIP_CACHE_KEY } from '../decorators/cache.decorator.js';
 
 @Injectable()
 export class CacheInterceptor implements NestInterceptor {
@@ -24,6 +24,16 @@ export class CacheInterceptor implements NestInterceptor {
 
     intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
         const request = context.switchToHttp().getRequest();
+
+        // Check if cache should be skipped for this endpoint
+        const skipCache = this.reflector.get<boolean>(
+            SKIP_CACHE_KEY,
+            context.getHandler(),
+        );
+        if (skipCache) {
+            logger.debug(`Cache skipped for: ${request.originalUrl}`);
+            return next.handle();
+        }
 
         // Only cache GET requests
         if (request.method !== 'GET') {

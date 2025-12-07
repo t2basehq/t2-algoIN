@@ -19,3 +19,5 @@ WHERE tp1_premium_price IS NOT NULL;
 COMMENT ON COLUMN trade_orders.tp1_premium_price IS 'Order security live price when TP1 was hit';
 COMMENT ON COLUMN trade_orders.tp1_premium_price_hit_at IS 'Timestamp when order security price was recorded at TP1 hit';
 
+
+

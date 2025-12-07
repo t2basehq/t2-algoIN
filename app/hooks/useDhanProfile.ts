@@ -73,7 +73,41 @@ export function useDhanProfile(): UseDhanProfileReturn {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
-        if (response.status === 401) {
+        // Try to parse the response as JSON first to check if it's a handled error
+        let responseData: any = null;
+        try {
+          const responseClone = response.clone();
+          const responseText = await responseClone.text();
+          try {
+            responseData = JSON.parse(responseText);
+          } catch (parseError) {
+            // Not JSON, continue with error handling
+          }
+        } catch (textError) {
+          // Error reading response
+        }
+
+        // Check if backend returned a handled error response (like token expired)
+        if (responseData?.success === true && responseData?.data?.status === 'Inactive') {
+          // Backend handled the error and returned token validity and status
+          const data = responseData.data;
+          
+          // Transform the handled error response to match our UI structure
+          const transformedData: DhanProfileData = {
+            tokenValidity: data.tokenValidity,
+            status: 'Inactive',
+            timeToExpiry: data.tokenValidity ? 'Expired' : 'N/A',
+            error: data.error,
+            errorCode: data.errorCode,
+          };
+
+          setProfileData(transformedData);
+          setError(null); // Clear error since backend handled it gracefully
+          setIsLoading(false);
+          return;
+        }
+
+        if (response.status === 401 && !responseData?.success) {
           setError('Unauthorized. Please sign in again.');
           setIsLoading(false);
           return;
@@ -148,6 +182,8 @@ export function useDhanProfile(): UseDhanProfileReturn {
           status = 'Active';
         } else if (statusLower === 'expired' || statusLower === 'false') {
           status = 'Expired';
+        } else if (statusLower === 'inactive') {
+          status = 'Inactive';
         } else {
           status = 'Inactive';
         }

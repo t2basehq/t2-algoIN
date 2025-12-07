@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../contexts/AuthContext';
-import { io, Socket } from 'socket.io-client';
+import { useWebSocket } from '../contexts/WebSocketContext';
 
 interface Notification {
     id: string;
@@ -18,6 +18,7 @@ interface Notification {
 
 export default function NotificationBar() {
     const { session } = useAuth();
+    const { socket } = useWebSocket();
     const router = useRouter();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [isVisible, setIsVisible] = useState(false);
@@ -728,37 +729,13 @@ export default function NotificationBar() {
         };
     }, [session?.access_token]);
 
-    // Listen for TP1 hit WebSocket events
+    // Listen for TP1 hit WebSocket events using global WebSocket
     useEffect(() => {
-        if (!session?.access_token) {
+        if (!session?.access_token || !socket) {
             return;
         }
 
-        // Get WebSocket URL
-        const getSocketUrl = () => {
-            if (typeof window !== 'undefined') {
-                const protocol =
-                    window.location.protocol === 'https:' ? 'https:' : 'http:';
-                const host = window.location.hostname;
-                const port =
-                    process.env.NODE_ENV === 'production' ? '' : ':3000';
-                return `${protocol}//${host}${port}`;
-            }
-            return 'http://localhost:3000';
-        };
-
-        const url = getSocketUrl();
-        const socketUrl = url.includes('3001')
-            ? url.replace(':3001', ':3000')
-            : url;
-        const namespace = '/market';
-
-        const socket: Socket = io(`${socketUrl}${namespace}`, {
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionDelay: 1000,
-            reconnectionDelayMax: 5000,
-        });
+        console.log('[NotificationBar] Setting up WebSocket listeners for TP1/TP2 events');
 
         // Listen for TP1 hit events
         socket.on(
@@ -873,9 +850,14 @@ export default function NotificationBar() {
         );
 
         return () => {
-            socket.disconnect();
+            // Don't disconnect - socket is shared globally
+            // Just remove listeners
+            if (socket) {
+                socket.off('tp1-hit');
+                socket.off('tp2-hit');
+            }
         };
-    }, [session?.access_token]);
+    }, [session?.access_token, socket]);
 
     const handleClose = async (id: string) => {
         // Mark as read when closing

@@ -46,6 +46,7 @@ export interface Profile {
   id: string; // UUID, references auth.users(id)
   dhan_access_token?: string;
   dhan_client_id?: string;
+  dhan_token_validity?: string; // Format: "06/12/2025 13:09" (DD/MM/YYYY HH:mm)
   created_at?: string;
   updated_at?: string;
 }
