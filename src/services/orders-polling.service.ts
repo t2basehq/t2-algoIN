@@ -15,6 +15,7 @@ import {
 import { OrdersService } from './orders.service.js';
 import { SupabaseService } from './supabase.service.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
+import { TelegramNotificationService } from './telegram-notification.service.js';
 import { config } from '../config/config.js';
 import { logger } from '../utils/logger.js';
 
@@ -87,6 +88,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         private readonly supabaseService: SupabaseService,
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
+        private readonly telegramNotificationService: TelegramNotificationService,
     ) {}
 
     async onModuleInit() {
@@ -705,6 +707,30 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                 this.logger.debug(
                     `Emitted ${eventName} event for order ${change.orderId}`,
                 );
+
+                // Send Telegram notification for order events
+                try {
+                    await this.telegramNotificationService.sendOrderEventNotification(
+                        userId,
+                        change.type,
+                        {
+                            orderId: change.orderId,
+                            tradingSymbol:
+                                change.current.tradingSymbol ||
+                                change.current.trading_symbol ||
+                                change.current.symbol,
+                            orderStatus: change.current.orderStatus,
+                            quantity: change.current.quantity,
+                            filledQuantity: change.current.filledQuantity,
+                            averagePrice: change.current.averagePrice,
+                        },
+                    );
+                } catch (telegramError: any) {
+                    // Silent error handling - don't fail order processing if Telegram fails
+                    this.logger.debug(
+                        `Failed to send Telegram notification for order ${change.orderId}: ${telegramError.message}`,
+                    );
+                }
             } catch (error: any) {
                 this.logger.error(
                     `Error processing order change for ${change.orderId}: ${error.message}`,
