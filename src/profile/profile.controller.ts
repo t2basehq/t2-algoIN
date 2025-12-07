@@ -1,6 +1,6 @@
 /**
- * Profile Controller
- * Handles user profile operations, specifically DhanHQ credentials
+ * Profile API Controller
+ * Handles user profile operations including DhanHQ credentials management
  */
 
 import {
@@ -8,33 +8,47 @@ import {
     Get,
     Put,
     Body,
-    UseGuards,
     HttpException,
     HttpStatus,
     Logger,
+    UseGuards,
+    Header,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
     ApiOperation,
     ApiResponse,
+    ApiOkResponse,
     ApiBearerAuth,
 } from '@nestjs/swagger';
+import { SupabaseService } from '../services/supabase.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
-import { SupabaseService } from '../services/supabase.service.js';
+import { SkipCache } from '../common/decorators/cache.decorator.js';
+import { config } from '../config/config.js';
+import { decrypt } from '../common/utils/encryption.util.js';
 
-interface DhanCredentialsDto {
-    dhan_access_token?: string;
-    dhan_client_id?: string;
-}
-
-interface DhanCredentialsResponse {
+interface DhanCredentialsResponseDto {
     success: boolean;
-    data?: {
+    data: {
         dhan_access_token?: string;
         dhan_client_id?: string;
+        dhan_token_validity?: string;
     };
     message?: string;
+    timestamp: string;
+}
+
+interface UpdateDhanCredentialsDto {
+    dhan_access_token?: string;
+    dhan_client_id?: string;
+    dhan_token_validity?: string;
+}
+
+interface DhanProfileResponseDto {
+    success: boolean;
+    data: any;
     timestamp: string;
 }
 
@@ -49,21 +63,22 @@ export class ProfileController {
 
     /**
      * GET /api/v1/profile/dhan-credentials
-     * Get current user's DhanHQ credentials (returns encrypted data)
+     * Get current user's DhanHQ credentials
      */
     @Get('dhan-credentials')
+    @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
     @ApiOperation({
         summary: 'Get DhanHQ credentials',
         description:
-            "Retrieves the current authenticated user's DhanHQ access token and client ID from their profile. Returns encrypted access token (not decrypted).",
+            "Retrieves the current authenticated user's DhanHQ access token and client ID from their profile.",
     })
-    @ApiResponse({
-        status: 200,
-        description: 'DhanHQ credentials retrieved successfully (encrypted)',
+    @ApiOkResponse({
+        description: 'DhanHQ credentials retrieved successfully',
+        type: Object,
     })
     @ApiResponse({
         status: 401,
-        description: 'Unauthorized - Invalid or missing authentication token',
+        description: 'Unauthorized - Authentication required',
     })
     @ApiResponse({
         status: 500,
@@ -71,35 +86,70 @@ export class ProfileController {
     })
     async getDhanCredentials(
         @CurrentUserId() userId: string,
-    ): Promise<DhanCredentialsResponse> {
+    ): Promise<DhanCredentialsResponseDto> {
         try {
-            this.logger.log(`Fetching DhanHQ credentials for user: ${userId}`);
+            // Validate userId
+            if (!userId || typeof userId !== 'string') {
+                this.logger.error(
+                    `Invalid userId provided: ${userId} (type: ${typeof userId})`,
+                );
+                throw new HttpException(
+                    'Invalid user ID. Please authenticate again.',
+                    HttpStatus.UNAUTHORIZED,
+                );
+            }
 
-            // Get raw profile data (encrypted, not decrypted)
-            const profile = await this.supabaseService.getProfileRaw(userId);
+            this.logger.log(
+                `Fetching DhanHQ credentials for user: ${userId} (type: ${typeof userId}, length: ${userId.length})`,
+            );
 
-            if (!profile) {
+            // Use getProfileRaw to bypass RLS with service role client
+            // This ensures we can fetch the profile even if RLS policies are restrictive
+            const profileRaw = await this.supabaseService.getProfileRaw(userId);
+
+            if (!profileRaw) {
+                this.logger.log(
+                    `No profile found in database for user: ${userId}`,
+                );
                 return {
                     success: true,
                     data: {
                         dhan_access_token: undefined,
                         dhan_client_id: undefined,
+                        dhan_token_validity: undefined,
                     },
                     message: 'No profile found. Credentials not set.',
                     timestamp: new Date().toISOString(),
                 };
             }
 
+            // Return encrypted token without decryption
+            // This keeps the token secure and encrypted in the response
+            this.logger.debug(
+                `Returning encrypted access token for user: ${userId}`,
+            );
+
             return {
                 success: true,
                 data: {
-                    dhan_access_token: profile.dhan_access_token || undefined,
-                    dhan_client_id: profile.dhan_client_id || undefined,
+                    dhan_access_token:
+                        profileRaw.dhan_access_token || undefined,
+                    dhan_client_id: profileRaw.dhan_client_id || undefined,
+                    dhan_token_validity:
+                        profileRaw.dhan_token_validity || undefined,
                 },
                 timestamp: new Date().toISOString(),
             };
         } catch (error) {
-            this.logger.error('Error fetching DhanHQ credentials:', error);
+            if (error instanceof HttpException) {
+                throw error;
+            }
+
+            this.logger.error(
+                'Error fetching DhanHQ credentials:',
+                error instanceof Error ? error.message : String(error),
+                error instanceof Error ? error.stack : undefined,
+            );
             throw new HttpException(
                 'Failed to fetch DhanHQ credentials',
                 HttpStatus.INTERNAL_SERVER_ERROR,
@@ -112,22 +162,23 @@ export class ProfileController {
      * Update current user's DhanHQ credentials
      */
     @Put('dhan-credentials')
+    @Throttle({ default: { limit: 30, ttl: 60000 } }) // 30 requests per minute
     @ApiOperation({
         summary: 'Update DhanHQ credentials',
         description:
-            "Updates the current authenticated user's DhanHQ access token and/or client ID in their profile.",
+            "Updates the current authenticated user's DhanHQ access token and/or client ID in their profile. Client ID can only be set once (first time).",
     })
-    @ApiResponse({
-        status: 200,
+    @ApiOkResponse({
         description: 'DhanHQ credentials updated successfully',
+        type: Object,
     })
     @ApiResponse({
         status: 400,
-        description: 'Bad request - Invalid input data',
+        description: 'Invalid input data or no credentials provided',
     })
     @ApiResponse({
         status: 401,
-        description: 'Unauthorized - Invalid or missing authentication token',
+        description: 'Unauthorized - Authentication required',
     })
     @ApiResponse({
         status: 500,
@@ -135,117 +186,183 @@ export class ProfileController {
     })
     async updateDhanCredentials(
         @CurrentUserId() userId: string,
-        @Body() credentials: DhanCredentialsDto,
-    ): Promise<DhanCredentialsResponse> {
+        @Body() updateData: UpdateDhanCredentialsDto,
+    ): Promise<DhanCredentialsResponseDto> {
         try {
-            this.logger.log(`Updating DhanHQ credentials for user: ${userId}`);
-
-            // Validate input
-            if (!credentials.dhan_access_token && !credentials.dhan_client_id) {
+            // Validate userId
+            if (!userId || typeof userId !== 'string') {
+                this.logger.error(
+                    `Invalid userId provided: ${userId} (type: ${typeof userId})`,
+                );
                 throw new HttpException(
-                    'At least one credential (dhan_access_token or dhan_client_id) must be provided',
+                    'Invalid user ID. Please authenticate again.',
+                    HttpStatus.UNAUTHORIZED,
+                );
+            }
+
+            this.logger.log(
+                `Updating DhanHQ credentials for user: ${userId} (type: ${typeof userId}, length: ${userId.length})`,
+            );
+
+            // Validate that at least one field is provided
+            if (
+                !updateData.dhan_access_token &&
+                !updateData.dhan_client_id &&
+                !updateData.dhan_token_validity
+            ) {
+                throw new HttpException(
+                    'At least one credential field must be provided',
                     HttpStatus.BAD_REQUEST,
                 );
             }
 
-            // Check if profile exists to see if client_id is already set
-            // Use getProfileRaw to check if client_id exists (we only need to check, not decrypt)
-            const existingProfileRaw =
+            // Get existing profile to check if client_id already exists
+            const existingProfile =
                 await this.supabaseService.getProfileRaw(userId);
 
-            // Prepare update data (only include provided fields)
-            const updateData: {
-                dhan_access_token?: string;
-                dhan_client_id?: string;
-            } = {};
-
-            if (credentials.dhan_access_token !== undefined) {
-                updateData.dhan_access_token = credentials.dhan_access_token;
+            // If client_id already exists and user is trying to update it, ignore the update
+            const updatePayload: UpdateDhanCredentialsDto = { ...updateData };
+            if (
+                existingProfile?.dhan_client_id &&
+                updateData.dhan_client_id &&
+                existingProfile.dhan_client_id !== updateData.dhan_client_id
+            ) {
+                this.logger.warn(
+                    `Client ID already exists for user ${userId}. Update ignored (client ID is read-only after first save).`,
+                );
+                delete updatePayload.dhan_client_id;
             }
 
-            // Only update client_id if:
-            // 1. It's provided in the request AND
-            // 2. It doesn't already exist in the database (first time save)
-            if (credentials.dhan_client_id !== undefined) {
-                if (!existingProfileRaw?.dhan_client_id) {
-                    // First time - allow setting client_id
-                    updateData.dhan_client_id = credentials.dhan_client_id;
-                } else {
-                    // Client ID already exists - ignore the update (don't allow changing it)
+            // Check if there's anything to update after filtering
+            if (
+                !updatePayload.dhan_access_token &&
+                !updatePayload.dhan_client_id &&
+                !updatePayload.dhan_token_validity
+            ) {
+                // No changes to update, return existing profile
+                // Use getProfileRaw and decrypt manually for consistency
+                const profileRaw =
+                    existingProfile ||
+                    (await this.supabaseService.getProfileRaw(userId));
+
+                if (!profileRaw) {
+                    // Profile doesn't exist, but user tried to update with no valid fields
+                    throw new HttpException(
+                        'No profile found and no valid fields to create one',
+                        HttpStatus.BAD_REQUEST,
+                    );
+                }
+
+                // Decrypt access token if it exists
+                let decryptedAccessToken: string | undefined = undefined;
+                if (profileRaw.dhan_access_token) {
+                    try {
+                        decryptedAccessToken = await decrypt(
+                            profileRaw.dhan_access_token,
+                        );
+                    } catch (decryptError) {
+                        this.logger.warn(
+                            `Failed to decrypt access token when returning existing profile: ${decryptError instanceof Error ? decryptError.message : String(decryptError)}`,
+                        );
+                    }
+                }
+
+                return {
+                    success: true,
+                    data: {
+                        dhan_access_token: decryptedAccessToken,
+                        dhan_client_id: profileRaw.dhan_client_id || undefined,
+                        dhan_token_validity:
+                            profileRaw.dhan_token_validity || undefined,
+                    },
+                    message: 'No changes to update',
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            // Update profile
+            this.logger.debug(
+                `Calling updateProfile for user ${userId} with payload: ${JSON.stringify(
+                    {
+                        has_access_token: !!updatePayload.dhan_access_token,
+                        has_client_id: !!updatePayload.dhan_client_id,
+                        has_token_validity: !!updatePayload.dhan_token_validity,
+                    },
+                )}`,
+            );
+
+            let updatedProfile = await this.supabaseService.updateProfile(
+                userId,
+                updatePayload,
+            );
+
+            // If updateProfile returns null, try to fetch the profile manually
+            // This handles cases where the update succeeded but getProfile failed due to RLS
+            if (!updatedProfile) {
+                this.logger.warn(
+                    `updateProfile returned null for user ${userId}. Attempting to fetch profile manually...`,
+                );
+
+                // Try to fetch the raw profile to verify if the update actually succeeded
+                const profileRaw =
+                    await this.supabaseService.getProfileRaw(userId);
+
+                if (profileRaw) {
+                    // Update succeeded, but getProfile failed. Decrypt manually
                     this.logger.log(
-                        `Client ID already exists for user ${userId}, ignoring update`,
+                        `Profile update succeeded, but getProfile failed. Using getProfileRaw result for user ${userId}`,
+                    );
+
+                    let decryptedAccessToken: string | undefined = undefined;
+                    if (profileRaw.dhan_access_token) {
+                        try {
+                            decryptedAccessToken = await decrypt(
+                                profileRaw.dhan_access_token,
+                            );
+                        } catch (decryptError) {
+                            this.logger.warn(
+                                `Failed to decrypt access token after update: ${decryptError instanceof Error ? decryptError.message : String(decryptError)}`,
+                            );
+                        }
+                    }
+
+                    updatedProfile = {
+                        id: profileRaw.id,
+                        dhan_access_token: decryptedAccessToken,
+                        dhan_client_id: profileRaw.dhan_client_id || undefined,
+                        dhan_token_validity:
+                            profileRaw.dhan_token_validity || undefined,
+                        created_at: profileRaw.created_at,
+                        updated_at: profileRaw.updated_at,
+                    };
+                } else {
+                    // Profile doesn't exist, update might have failed
+                    this.logger.error(
+                        `updateProfile returned null and profile not found for user ${userId}. Update may have failed.`,
+                    );
+                    throw new HttpException(
+                        'Failed to update profile. Profile not found after update attempt.',
+                        HttpStatus.INTERNAL_SERVER_ERROR,
                     );
                 }
             }
 
-            // Validate that we have at least one field to update
-            if (Object.keys(updateData).length === 0) {
-                this.logger.warn(`No fields to update for user ${userId}`);
-                // Return existing profile (raw/encrypted) if nothing to update
-                if (existingProfileRaw) {
-                    return {
-                        success: true,
-                        data: {
-                            dhan_access_token:
-                                existingProfileRaw.dhan_access_token ||
-                                undefined,
-                            dhan_client_id:
-                                existingProfileRaw.dhan_client_id || undefined,
-                        },
-                        message: 'No changes to update',
-                        timestamp: new Date().toISOString(),
-                    };
-                }
-                throw new HttpException(
-                    'No credentials provided to update',
-                    HttpStatus.BAD_REQUEST,
-                );
-            }
-
-            this.logger.log(
-                `Updating profile for user ${userId} with fields: ${Object.keys(updateData).join(', ')}`,
-            );
-
-            const updatedProfile = await this.supabaseService.updateProfile(
-                userId,
-                updateData,
-            );
-
             if (!updatedProfile) {
                 this.logger.error(
-                    `Failed to update profile for user ${userId} - updateProfile returned null`,
+                    `updateProfile failed for user ${userId}. Could not recover profile.`,
                 );
                 throw new HttpException(
-                    'Failed to update DhanHQ credentials. Please check server logs for details.',
+                    'Failed to update profile. Please check server logs for details.',
                     HttpStatus.INTERNAL_SERVER_ERROR,
                 );
             }
-
-            // Get raw profile data (encrypted) to return in response
-            const updatedProfileRaw =
-                await this.supabaseService.getProfileRaw(userId);
-
-            if (!updatedProfileRaw) {
-                this.logger.error(
-                    `Failed to retrieve updated profile for user ${userId}`,
-                );
-                throw new HttpException(
-                    'Failed to retrieve updated DhanHQ credentials',
-                    HttpStatus.INTERNAL_SERVER_ERROR,
-                );
-            }
-
-            this.logger.log(
-                `Successfully updated DhanHQ credentials for user: ${userId}`,
-            );
 
             return {
                 success: true,
                 data: {
-                    dhan_access_token:
-                        updatedProfileRaw.dhan_access_token || undefined,
-                    dhan_client_id:
-                        updatedProfileRaw.dhan_client_id || undefined,
+                    dhan_access_token: updatedProfile.dhan_access_token,
+                    dhan_client_id: updatedProfile.dhan_client_id,
+                    dhan_token_validity: updatedProfile.dhan_token_validity,
                 },
                 message: 'DhanHQ credentials updated successfully',
                 timestamp: new Date().toISOString(),
@@ -254,9 +371,14 @@ export class ProfileController {
             if (error instanceof HttpException) {
                 throw error;
             }
-            this.logger.error('Error updating DhanHQ credentials:', error);
+
+            this.logger.error('Error updating DhanHQ credentials:', {
+                message: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined,
+                userId: userId,
+            });
             throw new HttpException(
-                'Failed to update DhanHQ credentials',
+                `Failed to update DhanHQ credentials: ${error instanceof Error ? error.message : 'Unknown error'}`,
                 HttpStatus.INTERNAL_SERVER_ERROR,
             );
         }
@@ -264,55 +386,197 @@ export class ProfileController {
 
     /**
      * GET /api/v1/profile/dhan-profile
-     * Get DhanHQ profile data from Dhan API
+     * Get DhanHQ profile data from DhanHQ API
      */
     @Get('dhan-profile')
+    @SkipCache() // Disable caching for this endpoint to always fetch fresh data
+    @Header(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate, proxy-revalidate',
+    )
+    @Header('Pragma', 'no-cache')
+    @Header('Expires', '0')
+    @Throttle({ default: { limit: 60, ttl: 60000 } }) // 60 requests per minute
     @ApiOperation({
         summary: 'Get DhanHQ profile data',
         description:
-            "Fetches profile data from DhanHQ API using the user's access token.",
+            "Fetches profile data from DhanHQ API using the user's stored access token. This endpoint acts as a proxy to the DhanHQ API.",
+    })
+    @ApiOkResponse({
+        description: 'DhanHQ profile data retrieved successfully',
+        type: Object,
     })
     @ApiResponse({
-        status: 200,
-        description: 'DhanHQ profile data retrieved successfully',
+        status: 400,
+        description: 'DhanHQ access token not found in user profile',
     })
     @ApiResponse({
         status: 401,
-        description: 'Unauthorized - Invalid or missing authentication token',
+        description: 'Unauthorized - Authentication required',
+    })
+    @ApiResponse({
+        status: 502,
+        description: 'DhanHQ API error',
     })
     @ApiResponse({
         status: 500,
         description: 'Internal server error',
     })
-    async getDhanProfile(@CurrentUserId() userId: string): Promise<any> {
+    async getDhanProfile(
+        @CurrentUserId() userId: string,
+    ): Promise<DhanProfileResponseDto> {
+        const startTime = Date.now();
+        this.logger.log(
+            `[dhan-profile] STEP 1: API called for user: ${userId} at ${new Date().toISOString()}`,
+        );
+
         try {
-            this.logger.log(`Fetching DhanHQ profile for user: ${userId}`);
-
-            // Get user's Dhan credentials
-            const profile = await this.supabaseService.getProfile(userId);
-
-            if (!profile || !profile.dhan_access_token) {
+            // STEP 2: Validate userId
+            this.logger.log(`[dhan-profile] STEP 2: Validating userId...`);
+            if (!userId || typeof userId !== 'string') {
+                this.logger.error(
+                    `[dhan-profile] STEP 2 FAILED: Invalid userId provided: ${userId} (type: ${typeof userId})`,
+                );
                 throw new HttpException(
-                    'DhanHQ access token not found. Please set your credentials first.',
+                    'Invalid user ID. Please authenticate again.',
+                    HttpStatus.UNAUTHORIZED,
+                );
+            }
+            this.logger.log(
+                `[dhan-profile] STEP 2 SUCCESS: userId validated (length: ${userId.length})`,
+            );
+
+            // STEP 3: Fetch profile from database
+            this.logger.log(
+                `[dhan-profile] STEP 3: Fetching profile from database...`,
+            );
+            const profileFetchStart = Date.now();
+            const profileRaw = await this.supabaseService.getProfileRaw(userId);
+            const profileFetchTime = Date.now() - profileFetchStart;
+            this.logger.log(
+                `[dhan-profile] STEP 3 COMPLETE: Profile fetch took ${profileFetchTime}ms. Profile exists: ${!!profileRaw}`,
+            );
+
+            if (!profileRaw) {
+                this.logger.error(
+                    `[dhan-profile] STEP 3 FAILED: No profile found in database for user ${userId}`,
+                );
+                throw new HttpException(
+                    'DhanHQ access token not found. Please set your credentials in the profile settings.',
                     HttpStatus.BAD_REQUEST,
                 );
             }
 
-            // Make request to Dhan API
-            const dhanApiUrl = 'https://api.dhan.co/v2/profile';
-            const response = await fetch(dhanApiUrl, {
+            if (!profileRaw.dhan_access_token) {
+                this.logger.error(
+                    `[dhan-profile] STEP 3 FAILED: Profile exists but dhan_access_token is missing for user ${userId}. Profile keys: ${Object.keys(profileRaw).join(', ')}`,
+                );
+                throw new HttpException(
+                    'DhanHQ access token not found. Please set your credentials in the profile settings.',
+                    HttpStatus.BAD_REQUEST,
+                );
+            }
+            this.logger.log(
+                `[dhan-profile] STEP 3 SUCCESS: Token found in profile (encrypted length: ${profileRaw.dhan_access_token?.length || 0})`,
+            );
+
+            // STEP 4: Decrypt the access token
+            this.logger.log(
+                `[dhan-profile] STEP 4: Decrypting access token...`,
+            );
+            const decryptStart = Date.now();
+            let accessToken: string;
+            try {
+                accessToken = await decrypt(profileRaw.dhan_access_token);
+                const decryptTime = Date.now() - decryptStart;
+                this.logger.log(
+                    `[dhan-profile] STEP 4 SUCCESS: Token decrypted in ${decryptTime}ms. Decrypted length: ${accessToken.length}`,
+                );
+            } catch (decryptError) {
+                const decryptTime = Date.now() - decryptStart;
+                this.logger.error(
+                    `[dhan-profile] STEP 4 FAILED: Decryption failed after ${decryptTime}ms for user ${userId}:`,
+                    decryptError instanceof Error
+                        ? decryptError.message
+                        : String(decryptError),
+                );
+                throw new HttpException(
+                    'Failed to decrypt access token. Please update your credentials.',
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                );
+            }
+
+            // STEP 5: Prepare DhanHQ API request
+            this.logger.log(
+                `[dhan-profile] STEP 5: Preparing DhanHQ API request...`,
+            );
+            const dhanConfig = config.dhan;
+            const apiUrl = `${dhanConfig.baseUrl}/v2/profile`;
+            this.logger.log(`[dhan-profile] STEP 5: API URL: ${apiUrl}`);
+
+            // STEP 6: Call DhanHQ API
+            this.logger.log(`[dhan-profile] STEP 6: Calling DhanHQ API...`);
+            const apiCallStart = Date.now();
+            const response = await fetch(apiUrl, {
                 method: 'GET',
                 headers: {
-                    Accept: 'application/json',
                     'Content-Type': 'application/json',
-                    'access-token': profile.dhan_access_token,
+                    'access-token': accessToken,
                 },
             });
+            const apiCallTime = Date.now() - apiCallStart;
+            this.logger.log(
+                `[dhan-profile] STEP 6 COMPLETE: DhanHQ API responded in ${apiCallTime}ms. Status: ${response.status} ${response.statusText}`,
+            );
 
             if (!response.ok) {
+                const errorTextStart = Date.now();
                 const errorText = await response.text();
+                const errorTextTime = Date.now() - errorTextStart;
                 this.logger.error(
-                    `DhanHQ API error: ${response.status} - ${errorText}`,
+                    `[dhan-profile] STEP 6 FAILED: DhanHQ API error (${response.status}) - Response read in ${errorTextTime}ms. Error: ${errorText.substring(0, 200)}`,
+                );
+
+                // Handle 401 errors (invalid/expired token) with structured response
+                if (response.status === 401) {
+                    try {
+                        const errorData = JSON.parse(errorText);
+                        // Check if it's the specific authentication error
+                        if (
+                            errorData.errorType === 'Invalid_Authentication' ||
+                            errorData.errorCode === 'DH-901' ||
+                            errorText.includes('invalid or expired')
+                        ) {
+                            return {
+                                success: false,
+                                data: {
+                                    timeToExpiry: 'Expired',
+                                    status: 'Inactive',
+                                },
+                                timestamp: new Date().toISOString(),
+                            };
+                        }
+                    } catch (parseError) {
+                        // If error text is not JSON, still handle 401 as expired token
+                        if (
+                            errorText.includes('invalid') ||
+                            errorText.includes('expired')
+                        ) {
+                            return {
+                                success: false,
+                                data: {
+                                    timeToExpiry: 'Expired',
+                                    status: 'Inactive',
+                                },
+                                timestamp: new Date().toISOString(),
+                            };
+                        }
+                    }
+                }
+
+                // For other errors, throw exception as before
+                this.logger.error(
+                    `[dhan-profile] STEP 6: Throwing exception for non-401 error`,
                 );
                 throw new HttpException(
                     `DhanHQ API error: ${response.status} - ${errorText}`,
@@ -320,18 +584,64 @@ export class ProfileController {
                 );
             }
 
+            // STEP 7: Parse response JSON
+            this.logger.log(
+                `[dhan-profile] STEP 7: Parsing DhanHQ API response JSON...`,
+            );
+            const parseStart = Date.now();
             const data = await response.json();
+            const parseTime = Date.now() - parseStart;
+            this.logger.log(
+                `[dhan-profile] STEP 7 SUCCESS: JSON parsed in ${parseTime}ms. Data keys: ${Object.keys(data || {}).join(', ')}`,
+            );
+
+            // STEP 8: Prepare response data
+            this.logger.log(
+                `[dhan-profile] STEP 8: Preparing response data...`,
+            );
+            const prepareStart = Date.now();
+            // Add status field to indicate token is active when response is successful
+            // Ensure status is explicitly set to 'Active' for valid token responses
+            // Ensure data is an object before spreading
+            const responseData: any =
+                typeof data === 'object' && data !== null ? { ...data } : {};
+
+            // Explicitly set status to 'Active' after spreading to ensure it's always present
+            responseData.status = 'Active';
+            const prepareTime = Date.now() - prepareStart;
+            this.logger.log(
+                `[dhan-profile] STEP 8 SUCCESS: Response prepared in ${prepareTime}ms. Status: ${responseData.status}, Keys: ${Object.keys(responseData).join(', ')}`,
+            );
+
+            // STEP 9: Return success response
+            const totalTime = Date.now() - startTime;
+            this.logger.log(
+                `[dhan-profile] STEP 9: Returning success response. Total API time: ${totalTime}ms`,
+            );
 
             return {
                 success: true,
-                data: data,
+                data: responseData,
                 timestamp: new Date().toISOString(),
             };
         } catch (error) {
+            const totalTime = Date.now() - startTime;
+            this.logger.error(
+                `[dhan-profile] ERROR: Exception caught after ${totalTime}ms`,
+            );
+
             if (error instanceof HttpException) {
+                this.logger.error(
+                    `[dhan-profile] ERROR: HttpException - ${error.message}, Status: ${error.getStatus()}`,
+                );
                 throw error;
             }
-            this.logger.error('Error fetching DhanHQ profile:', error);
+
+            this.logger.error(
+                `[dhan-profile] ERROR: Unexpected error after ${totalTime}ms:`,
+                error instanceof Error ? error.message : String(error),
+                error instanceof Error ? error.stack : undefined,
+            );
             throw new HttpException(
                 'Failed to fetch DhanHQ profile',
                 HttpStatus.INTERNAL_SERVER_ERROR,

@@ -640,41 +640,76 @@ export class SupabaseService implements OnModuleInit {
     /**
      * Get user profile by user ID (raw - returns encrypted data without decryption)
      * Returns the profile data as stored in the database (encrypted access token)
+     * Uses service role client to bypass RLS for backend operations
      */
     async getProfileRaw(userId: string): Promise<any | null> {
         if (!this.isDatabaseConnected()) {
+            this.logger.warn('Database not connected in getProfileRaw');
+            return null;
+        }
+
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
+            this.logger.error('No Supabase client available');
             return null;
         }
 
         try {
-            const { data, error } = await this.client
+            this.logger.debug(
+                `Fetching raw profile for user: ${userId} (type: ${typeof userId}, length: ${userId?.length || 0})`,
+            );
+            
+            // Ensure userId is a valid string
+            if (!userId || typeof userId !== 'string') {
+                this.logger.error(
+                    `Invalid userId provided: ${userId} (type: ${typeof userId})`,
+                );
+                return null;
+            }
+
+            // Query profiles table where id matches the authenticated user's ID
+            // profile.id should equal auth.users.id from the JWT token
+            const { data, error } = await clientToUse
                 .from('profiles')
                 .select('*')
-                .eq('id', userId)
+                .eq('id', userId.trim()) // Trim any whitespace
                 .single();
 
             if (error) {
                 if (error.code === 'PGRST116') {
-                    // Not found, return null
+                    // Not found - this is expected if profile doesn't exist
+                    this.logger.log(`Profile not found for user ${userId} (PGRST116)`);
                     return null;
                 }
+                
+                // Log detailed error information
                 this.logger.error(
-                    'Failed to get profile:',
-                    (error as any).message || String(error),
+                    `Failed to get profile for user ${userId}:`,
+                    {
+                        code: error.code,
+                        message: (error as any).message || String(error),
+                        details: (error as any).details,
+                        hint: (error as any).hint,
+                    },
                 );
                 return null;
             }
 
             if (!data) {
+                this.logger.log(`No data returned for user ${userId} (data is null/undefined)`);
                 return null;
             }
 
+            this.logger.debug(`Profile found for user ${userId}`);
             // Return raw data without decryption
             return data;
         } catch (error) {
             this.logger.error(
-                'Error getting profile:',
+                `Error getting profile for user ${userId}:`,
                 error instanceof Error ? error.message : String(error),
+                error instanceof Error ? error.stack : undefined,
             );
             return null;
         }
@@ -690,7 +725,15 @@ export class SupabaseService implements OnModuleInit {
         }
 
         try {
-            const { data, error } = await this.client
+            // Use service role client if available (bypasses RLS), otherwise use regular client
+            // This ensures we can read profiles that were written with service role client
+            const clientToUse = this.serviceRoleClient || this.client;
+            
+            this.logger.debug(
+                `Fetching profile for user: ${userId} (using ${this.serviceRoleClient ? 'service role' : 'regular'} client)`,
+            );
+            
+            const { data, error } = await clientToUse
                 .from('profiles')
                 .select('*')
                 .eq('id', userId)
@@ -713,17 +756,29 @@ export class SupabaseService implements OnModuleInit {
             }
 
             // Decrypt sensitive fields
+            let decryptedAccessToken: string | undefined = undefined;
+            if (data.dhan_access_token) {
+                try {
+                    decryptedAccessToken = await decrypt(data.dhan_access_token);
+                    this.logger.debug(
+                        `Successfully decrypted access token for user: ${userId}`,
+                    );
+                } catch (decryptError) {
+                    this.logger.error(
+                        `Failed to decrypt access token for user ${userId}:`,
+                        decryptError instanceof Error
+                            ? decryptError.message
+                            : String(decryptError),
+                    );
+                    // Return undefined instead of empty string to indicate decryption failure
+                    // This allows callers to distinguish between "no token" and "decryption failed"
+                    decryptedAccessToken = undefined;
+                }
+            }
+
             const decryptedProfile: Profile = {
                 ...data,
-                dhan_access_token: data.dhan_access_token
-                    ? await decrypt(data.dhan_access_token).catch((err) => {
-                          this.logger.warn(
-                              'Failed to decrypt access token, returning empty:',
-                              err,
-                          );
-                          return '';
-                      })
-                    : undefined,
+                dhan_access_token: decryptedAccessToken,
                 // Client ID doesn't need encryption (less sensitive)
                 dhan_client_id: data.dhan_client_id,
             };
@@ -788,8 +843,11 @@ export class SupabaseService implements OnModuleInit {
                 dbData.dhan_client_id = profileData.dhan_client_id || null;
             }
 
+            // Use service role client for backend operations (bypasses RLS)
+            const clientToUse = this.serviceRoleClient || this.client;
+
             // Set created_at if this is a new profile
-            const { data: existing, error: existingError } = await this.client
+            const { data: existing, error: existingError } = await clientToUse
                 .from('profiles')
                 .select('id')
                 .eq('id', userId)
@@ -802,7 +860,11 @@ export class SupabaseService implements OnModuleInit {
                 dbData.created_at = new Date().toISOString();
             }
 
-            const { data, error } = await this.client
+            this.logger.log(
+                `Upserting profile for user ${userId} (profile.id will be set to this user ID)`,
+            );
+
+            const { data, error } = await clientToUse
                 .from('profiles')
                 .upsert(dbData, {
                     onConflict: 'id',
@@ -849,6 +911,7 @@ export class SupabaseService implements OnModuleInit {
         profileData: {
             dhan_access_token?: string;
             dhan_client_id?: string;
+            dhan_token_validity?: string;
         },
     ): Promise<Profile | null> {
         if (!this.isDatabaseConnected()) {
@@ -857,8 +920,11 @@ export class SupabaseService implements OnModuleInit {
         }
 
         try {
+            // Use service role client for backend operations (bypasses RLS)
+            const clientToUse = this.serviceRoleClient || this.client;
+
             // First check if profile exists (without decryption for efficiency)
-            const { data: existing, error: checkError } = await this.client
+            const { data: existing, error: checkError } = await clientToUse
                 .from('profiles')
                 .select('id')
                 .eq('id', userId)
@@ -909,6 +975,11 @@ export class SupabaseService implements OnModuleInit {
                 updateData.dhan_client_id = profileData.dhan_client_id || null;
             }
 
+            // Token validity doesn't need encryption
+            if (profileData.dhan_token_validity !== undefined) {
+                updateData.dhan_token_validity = profileData.dhan_token_validity || null;
+            }
+
             // Check if there's anything to update
             if (Object.keys(updateData).length === 1 && updateData.updated_at) {
                 this.logger.warn('No fields to update, only updated_at');
@@ -916,8 +987,12 @@ export class SupabaseService implements OnModuleInit {
                 return await this.getProfile(userId);
             }
 
+            this.logger.log(
+                `Updating profile for user ${userId} (profile.id should match this user ID)`,
+            );
+
             // Update existing profile
-            const { data: updatedData, error: updateError } = await this.client
+            const { data: updatedData, error: updateError } = await clientToUse
                 .from('profiles')
                 .update(updateData)
                 .eq('id', userId)
@@ -936,18 +1011,71 @@ export class SupabaseService implements OnModuleInit {
 
             if (!updatedData) {
                 this.logger.error('Update succeeded but no data returned');
-                // Try to fetch the profile anyway
-                return await this.getProfile(userId);
+                // Try to fetch the profile anyway using getProfileRaw to avoid RLS issues
+                const profileRaw = await this.getProfileRaw(userId);
+                if (!profileRaw) {
+                    this.logger.error('Failed to fetch profile after update');
+                    return null;
+                }
+
+                // Decrypt manually
+                let decryptedAccessToken: string | undefined = undefined;
+                if (profileRaw.dhan_access_token) {
+                    try {
+                        decryptedAccessToken = await decrypt(
+                            profileRaw.dhan_access_token,
+                        );
+                    } catch (decryptError) {
+                        this.logger.warn(
+                            'Failed to decrypt access token after update:',
+                            decryptError,
+                        );
+                    }
+                }
+
+                return {
+                    id: profileRaw.id,
+                    dhan_access_token: decryptedAccessToken,
+                    dhan_client_id: profileRaw.dhan_client_id || undefined,
+                    dhan_token_validity:
+                        profileRaw.dhan_token_validity || undefined,
+                    created_at: profileRaw.created_at,
+                    updated_at: profileRaw.updated_at,
+                };
             }
 
-            // Return decrypted profile
-            const decryptedProfile = await this.getProfile(userId);
-            if (!decryptedProfile) {
+            // Return decrypted profile using getProfileRaw to avoid RLS issues
+            const profileRaw = await this.getProfileRaw(userId);
+            if (!profileRaw) {
                 this.logger.error(
-                    'Failed to retrieve updated profile after decryption',
+                    'Failed to retrieve updated profile after update',
                 );
+                return null;
             }
-            return decryptedProfile;
+
+            // Decrypt manually
+            let decryptedAccessToken: string | undefined = undefined;
+            if (profileRaw.dhan_access_token) {
+                try {
+                    decryptedAccessToken = await decrypt(
+                        profileRaw.dhan_access_token,
+                    );
+                } catch (decryptError) {
+                    this.logger.warn(
+                        'Failed to decrypt access token after update:',
+                        decryptError,
+                    );
+                }
+            }
+
+            return {
+                id: profileRaw.id,
+                dhan_access_token: decryptedAccessToken,
+                dhan_client_id: profileRaw.dhan_client_id || undefined,
+                dhan_token_validity: profileRaw.dhan_token_validity || undefined,
+                created_at: profileRaw.created_at,
+                updated_at: profileRaw.updated_at,
+            };
         } catch (error) {
             this.logger.error('Error updating profile:', {
                 error: error instanceof Error ? error.message : String(error),

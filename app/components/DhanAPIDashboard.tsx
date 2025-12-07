@@ -15,6 +15,17 @@ export default function DhanAPIDashboard() {
     const [copiedToken, setCopiedToken] = useState(false);
     const [showUpdateForm, setShowUpdateForm] = useState(false);
 
+    // Debug logging
+    useEffect(() => {
+        console.log('[DhanAPIDashboard] Credentials state:', {
+            hasCredentials: !!credentials,
+            hasToken: !!credentials?.dhan_access_token,
+            tokenLength: credentials?.dhan_access_token?.length || 0,
+            clientId: credentials?.dhan_client_id,
+            isLoading: credentialsLoading,
+        });
+    }, [credentials, credentialsLoading]);
+
     // Form state for updating token
     const [isUpdating, setIsUpdating] = useState(false);
     const [newAccessToken, setNewAccessToken] = useState('');
@@ -85,6 +96,7 @@ export default function DhanAPIDashboard() {
         try {
             if (!newAccessToken.trim()) {
                 alert('Please enter an access token');
+                setIsUpdating(false);
                 return;
             }
 
@@ -96,12 +108,19 @@ export default function DhanAPIDashboard() {
 
             const success = await updateCredentials(updateData);
             if (success) {
+                // Show success message
+                alert('Access token updated successfully!');
+
+                // Clear form state
                 setShowUpdateForm(false);
                 setNewAccessToken('');
-                refreshProfile();
+
+                // Reload the page to fetch latest data
+                window.location.reload();
             }
         } catch (error) {
             console.error('Error updating token:', error);
+            alert('Failed to update access token. Please try again.');
         } finally {
             setIsUpdating(false);
         }
@@ -271,10 +290,10 @@ export default function DhanAPIDashboard() {
 
     // Calculate status based on tokenValidity date
     // If current time < tokenValidity → Active
-    // If current time >= tokenValidity → Inactive
+    // If current time >= tokenValidity → Expired
     const getTokenStatus = (
         tokenValidity: string | undefined,
-    ): 'Active' | 'Inactive' => {
+    ): 'Active' | 'Expired' => {
         const expiryDate = parseTokenValidityDate(tokenValidity);
 
         if (!expiryDate) {
@@ -287,26 +306,32 @@ export default function DhanAPIDashboard() {
         if (now < expiryDate) {
             return 'Active';
         } else {
-            return 'Inactive';
+            return 'Expired';
         }
     };
 
     // Get status from profile data or calculate from tokenValidity
-    // Priority: tokenValidity calculation > API status field
-    const displayStatus = (): 'Active' | 'Inactive' => {
-        // First check if we have tokenValidity and calculate status based on date comparison
-        if (profileData?.tokenValidity) {
-            return getTokenStatus(profileData.tokenValidity);
-        }
-
-        // Fallback to status from API
+    // Priority: API status field (if Inactive/Expired) > tokenValidity calculation
+    const displayStatus = (): 'Active' | 'Inactive' | 'Expired' => {
+        // First check if API explicitly returned Inactive or Expired status
         if (profileData?.status) {
             const statusLower = String(profileData.status).toLowerCase();
-            if (statusLower === 'active') {
-                return 'Active';
-            } else {
+            if (statusLower === 'inactive') {
                 return 'Inactive';
+            } else if (statusLower === 'expired') {
+                return 'Expired';
+            } else if (statusLower === 'active') {
+                // If API says active, still check tokenValidity to be sure
+                if (profileData?.tokenValidity) {
+                    return getTokenStatus(profileData.tokenValidity);
+                }
+                return 'Active';
             }
+        }
+
+        // If no explicit status, calculate from tokenValidity if available
+        if (profileData?.tokenValidity) {
+            return getTokenStatus(profileData.tokenValidity);
         }
 
         return 'Active'; // Default to active
@@ -318,10 +343,10 @@ export default function DhanAPIDashboard() {
             return (
                 calculateTimeToExpiry(profileData.tokenValidity) ===
                     'Expired' ||
-                getTokenStatus(profileData.tokenValidity) === 'Inactive'
+                getTokenStatus(profileData.tokenValidity) === 'Expired'
             );
         }
-        return displayStatus() === 'Inactive';
+        return displayStatus() === 'Expired';
     };
 
     return (
@@ -360,7 +385,9 @@ export default function DhanAPIDashboard() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {credentials?.dhan_access_token ? (
+                                    {credentials?.dhan_access_token &&
+                                    credentials.dhan_access_token.trim()
+                                        .length > 0 ? (
                                         <tr>
                                             <td className="dhan-app-name">
                                                 {credentials?.dhan_client_id ||

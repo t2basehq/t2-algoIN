@@ -69,7 +69,15 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
             const data = await response.json();
 
             if (data.success) {
-                setCredentials(data.data || {});
+                // Set credentials - ensure we handle null/undefined properly
+                const credentialsData = data.data || {};
+                // Log for debugging
+                console.log('[useDhanCredentials] Received credentials:', {
+                    hasToken: !!credentialsData.dhan_access_token,
+                    hasClientId: !!credentialsData.dhan_client_id,
+                    tokenLength: credentialsData.dhan_access_token?.length || 0,
+                });
+                setCredentials(credentialsData);
             } else {
                 throw new Error(data.message || 'Failed to fetch credentials');
             }
