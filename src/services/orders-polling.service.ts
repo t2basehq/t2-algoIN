@@ -196,42 +196,6 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         return isAfterOpen && isBeforeClose;
     }
 
-    /**
-     * Check if any active user has pending orders (non-terminal status)
-     * Pending orders are those that are not FILLED, COMPLETE, CANCELLED, or REJECTED
-     * Returns true if cache is empty (to allow at least one poll to populate cache)
-     */
-    private async hasAnyPendingOrders(): Promise<boolean> {
-        // If cache is empty, return true to allow at least one poll
-        if (this.lastOrdersCache.size === 0) {
-            return true;
-        }
-
-        // Check cached orders for pending status
-        for (const [userId, orders] of this.lastOrdersCache.entries()) {
-            // Skip if this user is not in active users list
-            if (!this.activeUserIds.has(userId)) {
-                continue;
-            }
-
-            for (const order of orders.values()) {
-                const status = order.orderStatus?.toUpperCase() || '';
-                const isTerminal =
-                    status === 'FILLED' ||
-                    status === 'COMPLETE' ||
-                    status === 'CANCELLED' ||
-                    status === 'REJECTED';
-
-                if (!isTerminal) {
-                    // Found at least one pending order
-                    return true;
-                }
-            }
-        }
-
-        // All orders in cache are terminal (no pending orders)
-        return false;
-    }
 
     /**
      * Get cached credentials for a user
@@ -337,26 +301,17 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         // Check if market is open
         const isMarketOpen = this.isMarketOpen();
         
-        // If market is closed, check if any user has pending orders
+        // If market is closed, skip polling entirely
         if (!isMarketOpen) {
-            const hasPendingOrders = await this.hasAnyPendingOrders();
-            
-            if (!hasPendingOrders) {
-                // Market is closed and no pending orders - skip polling
-                // Log only once per minute to avoid log spam
-                const now = Date.now();
-                if (now - this.lastSkipLogTime > 60000) { // Log once per minute
-                    this.logger.debug(
-                        'Market is closed and no pending orders - skipping polling',
-                    );
-                    this.lastSkipLogTime = now;
-                }
-                return;
+            // Log only once per minute to avoid log spam
+            const now = Date.now();
+            if (now - this.lastSkipLogTime > 60000) { // Log once per minute
+                this.logger.debug(
+                    'Market is closed - skipping polling',
+                );
+                this.lastSkipLogTime = now;
             }
-            // Market is closed but there are pending orders - continue polling
-            this.logger.debug(
-                'Market is closed but pending orders exist - continuing polling',
-            );
+            return;
         }
 
         // Poll for each active user
