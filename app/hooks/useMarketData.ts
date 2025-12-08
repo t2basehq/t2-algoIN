@@ -29,6 +29,7 @@ interface MarketStatus {
 interface MarketTime {
   istTime: string;
   isMarketOpen: boolean;
+  isPreMarket?: boolean;
 }
 
 interface Activity {
@@ -331,6 +332,7 @@ export function useMarketData() {
     activities,
     currentTime,
     isMarketOpen: marketTime?.isMarketOpen || false,
+    isPreMarket: marketTime?.isPreMarket || false,
   };
 }
 

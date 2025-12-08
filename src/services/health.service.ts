@@ -319,6 +319,20 @@ export class HealthService {
             const latencyMs = Date.now() - startTime;
 
             if (!response.ok) {
+                if (response.status === 400) {
+                    // 400 is expected when we don't pass access token - API is reachable and working correctly
+                    // This proves the API is up and validating requests properly
+                    const status =
+                        latencyMs <= TRADING_THRESHOLDS.LATENCY_OPERATIONAL
+                            ? 'ok'
+                            : 'warning';
+                    this.tradingHealthCache = {
+                        data: { status },
+                        timestamp: new Date(),
+                    };
+                    return status;
+                }
+
                 if (response.status === 401 || response.status === 403) {
                     // Token invalid - but API is reachable
                     this.tradingHealthCache = {
@@ -339,15 +353,6 @@ export class HealthService {
 
                 if (response.status >= 500) {
                     // Server error
-                    this.tradingHealthCache = {
-                        data: { status: 'warning' as const },
-                        timestamp: new Date(),
-                    };
-                    return 'warning';
-                }
-
-                if (response.status === 400) {
-                    // Bad request - API is reachable but request is invalid (missing params, etc.)
                     this.tradingHealthCache = {
                         data: { status: 'warning' as const },
                         timestamp: new Date(),

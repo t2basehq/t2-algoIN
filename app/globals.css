@@ -475,6 +475,11 @@ header {
     box-shadow: 0 0 8px var(--danger-color);
 }
 
+.market-status-dot.market-pre-market {
+    background-color: var(--warning-color);
+    box-shadow: 0 0 8px var(--warning-color);
+}
+
 .market-status-text {
     color: var(--text-secondary);
     font-size: 0.85rem;

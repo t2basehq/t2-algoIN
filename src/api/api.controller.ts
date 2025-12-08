@@ -94,6 +94,7 @@ export class ApiController {
             currentTime: status.currentTime,
             istTime: status.istTime,
             isMarketOpen: status.isOpen,
+            isPreMarket: status.isPreMarket,
             marketHours: {
                 open: status.marketOpen,
                 close: status.marketClose,

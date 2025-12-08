@@ -91,6 +91,7 @@ export class MarketController {
                 currentTime: status.currentTime,
                 istTime: status.istTime,
                 isMarketOpen: status.isOpen,
+                isPreMarket: status.isPreMarket,
                 timeUntilChange,
             },
             timestamp: new Date().toISOString(),

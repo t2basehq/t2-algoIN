@@ -27,6 +27,7 @@ export class MarketService {
     const now = new Date();
     const istTime = this.getISTTime(now);
     const isOpen = this.isMarketOpen(istTime);
+    const isPreMarket = this.isPreMarket(istTime);
 
     const status = {
       exchange: this.marketConfig.exchange,
@@ -34,6 +35,7 @@ export class MarketService {
       marketOpen: this.marketConfig.marketOpen,
       marketClose: this.marketConfig.marketClose,
       isOpen,
+      isPreMarket,
       currentTime: istTime.toISOString(),
       istTime: istTime.toLocaleString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -111,6 +113,28 @@ export class MarketService {
     const openTime = this.parseTime(this.marketConfig.marketOpen);
     const closeTime = this.parseTime(this.marketConfig.marketClose);
     return time >= openTime && time < closeTime;
+  }
+
+  /**
+   * Check if current time is within pre-market hours
+   * Pre-market: 9:00 AM - 9:15 AM IST (Monday to Friday)
+   */
+  isPreMarket(date: Date): boolean {
+    // Check if it's a weekday (Monday = 1, Friday = 5)
+    const dayOfWeek = date.getDay();
+    const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+    
+    if (!isWeekday) {
+      return false; // Pre-market only on weekdays
+    }
+
+    // Pre-market hours: 9:00 AM - 9:15 AM IST
+    const hours = date.getHours();
+    const minutes = date.getMinutes();
+    const time = hours * 60 + minutes;
+    const preMarketOpen = this.parseTime('09:00');
+    const preMarketClose = this.parseTime('09:15');
+    return time >= preMarketOpen && time < preMarketClose;
   }
 
   /**

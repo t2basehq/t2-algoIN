@@ -31,7 +31,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
         openKillConfirm,
         openRestartConfirm,
     } = useKillSwitch();
-    const { isMarketOpen } = useMarketData();
+    const { isMarketOpen, isPreMarket } = useMarketData();
     const { user, isAuthenticated, signOut } = useAuth();
     const router = useRouter();
     const pathname = usePathname();
@@ -358,10 +358,20 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         }}
                     >
                         <span
-                            className={`market-status-dot ${isMarketOpen ? 'market-open' : 'market-closed'}`}
+                            className={`market-status-dot ${
+                                isPreMarket
+                                    ? 'market-pre-market'
+                                    : isMarketOpen
+                                      ? 'market-open'
+                                      : 'market-closed'
+                            }`}
                         ></span>
                         <span className="market-status-text">
-                            {isMarketOpen ? 'Market Open' : 'Market Closed'}
+                            {isPreMarket
+                                ? 'Pre Market Session'
+                                : isMarketOpen
+                                  ? 'Market Open'
+                                  : 'Market Closed'}
                         </span>
                     </div>
                     <div

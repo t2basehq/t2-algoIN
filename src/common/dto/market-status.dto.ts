@@ -56,6 +56,9 @@ export class MarketTimeDataDto {
   @ApiProperty({ example: true, description: 'Whether market is currently open' })
   isMarketOpen: boolean;
 
+  @ApiProperty({ example: false, description: 'Whether current time is within pre-market session (9:00-9:15 AM IST)' })
+  isPreMarket: boolean;
+
   @ApiProperty({ type: TimeUntilChangeDto, description: 'Time until next market change' })
   timeUntilChange: TimeUntilChangeDto;
 }
