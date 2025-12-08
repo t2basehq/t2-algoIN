@@ -17,6 +17,7 @@ export default function NotificationsPage() {
         isKilled,
         showKillConfirm,
         showRestartConfirm,
+        isProcessing,
         closeKillConfirm,
         closeRestartConfirm,
         kill,
@@ -255,6 +256,7 @@ export default function NotificationsPage() {
                 type="danger"
                 onConfirm={handleKillConfirm}
                 onCancel={closeKillConfirm}
+                isLoading={isProcessing}
             />
 
             <ConfirmationDialog
@@ -266,6 +268,7 @@ export default function NotificationsPage() {
                 type="info"
                 onConfirm={handleRestartConfirm}
                 onCancel={closeRestartConfirm}
+                isLoading={isProcessing}
             />
         </>
     );

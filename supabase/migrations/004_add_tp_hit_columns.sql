@@ -37,3 +37,4 @@ COMMENT ON COLUMN trade_orders.tp2_hit_at IS 'Timestamp when TP2 was hit';
 
 
 
+

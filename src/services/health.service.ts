@@ -346,6 +346,15 @@ export class HealthService {
                     return 'warning';
                 }
 
+                if (response.status === 400) {
+                    // Bad request - API is reachable but request is invalid (missing params, etc.)
+                    this.tradingHealthCache = {
+                        data: { status: 'warning' as const },
+                        timestamp: new Date(),
+                    };
+                    return 'warning';
+                }
+
                 // Other errors - API might be down
                 this.tradingHealthCache = {
                     data: { status: 'down' as const },

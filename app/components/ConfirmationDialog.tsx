@@ -11,6 +11,7 @@ interface ConfirmationDialogProps {
     onConfirm: () => void;
     onCancel: () => void;
     type?: 'danger' | 'warning' | 'info';
+    isLoading?: boolean;
 }
 
 export default function ConfirmationDialog({
@@ -22,6 +23,7 @@ export default function ConfirmationDialog({
     onConfirm,
     onCancel,
     type = 'danger',
+    isLoading = false,
 }: ConfirmationDialogProps) {
     // Handle ESC key to close
     useEffect(() => {
@@ -77,14 +79,30 @@ export default function ConfirmationDialog({
                     <button
                         className="confirmation-dialog-button cancel-button"
                         onClick={onCancel}
+                        disabled={isLoading}
                     >
                         {cancelText}
                     </button>
                     <button
                         className={`confirmation-dialog-button ${styles.confirmButton}`}
                         onClick={onConfirm}
+                        disabled={isLoading}
                     >
-                        {confirmText}
+                        {isLoading ? (
+                            <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span 
+                                    className="button-spinner" 
+                                    style={{ 
+                                        width: '16px', 
+                                        height: '16px',
+                                        borderWidth: '2px',
+                                    }}
+                                ></span>
+                                <span>Processing...</span>
+                            </span>
+                        ) : (
+                            confirmText
+                        )}
                     </button>
                 </div>
             </div>

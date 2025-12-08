@@ -66,6 +66,27 @@
     --transition-slow: 0.5s ease;
 }
 
+/* Modal Animations */
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes slideUp {
+    from {
+        opacity: 0;
+        transform: translateY(20px) scale(0.95);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
 /* ============================================
    BASE STYLES
    ============================================ */
@@ -148,6 +169,16 @@ body::before {
     transition:
         opacity var(--transition-base),
         filter var(--transition-base);
+}
+
+/* Dim page content section when killswitch is active */
+.page-content-section {
+    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
+}
+
+/* Dim header when killswitch is active (fallback for inline styles) */
+header {
+    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
 }
 
 /* Keep status indicator and killswitch button fully visible and active */

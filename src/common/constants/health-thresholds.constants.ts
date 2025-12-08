@@ -36,10 +36,10 @@ export const TRADING_THRESHOLDS = {
 export const DATABASE_THRESHOLDS = {
     /**
      * Latency thresholds (in milliseconds)
-     * - ≤ 300ms = operational
-     * - > 300ms = degraded
+     * - ≤ 500ms = operational
+     * - > 500ms = degraded
      */
-    LATENCY_OPERATIONAL: 300,
+    LATENCY_OPERATIONAL: 500,
 } as const;
 
 /**
@@ -79,5 +79,6 @@ export const NOTIFICATIONS_THRESHOLDS = {
      */
     LAST_SUCCESS_AGE_OK: 900, // 15 minutes
 } as const;
+
 
 
