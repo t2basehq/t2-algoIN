@@ -422,6 +422,116 @@ export class OrdersService {
     }
 
     /**
+     * Delete swing value and reset corresponding TP hit status
+     */
+    async deleteSwingData(
+        orderId: string,
+        swingType: 's1' | 's2',
+    ): Promise<void> {
+        logger.info(`Deleting ${swingType} swing data for order ${orderId}`);
+
+        if (!this.supabaseService.isDatabaseConnected()) {
+            logger.error('Database not connected');
+            throw new HttpException(
+                'Database not connected. Please check Supabase configuration.',
+                HttpStatus.SERVICE_UNAVAILABLE,
+            );
+        }
+
+        try {
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                throw new HttpException(
+                    'Database client not available',
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                );
+            }
+
+            // Prepare update object based on swing type
+            const updatePayload: any = {};
+
+            if (swingType === 's1') {
+                updatePayload.s1_sp_data = null;
+                updatePayload.is_tp1_hit = false;
+                updatePayload.tp1_hit_at = null;
+                updatePayload.tp1_premium_price = null;
+                updatePayload.tp1_premium_price_hit_at = null;
+            } else if (swingType === 's2') {
+                updatePayload.s2_sp_data = null;
+                updatePayload.is_tp2_hit = false;
+                updatePayload.tp2_hit_at = null;
+                updatePayload.tp2_premium_price = null;
+                updatePayload.tp2_premium_price_hit_at = null;
+                // Also disable is_s2 if deleting swing2
+                updatePayload.is_s2 = false;
+            }
+
+            // Update the order
+            const { data, error } = await client
+                .from('trade_orders')
+                .update(updatePayload)
+                .eq('order_id', orderId)
+                .select();
+
+            if (error) {
+                logger.error(
+                    `Database error deleting ${swingType} swing for order ${orderId}: ${error.message}`,
+                );
+                throw new HttpException(
+                    `Database error: ${error.message}`,
+                    HttpStatus.BAD_GATEWAY,
+                );
+            }
+
+            if (!data || data.length === 0) {
+                logger.warn(`Order ${orderId} not found`);
+                throw new HttpException(
+                    `Order with ID ${orderId} not found`,
+                    HttpStatus.NOT_FOUND,
+                );
+            }
+
+            const updatedOrder = data[0];
+
+            // Emit swing:updated event
+            try {
+                this.swingEventsService.emitSwingUpdated({
+                    orderId: orderId,
+                    s1_sp_data: updatedOrder.s1_sp_data,
+                    s2_sp_data: updatedOrder.s2_sp_data,
+                    is_s2: updatedOrder.is_s2 || false,
+                    exchangeSegment: updatedOrder.exchange_segment,
+                    securityId: updatedOrder.securityid,
+                    timestamp: new Date(),
+                });
+            } catch (eventError: any) {
+                // Log but don't fail the update if event emission fails
+                logger.warn(
+                    `Failed to emit swing:updated event: ${eventError.message}`,
+                );
+            }
+
+            logger.info(
+                `Successfully deleted ${swingType} swing data for order ${orderId}`,
+            );
+        } catch (error: any) {
+            if (error instanceof HttpException) {
+                logger.error(`Swing delete error: ${error.message}`);
+                throw error;
+            }
+
+            logger.error(
+                `Unexpected error deleting swing: ${error.message}`,
+                error,
+            );
+            throw new HttpException(
+                `Failed to delete swing: ${error.message}`,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
+    /**
      * Helper function to compare existing order with new order data
      * Returns only the fields that have changed
      */

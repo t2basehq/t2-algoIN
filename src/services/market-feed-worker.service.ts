@@ -233,24 +233,44 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     return;
                 }
 
-                // Fetch trading symbol from database
+                // Fetch trading symbol and TP hit status from database
                 let tradingSymbol = 'N/A';
+                let is_tp1_hit = false;
+                let is_tp2_hit = false;
+
+                // Always load TP hit status from database first (database is source of truth)
+                // This ensures that when swing is deleted and re-added, we use the correct TP hit status
                 try {
                     if (this.supabaseService.isDatabaseConnected()) {
                         const client = this.supabaseService.getClient();
                         if (client) {
                             const { data } = await client
                                 .from('trade_orders')
-                                .select('trading_symbol')
+                                .select(
+                                    'trading_symbol, is_tp1_hit, is_tp2_hit',
+                                )
                                 .eq('order_id', event.orderId)
                                 .single();
-                            if (data?.trading_symbol) {
-                                tradingSymbol = data.trading_symbol;
+                            if (data) {
+                                if (data.trading_symbol) {
+                                    tradingSymbol = data.trading_symbol;
+                                }
+                                // Load TP hit status from database (database is source of truth)
+                                // This ensures deleted and re-added swings get correct status
+                                is_tp1_hit = data.is_tp1_hit === true;
+                                is_tp2_hit = data.is_tp2_hit === true;
                             }
                         }
                     }
                 } catch (dbError: any) {
-                    // Log removed - use default 'N/A'
+                    // If database query fails, fallback to existing session values
+                    const existingSession = this.activeSessions.get(
+                        event.orderId,
+                    );
+                    if (existingSession) {
+                        is_tp1_hit = existingSession.is_tp1_hit;
+                        is_tp2_hit = existingSession.is_tp2_hit;
+                    }
                 }
 
                 // Get spot instrument mapping
@@ -269,8 +289,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     spotExchangeSegment: spotMapping.spotExchangeSegment,
                     spotSecurityId: spotMapping.spotSecurityId,
                     tradingSymbol: tradingSymbol,
-                    is_tp1_hit: false, // Will be loaded from DB if exists
-                    is_tp2_hit: false,
+                    is_tp1_hit: is_tp1_hit,
+                    is_tp2_hit: is_tp2_hit,
                 });
             } else {
                 // Remove session if no swing data
@@ -285,8 +305,16 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
      * Add or update active session
      */
     private addOrUpdateSession(session: ActiveOrderSession): void {
+        // Use TP hit status from session parameter (loaded from database)
+        // This ensures that when swing is deleted and re-added, we use the correct status
+        // Database is the source of truth, so we trust the session values
+        const is_tp1_hit = session.is_tp1_hit;
+        const is_tp2_hit = session.is_tp2_hit;
+
         this.activeSessions.set(session.orderId, {
             ...session,
+            is_tp1_hit: is_tp1_hit,
+            is_tp2_hit: is_tp2_hit,
             lastCheckedAt: new Date(),
         });
 
@@ -295,6 +323,23 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(
                 `SWING 1 SET: Order ${session.orderId} | S1: ${session.s1_sp_data} | Spot Instrument: ${session.spotExchangeSegment}:${session.spotSecurityId}`,
             );
+        }
+
+        // Log when swing 2 is set
+        if (session.s2_sp_data !== null && session.s2_sp_data !== undefined) {
+            if (is_tp1_hit && !is_tp2_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | TP1 already hit, comparing Swing 2`,
+                );
+            } else if (is_tp1_hit && is_tp2_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | TP1 and TP2 already hit, not comparing`,
+                );
+            } else if (!is_tp1_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | Waiting for TP1 hit before comparing Swing 2`,
+                );
+            }
         }
     }
 

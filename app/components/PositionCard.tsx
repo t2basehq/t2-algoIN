@@ -124,6 +124,12 @@ export default function PositionCard({
         's1' | 's2' | null
     >(null);
     const [isStopping, setIsStopping] = useState(false);
+    const [isDeleteSwingDialogOpen, setIsDeleteSwingDialogOpen] =
+        useState(false);
+    const [deleteSwingType, setDeleteSwingType] = useState<'s1' | 's2' | null>(
+        null,
+    );
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const tradingSymbol =
         order.tradingsymbol || order.tradingSymbol || order.symbol || 'N/A';
@@ -549,6 +555,56 @@ export default function PositionCard({
     const handleStopComparingCancel = () => {
         setIsStopComparingDialogOpen(false);
         setStopComparingSwing(null);
+    };
+
+    const handleDeleteSwingClick = (swingType: 's1' | 's2') => {
+        setDeleteSwingType(swingType);
+        setIsDeleteSwingDialogOpen(true);
+    };
+
+    const handleDeleteSwingConfirm = async () => {
+        if (!deleteSwingType) return;
+
+        setIsDeleting(true);
+        try {
+            const response = await fetch(
+                `/api/v1/orders/${order.orderId}/swing/${deleteSwingType}/delete`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                },
+            );
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(
+                    errorData.message ||
+                        `HTTP ${response.status}: Failed to delete swing`,
+                );
+            }
+
+            // Close dialog and modal
+            setIsDeleteSwingDialogOpen(false);
+            setDeleteSwingType(null);
+            handleCloseModal();
+
+            // Trigger refetch to show updated data
+            if (onUpdate) {
+                onUpdate();
+            }
+        } catch (error: any) {
+            console.error('Error deleting swing:', error);
+            alert(error.message || 'Failed to delete swing');
+        } finally {
+            setIsDeleting(false);
+        }
+    };
+
+    const handleDeleteSwingCancel = () => {
+        setIsDeleteSwingDialogOpen(false);
+        setDeleteSwingType(null);
     };
 
     const statusColorValue = getStatusColorValue(orderStatus);
@@ -1201,12 +1257,59 @@ export default function PositionCard({
 
                             <div className="swing-inputs">
                                 <div className="swing-input-group">
-                                    <label
-                                        htmlFor="swing1"
-                                        className="swing-label"
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            marginBottom: '8px',
+                                        }}
                                     >
-                                        Swing 1
-                                    </label>
+                                        <label
+                                            htmlFor="swing1"
+                                            className="swing-label"
+                                        >
+                                            Swing 1
+                                        </label>
+                                        {order.s1_sp_data !== null &&
+                                            order.s1_sp_data !== undefined && (
+                                                <button
+                                                    onClick={() =>
+                                                        handleDeleteSwingClick(
+                                                            's1',
+                                                        )
+                                                    }
+                                                    style={{
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        cursor: 'pointer',
+                                                        padding: '4px 8px',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        color: '#dc2626',
+                                                        fontSize: '16px',
+                                                        fontWeight: '600',
+                                                        transition: 'all 0.2s',
+                                                        filter: 'none',
+                                                    }}
+                                                    onMouseEnter={(e) => {
+                                                        e.currentTarget.style.color =
+                                                            '#b91c1c';
+                                                        e.currentTarget.style.transform =
+                                                            'scale(1.1)';
+                                                    }}
+                                                    onMouseLeave={(e) => {
+                                                        e.currentTarget.style.color =
+                                                            '#dc2626';
+                                                        e.currentTarget.style.transform =
+                                                            'scale(1)';
+                                                    }}
+                                                    title="Delete Swing 1"
+                                                >
+                                                    🗑️
+                                                </button>
+                                            )}
+                                    </div>
                                     <input
                                         id="swing1"
                                         type="number"
@@ -1222,12 +1325,62 @@ export default function PositionCard({
 
                                 <div className="swing-input-group">
                                     <div className="swing-label-row">
-                                        <label
-                                            htmlFor="swing2"
-                                            className="swing-label"
+                                        <div
+                                            style={{
+                                                display: 'flex',
+                                                justifyContent: 'space-between',
+                                                alignItems: 'center',
+                                                width: '100%',
+                                            }}
                                         >
-                                            Swing 2
-                                        </label>
+                                            <label
+                                                htmlFor="swing2"
+                                                className="swing-label"
+                                            >
+                                                Swing 2
+                                            </label>
+                                            {order.s2_sp_data !== null &&
+                                                order.s2_sp_data !==
+                                                    undefined && (
+                                                    <button
+                                                        onClick={() =>
+                                                            handleDeleteSwingClick(
+                                                                's2',
+                                                            )
+                                                        }
+                                                        style={{
+                                                            background: 'none',
+                                                            border: 'none',
+                                                            cursor: 'pointer',
+                                                            padding: '4px 8px',
+                                                            display: 'flex',
+                                                            alignItems:
+                                                                'center',
+                                                            color: '#dc2626',
+                                                            fontSize: '16px',
+                                                            fontWeight: '600',
+                                                            transition:
+                                                                'all 0.2s',
+                                                            filter: 'none',
+                                                        }}
+                                                        onMouseEnter={(e) => {
+                                                            e.currentTarget.style.color =
+                                                                '#b91c1c';
+                                                            e.currentTarget.style.transform =
+                                                                'scale(1.1)';
+                                                        }}
+                                                        onMouseLeave={(e) => {
+                                                            e.currentTarget.style.color =
+                                                                '#dc2626';
+                                                            e.currentTarget.style.transform =
+                                                                'scale(1)';
+                                                        }}
+                                                        title="Delete Swing 2"
+                                                    >
+                                                        🗑️
+                                                    </button>
+                                                )}
+                                        </div>
                                         <label className="swing-checkbox-label">
                                             <input
                                                 type="checkbox"
@@ -1317,6 +1470,23 @@ export default function PositionCard({
                 onConfirm={handleStopComparingConfirm}
                 onCancel={handleStopComparingCancel}
                 type="warning"
+            />
+
+            {/* Delete Swing Confirmation Dialog */}
+            <ConfirmationDialog
+                isOpen={isDeleteSwingDialogOpen}
+                title="Delete Swing"
+                message={
+                    deleteSwingType === 's1'
+                        ? `Are you sure you want to delete Swing 1 for order ${order.orderId}? This will remove the swing value and reset TP1 hit status.`
+                        : `Are you sure you want to delete Swing 2 for order ${order.orderId}? This will remove the swing value and reset TP2 hit status.`
+                }
+                confirmText="Delete"
+                cancelText="Cancel"
+                onConfirm={handleDeleteSwingConfirm}
+                onCancel={handleDeleteSwingCancel}
+                type="danger"
+                isLoading={isDeleting}
             />
         </>
     );
