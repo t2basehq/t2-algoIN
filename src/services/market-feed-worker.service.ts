@@ -614,19 +614,84 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 // Log removed - silent error handling
             }
 
-            // Send Telegram notification to all users with telegram_chat_id
+            // Create notification in database and send Telegram notification for the order owner
             try {
-                await this.sendTelegramNotificationToAllUsers('TP1', {
-                    orderId: session.orderId,
-                    tradingSymbol: session.tradingSymbol || 'N/A',
-                    swingValue: session.s1_sp_data!,
-                    spotPrice: spotPrice,
-                    orderSecurityPrice: orderSecurityPrice,
-                });
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail TP hit processing if Telegram fails
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        // Fetch order to get user_id
+                        const { data: orderData } = await client
+                            .from('trade_orders')
+                            .select('user_id, trading_symbol')
+                            .eq('order_id', session.orderId)
+                            .single();
+
+                        if (orderData?.user_id) {
+                            const tradingSymbol =
+                                orderData.trading_symbol ||
+                                session.tradingSymbol ||
+                                'N/A';
+                            const swingValue = session.s1_sp_data!;
+                            const notificationMessage = `TP1 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
+
+                            // Save notification to database
+                            await this.supabaseService.createNotification(
+                                orderData.user_id,
+                                {
+                                    message: notificationMessage,
+                                    type: 'success',
+                                    title: 'TP1 Hit',
+                                    metadata: {
+                                        source: 'tp_hit',
+                                        tp_type: 'TP1',
+                                        order_id: session.orderId,
+                                        trading_symbol: tradingSymbol,
+                                        swing_value: swingValue,
+                                        spot_price: spotPrice,
+                                        order_security_price:
+                                            orderSecurityPrice,
+                                        timestamp: timestampStr,
+                                    },
+                                },
+                            );
+
+                            this.logger.debug(
+                                `Notification saved to database for TP1 hit on order ${session.orderId}`,
+                            );
+
+                            // Send Telegram notification to the order owner
+                            try {
+                                await this.telegramNotificationService.sendSwingTPHitNotification(
+                                    orderData.user_id,
+                                    'TP1',
+                                    {
+                                        orderId: session.orderId,
+                                        tradingSymbol: tradingSymbol,
+                                        swingValue: swingValue,
+                                        spotPrice: spotPrice,
+                                        orderSecurityPrice: orderSecurityPrice,
+                                    },
+                                );
+                                this.logger.debug(
+                                    `Telegram notification sent for TP1 hit on order ${session.orderId} to user ${orderData.user_id}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail TP hit processing if Telegram fails
+                                this.logger.debug(
+                                    `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
+                                );
+                            }
+                        } else {
+                            this.logger.debug(
+                                `No user_id found for order ${session.orderId}, skipping notification`,
+                            );
+                        }
+                    }
+                }
+            } catch (notificationError: any) {
+                // Silent error handling - don't fail TP hit processing if notification save fails
                 this.logger.debug(
-                    `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
+                    `Failed to save notification to database for TP1 hit: ${notificationError.message}`,
                 );
             }
         } catch (error: any) {
@@ -686,19 +751,84 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 // Log removed - silent error handling
             }
 
-            // Send Telegram notification to all users with telegram_chat_id
+            // Create notification in database and send Telegram notification for the order owner
             try {
-                await this.sendTelegramNotificationToAllUsers('TP2', {
-                    orderId: session.orderId,
-                    tradingSymbol: session.tradingSymbol || 'N/A',
-                    swingValue: session.s2_sp_data!,
-                    spotPrice: spotPrice,
-                    orderSecurityPrice: orderSecurityPrice,
-                });
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail TP hit processing if Telegram fails
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        // Fetch order to get user_id
+                        const { data: orderData } = await client
+                            .from('trade_orders')
+                            .select('user_id, trading_symbol')
+                            .eq('order_id', session.orderId)
+                            .single();
+
+                        if (orderData?.user_id) {
+                            const tradingSymbol =
+                                orderData.trading_symbol ||
+                                session.tradingSymbol ||
+                                'N/A';
+                            const swingValue = session.s2_sp_data!;
+                            const notificationMessage = `TP2 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
+
+                            // Save notification to database
+                            await this.supabaseService.createNotification(
+                                orderData.user_id,
+                                {
+                                    message: notificationMessage,
+                                    type: 'success',
+                                    title: 'TP2 Hit',
+                                    metadata: {
+                                        source: 'tp_hit',
+                                        tp_type: 'TP2',
+                                        order_id: session.orderId,
+                                        trading_symbol: tradingSymbol,
+                                        swing_value: swingValue,
+                                        spot_price: spotPrice,
+                                        order_security_price:
+                                            orderSecurityPrice,
+                                        timestamp: timestampStr,
+                                    },
+                                },
+                            );
+
+                            this.logger.debug(
+                                `Notification saved to database for TP2 hit on order ${session.orderId}`,
+                            );
+
+                            // Send Telegram notification to the order owner
+                            try {
+                                await this.telegramNotificationService.sendSwingTPHitNotification(
+                                    orderData.user_id,
+                                    'TP2',
+                                    {
+                                        orderId: session.orderId,
+                                        tradingSymbol: tradingSymbol,
+                                        swingValue: swingValue,
+                                        spotPrice: spotPrice,
+                                        orderSecurityPrice: orderSecurityPrice,
+                                    },
+                                );
+                                this.logger.debug(
+                                    `Telegram notification sent for TP2 hit on order ${session.orderId} to user ${orderData.user_id}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail TP hit processing if Telegram fails
+                                this.logger.debug(
+                                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                                );
+                            }
+                        } else {
+                            this.logger.debug(
+                                `No user_id found for order ${session.orderId}, skipping notification`,
+                            );
+                        }
+                    }
+                }
+            } catch (notificationError: any) {
+                // Silent error handling - don't fail TP hit processing if notification save fails
                 this.logger.debug(
-                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                    `Failed to save notification to database for TP2 hit: ${notificationError.message}`,
                 );
             }
         } catch (error: any) {
@@ -843,7 +973,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
             // Send notification to all users with telegram_chat_id
             const userIds = profiles.map((p) => p.id).filter((id) => id);
-            
+
             await Promise.allSettled(
                 userIds.map((userId) =>
                     this.telegramNotificationService.sendSwingTPHitNotification(

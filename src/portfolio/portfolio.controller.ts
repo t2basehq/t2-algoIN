@@ -114,29 +114,47 @@ export class PortfolioController {
 
             let createdNotification = null;
             if (isAuthError && userId) {
-                // Create notification for the user
+                // Check if notification already exists before creating a new one
+                const tokenExpiredMessage =
+                    'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.';
+                
                 try {
-                    createdNotification =
-                        await this.supabaseService.createNotification(userId, {
-                            message:
-                                'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
-                            type: 'error',
-                            title: 'DhanHQ Authentication Error',
-                            metadata: {
-                                source: 'portfolio',
-                                action: 'token_expired',
-                                errorCode: 'DH-901',
-                                timestamp: new Date().toISOString(),
-                                redirectRoute: '/profile', // Store redirect route in metadata
-                            },
-                        });
-
-                    if (createdNotification) {
-                        this.logger.log(
-                            `Notification created for user ${userId} due to DhanHQ auth error`,
+                    const hasExistingNotification =
+                        await this.supabaseService.hasTokenExpiredNotification(
+                            userId,
+                            tokenExpiredMessage,
                         );
-                        // Update health service after successful notification creation
-                        this.healthService.updateNotificationSuccess();
+
+                    if (!hasExistingNotification) {
+                        // Create notification for the user only if it doesn't already exist
+                        createdNotification =
+                            await this.supabaseService.createNotification(
+                                userId,
+                                {
+                                    message: tokenExpiredMessage,
+                                    type: 'error',
+                                    title: 'DhanHQ Authentication Error',
+                                    metadata: {
+                                        source: 'portfolio',
+                                        action: 'token_expired',
+                                        errorCode: 'DH-901',
+                                        timestamp: new Date().toISOString(),
+                                        redirectRoute: '/profile', // Store redirect route in metadata
+                                    },
+                                },
+                            );
+
+                        if (createdNotification) {
+                            this.logger.log(
+                                `Notification created for user ${userId} due to DhanHQ auth error`,
+                            );
+                            // Update health service after successful notification creation
+                            this.healthService.updateNotificationSuccess();
+                        }
+                    } else {
+                        this.logger.debug(
+                            `Token expired notification already exists for user ${userId}, skipping duplicate creation`,
+                        );
                     }
                 } catch (notifError) {
                     this.logger.error(
@@ -249,29 +267,47 @@ export class PositionsController {
 
             let createdNotification = null;
             if (isAuthError && userId) {
-                // Create notification for the user
+                // Check if notification already exists before creating a new one
+                const tokenExpiredMessage =
+                    'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.';
+                
                 try {
-                    createdNotification =
-                        await this.supabaseService.createNotification(userId, {
-                            message:
-                                'Your DhanHQ access token is invalid or expired. Please update your credentials in the profile settings.',
-                            type: 'error',
-                            title: 'DhanHQ Authentication Error',
-                            metadata: {
-                                source: 'portfolio',
-                                action: 'token_expired',
-                                errorCode: 'DH-901',
-                                timestamp: new Date().toISOString(),
-                                redirectRoute: '/profile', // Store redirect route in metadata
-                            },
-                        });
-
-                    if (createdNotification) {
-                        this.logger.log(
-                            `Notification created for user ${userId} due to DhanHQ auth error`,
+                    const hasExistingNotification =
+                        await this.supabaseService.hasTokenExpiredNotification(
+                            userId,
+                            tokenExpiredMessage,
                         );
-                        // Update health service after successful notification creation
-                        this.healthService.updateNotificationSuccess();
+
+                    if (!hasExistingNotification) {
+                        // Create notification for the user only if it doesn't already exist
+                        createdNotification =
+                            await this.supabaseService.createNotification(
+                                userId,
+                                {
+                                    message: tokenExpiredMessage,
+                                    type: 'error',
+                                    title: 'DhanHQ Authentication Error',
+                                    metadata: {
+                                        source: 'portfolio',
+                                        action: 'token_expired',
+                                        errorCode: 'DH-901',
+                                        timestamp: new Date().toISOString(),
+                                        redirectRoute: '/profile', // Store redirect route in metadata
+                                    },
+                                },
+                            );
+
+                        if (createdNotification) {
+                            this.logger.log(
+                                `Notification created for user ${userId} due to DhanHQ auth error`,
+                            );
+                            // Update health service after successful notification creation
+                            this.healthService.updateNotificationSuccess();
+                        }
+                    } else {
+                        this.logger.debug(
+                            `Token expired notification already exists for user ${userId}, skipping duplicate creation`,
+                        );
                     }
                 } catch (notifError) {
                     this.logger.error(

@@ -142,9 +142,14 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         // Clear credential cache for this user when stopping polling
         this.invalidateCredentialsCache(userId);
 
-        // If no active users, stop polling
+        // If no active users, stop polling loop but keep service available
+        // The service will still send heartbeats to indicate it's idle (not down)
         if (this.activeUserIds.size === 0) {
             this.stopPolling();
+            // Send one final heartbeat to indicate service is idle (not down)
+            if (this.healthService) {
+                this.healthService.updateWorkerHeartbeat('ordersPolling', null);
+            }
         }
     }
 
@@ -296,7 +301,8 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         const cycleStartTime = Date.now();
 
         if (this.activeUserIds.size === 0) {
-            // Still send heartbeat even if no active users
+            // No active users - send heartbeat to indicate service is available but idle
+            // This helps health service distinguish between 'idle' (no users) and 'down' (service unavailable)
             if (this.healthService) {
                 this.healthService.updateWorkerHeartbeat('ordersPolling', null);
             }
@@ -829,6 +835,92 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
+     * Helper function to compare existing order with new order data
+     * Returns only the fields that have changed
+     */
+    private getChangedFields(
+        existingOrder: any | null,
+        newOrderData: any,
+    ): any {
+        if (!existingOrder) {
+            // No existing order, return all new data
+            return newOrderData;
+        }
+
+        const changedFields: any = {};
+
+        // Compare each field and only include if changed
+        if (
+            newOrderData.transaction_type !== undefined &&
+            newOrderData.transaction_type !== existingOrder.transaction_type
+        ) {
+            changedFields.transaction_type = newOrderData.transaction_type;
+        }
+
+        if (
+            newOrderData.order_status !== undefined &&
+            newOrderData.order_status !== existingOrder.order_status
+        ) {
+            changedFields.order_status = newOrderData.order_status;
+        }
+
+        if (
+            newOrderData.exchange_segment !== undefined &&
+            newOrderData.exchange_segment !== existingOrder.exchange_segment
+        ) {
+            changedFields.exchange_segment = newOrderData.exchange_segment;
+        }
+
+        if (
+            newOrderData.order_type !== undefined &&
+            newOrderData.order_type !== existingOrder.order_type
+        ) {
+            changedFields.order_type = newOrderData.order_type;
+        }
+
+        if (
+            newOrderData.trading_symbol !== undefined &&
+            newOrderData.trading_symbol !== existingOrder.trading_symbol
+        ) {
+            changedFields.trading_symbol = newOrderData.trading_symbol;
+        }
+
+        if (
+            newOrderData.securityid !== undefined &&
+            newOrderData.securityid !== existingOrder.securityid
+        ) {
+            changedFields.securityid = newOrderData.securityid;
+        }
+
+        // Compare numeric fields (handle null/undefined cases)
+        const existingQuantity = existingOrder.quantity ?? 0;
+        const newQuantity = newOrderData.quantity ?? 0;
+        if (newQuantity !== existingQuantity) {
+            changedFields.quantity = newQuantity;
+        }
+
+        const existingPrice = existingOrder.price ?? null;
+        const newPrice = newOrderData.price ?? null;
+        if (newPrice !== existingPrice) {
+            changedFields.price = newPrice;
+        }
+
+        const existingFilledQty = existingOrder.filled_qty ?? 0;
+        const newFilledQty = newOrderData.filled_qty ?? 0;
+        if (newFilledQty !== existingFilledQty) {
+            changedFields.filled_qty = newFilledQty;
+        }
+
+        const existingAvgPrice = existingOrder.avg_trading_price ?? null;
+        const newAvgPrice = newOrderData.avg_trading_price ?? null;
+        if (newAvgPrice !== existingAvgPrice) {
+            changedFields.avg_trading_price = newAvgPrice;
+        }
+
+        return changedFields;
+    }
+
+    /**
      * Save or update order in database
      */
     private async saveOrderToDatabase(
@@ -844,8 +936,9 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
             const orderId = orderSnapshot.orderId;
 
             // Map order snapshot to database fields
-            const orderData: any = {
+            const newOrderData: any = {
                 order_id: orderId,
+                user_id: userId,
                 transaction_type:
                     orderSnapshot.transactionType ||
                     orderSnapshot.transaction_type ||
@@ -873,36 +966,62 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                 avg_trading_price: orderSnapshot.averagePrice || null,
             };
 
-            // Check if order exists
-            const { data: existingOrder } = await client
+            // Check if order exists - fetch full order to compare
+            const { data: existingOrderData } = await client
                 .from('trade_orders')
-                .select('order_id')
+                .select('*')
                 .eq('order_id', orderId)
                 .single();
 
-            if (existingOrder) {
-                // Update existing order
-                const { error: updateError } = await client
-                    .from('trade_orders')
-                    .update(orderData)
-                    .eq('order_id', orderId);
+            if (existingOrderData) {
+                // Order exists - get only changed fields
+                const changedFields = this.getChangedFields(
+                    existingOrderData,
+                    newOrderData,
+                );
 
-                if (updateError) {
-                    throw new Error(
-                        `Failed to update order: ${updateError.message}`,
+                // Only update if there are changes
+                if (Object.keys(changedFields).length > 0) {
+                    // Remove order_id from changedFields as it's used in the WHERE clause
+                    const { order_id, ...updateFields } = changedFields;
+
+                    // Ensure user_id is included in updates (in case it was missing before)
+                    if (!updateFields.user_id) {
+                        updateFields.user_id = userId;
+                    }
+
+                    const { error: updateError } = await client
+                        .from('trade_orders')
+                        .update(updateFields)
+                        .eq('order_id', orderId);
+
+                    if (updateError) {
+                        throw new Error(
+                            `Failed to update order: ${updateError.message}`,
+                        );
+                    }
+
+                    this.logger.debug(
+                        `Updated order ${orderId} with changed fields: ${Object.keys(updateFields).join(', ')}`,
+                    );
+                } else {
+                    this.logger.debug(
+                        `Order ${orderId} exists but no changes detected, skipping update`,
                     );
                 }
             } else {
                 // Insert new order
                 const { error: insertError } = await client
                     .from('trade_orders')
-                    .insert(orderData);
+                    .insert(newOrderData);
 
                 if (insertError) {
                     throw new Error(
                         `Failed to insert order: ${insertError.message}`,
                     );
                 }
+
+                this.logger.debug(`Inserted new order: ${orderId}`);
             }
         } catch (error: any) {
             this.logger.error(
@@ -930,5 +1049,13 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
             activeUsers: Array.from(this.activeUserIds),
             cachedOrdersCount: totalCachedOrders,
         };
+    }
+
+    /**
+     * Get count of active users being polled
+     * Used for health status - if 0, worker should be 'idle' not 'down'
+     */
+    getActiveUsersCount(): number {
+        return this.activeUserIds.size;
     }
 }

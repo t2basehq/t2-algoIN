@@ -14,6 +14,12 @@ interface Notification {
     created_at?: string;
     hasDelay?: boolean; // Track if notification has auto-hide delay
     redirectRoute?: string | null; // Optional route to redirect when notification is clicked
+    // Fields for full message from API
+    message_response?: string;
+    response_message?: string;
+    response?: string;
+    api_response?: string;
+    responseMessage?: string;
 }
 
 export default function NotificationBar() {
@@ -97,6 +103,12 @@ export default function NotificationBar() {
                                     n.metadata?.redirectRoute ||
                                     n.redirectRoute ||
                                     null, // Extract redirectRoute from metadata or direct field
+                                // Preserve all response message fields from API
+                                message_response: n.message_response,
+                                response_message: n.response_message,
+                                response: n.response,
+                                api_response: n.api_response,
+                                responseMessage: n.responseMessage,
                             }),
                         );
 
@@ -520,6 +532,12 @@ export default function NotificationBar() {
                         notificationData.timestamp,
                     hasDelay: false, // API error notifications don't have delay - stay until closed
                     redirectRoute: notificationData.redirectRoute || null, // Preserve redirect route from API
+                    // Preserve all response message fields from API
+                    message_response: notificationData.message_response,
+                    response_message: notificationData.response_message,
+                    response: notificationData.response,
+                    api_response: notificationData.api_response,
+                    responseMessage: notificationData.responseMessage,
                 };
 
                 console.log(
@@ -653,6 +671,12 @@ export default function NotificationBar() {
                         notificationData.timestamp,
                     hasDelay: true, // System restart notifications have auto-hide delay
                     redirectRoute: notificationData.redirectRoute || null,
+                    // Preserve all response message fields from API
+                    message_response: notificationData.message_response,
+                    response_message: notificationData.response_message,
+                    response: notificationData.response,
+                    api_response: notificationData.api_response,
+                    responseMessage: notificationData.responseMessage,
                 };
 
                 // Store delay value for auto-hide
@@ -735,7 +759,9 @@ export default function NotificationBar() {
             return;
         }
 
-        console.log('[NotificationBar] Setting up WebSocket listeners for TP1/TP2 events');
+        console.log(
+            '[NotificationBar] Setting up WebSocket listeners for TP1/TP2 events',
+        );
 
         // Listen for TP1 hit events
         socket.on(
@@ -885,6 +911,50 @@ export default function NotificationBar() {
         [router],
     );
 
+    /**
+     * Extract full response message from notification
+     * Checks various possible field names for the full message from API
+     */
+    const getFullMessage = useCallback(
+        (notification: Notification): string | null => {
+            // Check main object fields first (not metadata)
+            // Common field names for response message in the main notification object
+            if (
+                notification.message_response &&
+                typeof notification.message_response === 'string'
+            ) {
+                return notification.message_response;
+            }
+            if (
+                notification.response_message &&
+                typeof notification.response_message === 'string'
+            ) {
+                return notification.response_message;
+            }
+            if (
+                notification.response &&
+                typeof notification.response === 'string'
+            ) {
+                return notification.response;
+            }
+            if (
+                notification.api_response &&
+                typeof notification.api_response === 'string'
+            ) {
+                return notification.api_response;
+            }
+            if (
+                notification.responseMessage &&
+                typeof notification.responseMessage === 'string'
+            ) {
+                return notification.responseMessage;
+            }
+            // If no response field found, return the regular message
+            return notification.message;
+        },
+        [],
+    );
+
     // Debug: Log render state
     useEffect(() => {
         if (notifications.length > 0 || isVisible) {
@@ -952,96 +1022,125 @@ export default function NotificationBar() {
                         </span>
                     </div>
                 ) : notifications.length > 0 ? (
-                    notifications.map((notification) => (
-                        <div
-                            key={notification.id}
-                            className={`notification-item notification-${notification.type} ${notification.redirectRoute ? 'notification-clickable' : ''}`}
-                            style={{
-                                display: 'flex',
-                                cursor: notification.redirectRoute
-                                    ? 'pointer'
-                                    : 'default',
-                                alignItems: 'center',
-                                position: 'relative',
-                            }}
-                            onClick={() =>
-                                handleNotificationClick(notification)
-                            }
-                        >
+                    notifications.map((notification) => {
+                        const fullMessage = getFullMessage(notification);
+                        // Show tooltip if there's a full message available (from API response fields)
+                        // or if the full message is different from the displayed message
+                        const hasFullMessage =
+                            fullMessage &&
+                            (notification.message_response ||
+                                notification.response_message ||
+                                notification.response ||
+                                notification.api_response ||
+                                notification.responseMessage ||
+                                fullMessage !== notification.message);
+
+                        return (
                             <div
-                                className="notification-content"
+                                key={notification.id}
+                                className={`notification-item notification-${notification.type} ${notification.redirectRoute ? 'notification-clickable' : ''} ${hasFullMessage ? 'notification-with-tooltip' : ''}`}
                                 style={{
                                     display: 'flex',
+                                    cursor: notification.redirectRoute
+                                        ? 'pointer'
+                                        : 'default',
                                     alignItems: 'center',
-                                    justifyContent: 'center',
-                                    flex: 1,
-                                    textAlign: 'center',
-                                    width: '100%',
+                                    position: 'relative',
                                 }}
+                                onClick={() =>
+                                    handleNotificationClick(notification)
+                                }
                             >
-                                {notification.title && (
-                                    <span
-                                        className="notification-title"
-                                        style={{
-                                            fontWeight: 600,
-                                            marginRight: '0.5rem',
-                                        }}
-                                    >
-                                        {notification.title}:
-                                    </span>
-                                )}
-                                <span
-                                    className="notification-message"
-                                    style={{ textAlign: 'center' }}
+                                <div
+                                    className="notification-content"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flex: 1,
+                                        textAlign: 'center',
+                                        width: '100%',
+                                    }}
                                 >
-                                    {notification.message}
-                                    {notification.redirectRoute && (
+                                    {notification.title && (
                                         <span
+                                            className="notification-title"
                                             style={{
-                                                marginLeft: '0.75rem',
-                                                fontSize: '0.875rem',
-                                                color: '#3b82f6',
                                                 fontWeight: 600,
-                                                textDecoration: 'underline',
-                                                cursor: 'pointer',
+                                                marginRight: '0.5rem',
                                             }}
                                         >
-                                            → Click here to go to{' '}
-                                            {notification.redirectRoute}
+                                            {notification.title}:
                                         </span>
                                     )}
-                                </span>
-                            </div>
-                            <button
-                                className="notification-close"
-                                style={{
-                                    position: 'absolute',
-                                    right: '0.5rem',
-                                    top: '50%',
-                                    transform: 'translateY(-50%)',
-                                }}
-                                onClick={(e) => {
-                                    e.stopPropagation(); // Prevent triggering notification click
-                                    handleClose(notification.id);
-                                }}
-                                aria-label="Close notification"
-                            >
-                                <svg
-                                    width="16"
-                                    height="16"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
+                                    <span
+                                        className="notification-message"
+                                        style={{ textAlign: 'center' }}
+                                        data-tooltip={
+                                            hasFullMessage
+                                                ? fullMessage
+                                                : undefined
+                                        }
+                                    >
+                                        {notification.message}
+                                        {notification.redirectRoute && (
+                                            <span
+                                                style={{
+                                                    marginLeft: '0.75rem',
+                                                    fontSize: '0.875rem',
+                                                    color: '#3b82f6',
+                                                    fontWeight: 600,
+                                                    textDecoration: 'underline',
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                → Click here to go to{' '}
+                                                {notification.redirectRoute}
+                                            </span>
+                                        )}
+                                    </span>
+                                </div>
+                                <button
+                                    className="notification-close"
+                                    style={{
+                                        position: 'absolute',
+                                        right: '0.5rem',
+                                        top: '50%',
+                                        transform: 'translateY(-50%)',
+                                    }}
+                                    onClick={(e) => {
+                                        e.stopPropagation(); // Prevent triggering notification click
+                                        handleClose(notification.id);
+                                    }}
+                                    aria-label="Close notification"
                                 >
-                                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                                </svg>
-                            </button>
-                        </div>
-                    ))
+                                    <svg
+                                        width="16"
+                                        height="16"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                    >
+                                        <line
+                                            x1="18"
+                                            y1="6"
+                                            x2="6"
+                                            y2="18"
+                                        ></line>
+                                        <line
+                                            x1="6"
+                                            y1="6"
+                                            x2="18"
+                                            y2="18"
+                                        ></line>
+                                    </svg>
+                                </button>
+                            </div>
+                        );
+                    })
                 ) : (
                     // Show empty state when no notifications are available
                     <div

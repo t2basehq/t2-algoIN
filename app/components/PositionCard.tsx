@@ -77,6 +77,26 @@ function getOrderStatusColor(status: string): string {
     return 'status-info';
 }
 
+function getStatusColorValue(status: string): string {
+    const statusUpper = status.toUpperCase();
+    if (statusUpper.includes('COMPLETE') || statusUpper.includes('FILLED')) {
+        return '#10b981'; // success-color
+    } else if (
+        statusUpper.includes('PENDING') ||
+        statusUpper.includes('OPEN') ||
+        statusUpper.includes('TRANSIT')
+    ) {
+        return '#f59e0b'; // warning-color
+    } else if (
+        statusUpper.includes('CANCELLED') ||
+        statusUpper.includes('REJECTED') ||
+        statusUpper.includes('FAILED')
+    ) {
+        return '#ef4444'; // danger-color
+    }
+    return '#06b6d4'; // info-color
+}
+
 export default function PositionCard({
     order,
     formatCurrency,
@@ -531,25 +551,73 @@ export default function PositionCard({
         setStopComparingSwing(null);
     };
 
+    const statusColorValue = getStatusColorValue(orderStatus);
+
     return (
         <>
-            <div className="card position-card">
+            <div
+                className="card position-card"
+                style={{
+                    borderLeft: `4px solid ${statusColorValue}80`,
+                }}
+            >
                 <div className="card-header">
                     <h3>{tradingSymbol}</h3>
                 </div>
                 <div className="card-content">
                     <div className="position-details">
-                        <div className="position-detail-row">
-                            <span className="detail-label">Quantity:</span>
-                            <span className="detail-value">{quantity}</span>
+                        {/* 2x2 Grid Layout: Type, Status, Quantity, Buy Price */}
+                        <div
+                            style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr',
+                                gap: '12px',
+                                marginBottom: '16px',
+                            }}
+                        >
+                            {/* Row 1, Col 1: Type */}
+                            <div className="position-detail-row">
+                                <span className="detail-label">Type:</span>
+                                <span className="detail-value">
+                                    {orderType}
+                                </span>
+                            </div>
+                            {/* Row 1, Col 2: Status */}
+                            <div
+                                className="position-detail-row"
+                                style={{
+                                    borderLeft: '1px solid #1e293b',
+                                    paddingLeft: '12px',
+                                }}
+                            >
+                                <span className="detail-label">Status:</span>
+                                <span
+                                    className={`detail-value ${statusColorClass}`}
+                                >
+                                    {orderStatus}
+                                </span>
+                            </div>
+                            {/* Row 2, Col 1: Quantity */}
+                            <div className="position-detail-row">
+                                <span className="detail-label">Quantity:</span>
+                                <span className="detail-value">{quantity}</span>
+                            </div>
+                            {/* Row 2, Col 2: Buy Price */}
+                            <div
+                                className="position-detail-row"
+                                style={{
+                                    borderLeft: '1px solid #1e293b',
+                                    paddingLeft: '12px',
+                                }}
+                            >
+                                <span className="detail-label">Buy Price:</span>
+                                <span className="detail-value">
+                                    {formatCurrency(price)}
+                                </span>
+                            </div>
                         </div>
-                        <div className="position-detail-row">
-                            <span className="detail-label">Buy Price:</span>
-                            <span className="detail-value">
-                                {formatCurrency(price)}
-                            </span>
-                        </div>
-                        {/* Live Market Data Display */}
+
+                        {/* Live Price - Centered */}
                         {instrumentConfig &&
                             (() => {
                                 // Get market data from map for this instrument
@@ -577,7 +645,7 @@ export default function PositionCard({
                                         className="position-detail-row"
                                         style={{
                                             padding: '12px 16px',
-                                            marginTop: '12px',
+                                            marginBottom: '16px',
                                             backgroundColor: '#0a0e27',
                                             borderRadius: '8px',
                                             border: '1px solid #1e293b',
@@ -658,400 +726,330 @@ export default function PositionCard({
                                     </div>
                                 );
                             })()}
-                        <div className="position-detail-row">
-                            <span className="detail-label">Order Type:</span>
-                            <span className="detail-value">{orderType}</span>
-                        </div>
-                        <div className="position-detail-row">
-                            <span className="detail-label">Order Status:</span>
-                            <span
-                                className={`detail-value ${statusColorClass}`}
+
+                        {/* Swing Values - Below Live Price */}
+                        <div
+                            style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '12px',
+                                marginBottom: '16px',
+                            }}
+                        >
+                            {/* Swing 1 */}
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '12px',
+                                    padding: '8px 12px',
+                                    backgroundColor: '#0a0e27',
+                                    borderRadius: '6px',
+                                    border: '1px solid #1e293b',
+                                }}
                             >
-                                {orderStatus}
-                            </span>
+                                <span
+                                    style={{
+                                        fontSize: '11px',
+                                        fontWeight: '600',
+                                        color: '#64748b',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.5px',
+                                        minWidth: '40px',
+                                    }}
+                                >
+                                    Swing 1:
+                                </span>
+                                <span
+                                    style={{
+                                        fontSize: '14px',
+                                        fontWeight: '600',
+                                        color:
+                                            order.s1_sp_data !== null &&
+                                            order.s1_sp_data !== undefined
+                                                ? '#10b981'
+                                                : '#64748b',
+                                        fontFamily:
+                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                        flex: 1,
+                                    }}
+                                >
+                                    {order.s1_sp_data !== null &&
+                                    order.s1_sp_data !== undefined
+                                        ? formatCurrency(
+                                              Number(order.s1_sp_data),
+                                          )
+                                        : '—'}
+                                </span>
+                                {/* Comparing Indicator for Swing 1 */}
+                                {order.isComparingS1 && (
+                                    <div
+                                        onClick={() =>
+                                            handleStopComparingClick('s1')
+                                        }
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            padding: '4px 8px',
+                                            backgroundColor: '#1e3a8a',
+                                            borderRadius: '4px',
+                                            border: '1px solid #3b82f6',
+                                            animation:
+                                                'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s ease',
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            e.currentTarget.style.backgroundColor =
+                                                '#1e40af';
+                                            e.currentTarget.style.borderColor =
+                                                '#60a5fa';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                            e.currentTarget.style.backgroundColor =
+                                                '#1e3a8a';
+                                            e.currentTarget.style.borderColor =
+                                                '#3b82f6';
+                                        }}
+                                        title="Click to stop comparing Swing 1"
+                                    >
+                                        <div
+                                            style={{
+                                                width: '6px',
+                                                height: '6px',
+                                                borderRadius: '50%',
+                                                backgroundColor: '#60a5fa',
+                                                animation:
+                                                    'pulse 1.5s ease-in-out infinite',
+                                            }}
+                                        />
+                                        <span
+                                            style={{
+                                                fontSize: '9px',
+                                                fontWeight: '600',
+                                                color: '#93c5fd',
+                                                textTransform: 'uppercase',
+                                                letterSpacing: '0.5px',
+                                            }}
+                                        >
+                                            Comparing
+                                        </span>
+                                    </div>
+                                )}
+                                {/* TP1 Hit Checkbox */}
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        width: '18px',
+                                        height: '18px',
+                                        borderRadius: '4px',
+                                        border: order.is_tp1_hit
+                                            ? '2px solid #10b981'
+                                            : '2px solid #1e293b',
+                                        backgroundColor: order.is_tp1_hit
+                                            ? '#10b981'
+                                            : 'transparent',
+                                        cursor: 'default',
+                                    }}
+                                    title={
+                                        order.is_tp1_hit
+                                            ? 'TP1 Hit'
+                                            : 'TP1 Not Hit'
+                                    }
+                                >
+                                    {order.is_tp1_hit && (
+                                        <svg
+                                            width="12"
+                                            height="12"
+                                            viewBox="0 0 12 12"
+                                            fill="none"
+                                            xmlns="http://www.w3.org/2000/svg"
+                                        >
+                                            <path
+                                                d="M10 3L4.5 8.5L2 6"
+                                                stroke="#ffffff"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                            />
+                                        </svg>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Swing 2 */}
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '12px',
+                                    padding: '8px 12px',
+                                    backgroundColor: '#0a0e27',
+                                    borderRadius: '6px',
+                                    border: '1px solid #1e293b',
+                                }}
+                            >
+                                <span
+                                    style={{
+                                        fontSize: '11px',
+                                        fontWeight: '600',
+                                        color: '#64748b',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.5px',
+                                        minWidth: '40px',
+                                    }}
+                                >
+                                    Swing 2:
+                                </span>
+                                <span
+                                    style={{
+                                        fontSize: '14px',
+                                        fontWeight: '600',
+                                        color:
+                                            order.is_s2 &&
+                                            order.s2_sp_data !== null &&
+                                            order.s2_sp_data !== undefined
+                                                ? '#3b82f6'
+                                                : '#64748b',
+                                        fontFamily:
+                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
+                                        flex: 1,
+                                    }}
+                                >
+                                    {order.is_s2 &&
+                                    order.s2_sp_data !== null &&
+                                    order.s2_sp_data !== undefined
+                                        ? formatCurrency(
+                                              Number(order.s2_sp_data),
+                                          )
+                                        : '—'}
+                                </span>
+                                {/* Comparing Indicator for Swing 2 */}
+                                {order.isComparingS2 && (
+                                    <div
+                                        onClick={() =>
+                                            handleStopComparingClick('s2')
+                                        }
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            padding: '4px 8px',
+                                            backgroundColor: '#1e3a8a',
+                                            borderRadius: '4px',
+                                            border: '1px solid #3b82f6',
+                                            animation:
+                                                'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s ease',
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            e.currentTarget.style.backgroundColor =
+                                                '#1e40af';
+                                            e.currentTarget.style.borderColor =
+                                                '#60a5fa';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                            e.currentTarget.style.backgroundColor =
+                                                '#1e3a8a';
+                                            e.currentTarget.style.borderColor =
+                                                '#3b82f6';
+                                        }}
+                                        title="Click to stop comparing Swing 2"
+                                    >
+                                        <div
+                                            style={{
+                                                width: '6px',
+                                                height: '6px',
+                                                borderRadius: '50%',
+                                                backgroundColor: '#60a5fa',
+                                                animation:
+                                                    'pulse 1.5s ease-in-out infinite',
+                                            }}
+                                        />
+                                        <span
+                                            style={{
+                                                fontSize: '9px',
+                                                fontWeight: '600',
+                                                color: '#93c5fd',
+                                                textTransform: 'uppercase',
+                                                letterSpacing: '0.5px',
+                                            }}
+                                        >
+                                            Comparing
+                                        </span>
+                                    </div>
+                                )}
+                                {/* TP2 Hit Checkbox */}
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        width: '18px',
+                                        height: '18px',
+                                        borderRadius: '4px',
+                                        border: order.is_tp2_hit
+                                            ? '2px solid #3b82f6'
+                                            : '2px solid #1e293b',
+                                        backgroundColor: order.is_tp2_hit
+                                            ? '#3b82f6'
+                                            : 'transparent',
+                                        cursor: 'default',
+                                    }}
+                                    title={
+                                        order.is_tp2_hit
+                                            ? 'TP2 Hit'
+                                            : 'TP2 Not Hit'
+                                    }
+                                >
+                                    {order.is_tp2_hit && (
+                                        <svg
+                                            width="12"
+                                            height="12"
+                                            viewBox="0 0 12 12"
+                                            fill="none"
+                                            xmlns="http://www.w3.org/2000/svg"
+                                        >
+                                            <path
+                                                d="M10 3L4.5 8.5L2 6"
+                                                stroke="#ffffff"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                            />
+                                        </svg>
+                                    )}
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    {/* Swing Values and Update Button Row */}
+                    {/* Update Button Row */}
                     <div
                         style={{
                             display: 'flex',
-                            justifyContent: 'space-between',
+                            justifyContent: 'flex-end',
                             alignItems: 'center',
                             marginTop: '16px',
                             paddingTop: '16px',
                             borderTop: '1px solid #1e293b',
                         }}
                     >
-                        {/* Swing Values Display - Left Side */}
-                        <div
+                        <button
+                            className="update-button"
+                            onClick={handleUpdateClick}
                             style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '8px',
-                                flex: 1,
+                                padding: '8px 16px',
+                                fontSize: '14px',
+                                fontWeight: '600',
                             }}
                         >
-                            <div
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '12px',
-                                    flexWrap: 'wrap',
-                                }}
-                            >
-                                {/* Swing 1 with TP1 Hit Status */}
-                                {order.s1_sp_data !== null &&
-                                    order.s1_sp_data !== undefined && (
-                                        <div
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '8px',
-                                            }}
-                                        >
-                                            <div
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '6px',
-                                                    padding: '6px 12px',
-                                                    backgroundColor: '#0a0e27',
-                                                    borderRadius: '6px',
-                                                    border: '1px solid #1e293b',
-                                                }}
-                                            >
-                                                <span
-                                                    style={{
-                                                        fontSize: '10px',
-                                                        fontWeight: '600',
-                                                        color: '#64748b',
-                                                        textTransform:
-                                                            'uppercase',
-                                                        letterSpacing: '0.5px',
-                                                    }}
-                                                >
-                                                    S1:
-                                                </span>
-                                                <span
-                                                    style={{
-                                                        fontSize: '14px',
-                                                        fontWeight: '600',
-                                                        color: '#10b981',
-                                                        fontFamily:
-                                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                                                    }}
-                                                >
-                                                    {formatCurrency(
-                                                        Number(
-                                                            order.s1_sp_data,
-                                                        ),
-                                                    )}
-                                                </span>
-                                            </div>
-                                            {/* Comparing Indicator for Swing 1 */}
-                                            {order.isComparingS1 && (
-                                                <div
-                                                    onClick={() =>
-                                                        handleStopComparingClick(
-                                                            's1',
-                                                        )
-                                                    }
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '4px',
-                                                        padding: '4px 8px',
-                                                        backgroundColor:
-                                                            '#1e3a8a',
-                                                        borderRadius: '4px',
-                                                        border: '1px solid #3b82f6',
-                                                        animation:
-                                                            'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-                                                        cursor: 'pointer',
-                                                        transition:
-                                                            'all 0.2s ease',
-                                                    }}
-                                                    onMouseEnter={(e) => {
-                                                        e.currentTarget.style.backgroundColor =
-                                                            '#1e40af';
-                                                        e.currentTarget.style.borderColor =
-                                                            '#60a5fa';
-                                                    }}
-                                                    onMouseLeave={(e) => {
-                                                        e.currentTarget.style.backgroundColor =
-                                                            '#1e3a8a';
-                                                        e.currentTarget.style.borderColor =
-                                                            '#3b82f6';
-                                                    }}
-                                                    title="Click to stop comparing Swing 1"
-                                                >
-                                                    <div
-                                                        style={{
-                                                            width: '6px',
-                                                            height: '6px',
-                                                            borderRadius: '50%',
-                                                            backgroundColor:
-                                                                '#60a5fa',
-                                                            animation:
-                                                                'pulse 1.5s ease-in-out infinite',
-                                                        }}
-                                                    />
-                                                    <span
-                                                        style={{
-                                                            fontSize: '9px',
-                                                            fontWeight: '600',
-                                                            color: '#93c5fd',
-                                                            textTransform:
-                                                                'uppercase',
-                                                            letterSpacing:
-                                                                '0.5px',
-                                                        }}
-                                                    >
-                                                        Comparing
-                                                    </span>
-                                                </div>
-                                            )}
-                                            {/* TP1 Hit Checkbox */}
-                                            <div
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    width: '18px',
-                                                    height: '18px',
-                                                    borderRadius: '4px',
-                                                    border: order.is_tp1_hit
-                                                        ? '2px solid #10b981'
-                                                        : '2px solid #1e293b',
-                                                    backgroundColor:
-                                                        order.is_tp1_hit
-                                                            ? '#10b981'
-                                                            : 'transparent',
-                                                    cursor: 'default',
-                                                }}
-                                                title={
-                                                    order.is_tp1_hit
-                                                        ? 'TP1 Hit'
-                                                        : 'TP1 Not Hit'
-                                                }
-                                            >
-                                                {order.is_tp1_hit && (
-                                                    <svg
-                                                        width="12"
-                                                        height="12"
-                                                        viewBox="0 0 12 12"
-                                                        fill="none"
-                                                        xmlns="http://www.w3.org/2000/svg"
-                                                    >
-                                                        <path
-                                                            d="M10 3L4.5 8.5L2 6"
-                                                            stroke="#ffffff"
-                                                            strokeWidth="2"
-                                                            strokeLinecap="round"
-                                                            strokeLinejoin="round"
-                                                        />
-                                                    </svg>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                {/* Swing 2 with TP2 Hit Status */}
-                                {order.is_s2 &&
-                                    order.s2_sp_data !== null &&
-                                    order.s2_sp_data !== undefined && (
-                                        <div
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '8px',
-                                            }}
-                                        >
-                                            <div
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '6px',
-                                                    padding: '6px 12px',
-                                                    backgroundColor: '#0a0e27',
-                                                    borderRadius: '6px',
-                                                    border: '1px solid #1e293b',
-                                                }}
-                                            >
-                                                <span
-                                                    style={{
-                                                        fontSize: '10px',
-                                                        fontWeight: '600',
-                                                        color: '#64748b',
-                                                        textTransform:
-                                                            'uppercase',
-                                                        letterSpacing: '0.5px',
-                                                    }}
-                                                >
-                                                    S2:
-                                                </span>
-                                                <span
-                                                    style={{
-                                                        fontSize: '14px',
-                                                        fontWeight: '600',
-                                                        color: '#3b82f6',
-                                                        fontFamily:
-                                                            '"SF Mono", "Monaco", "Inconsolata", "Roboto Mono", monospace',
-                                                    }}
-                                                >
-                                                    {formatCurrency(
-                                                        Number(
-                                                            order.s2_sp_data,
-                                                        ),
-                                                    )}
-                                                </span>
-                                            </div>
-                                            {/* Comparing Indicator for Swing 2 */}
-                                            {order.isComparingS2 && (
-                                                <div
-                                                    onClick={() =>
-                                                        handleStopComparingClick(
-                                                            's2',
-                                                        )
-                                                    }
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '4px',
-                                                        padding: '4px 8px',
-                                                        backgroundColor:
-                                                            '#1e3a8a',
-                                                        borderRadius: '4px',
-                                                        border: '1px solid #3b82f6',
-                                                        animation:
-                                                            'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-                                                        cursor: 'pointer',
-                                                        transition:
-                                                            'all 0.2s ease',
-                                                    }}
-                                                    onMouseEnter={(e) => {
-                                                        e.currentTarget.style.backgroundColor =
-                                                            '#1e40af';
-                                                        e.currentTarget.style.borderColor =
-                                                            '#60a5fa';
-                                                    }}
-                                                    onMouseLeave={(e) => {
-                                                        e.currentTarget.style.backgroundColor =
-                                                            '#1e3a8a';
-                                                        e.currentTarget.style.borderColor =
-                                                            '#3b82f6';
-                                                    }}
-                                                    title="Click to stop comparing Swing 2"
-                                                >
-                                                    <div
-                                                        style={{
-                                                            width: '6px',
-                                                            height: '6px',
-                                                            borderRadius: '50%',
-                                                            backgroundColor:
-                                                                '#60a5fa',
-                                                            animation:
-                                                                'pulse 1.5s ease-in-out infinite',
-                                                        }}
-                                                    />
-                                                    <span
-                                                        style={{
-                                                            fontSize: '9px',
-                                                            fontWeight: '600',
-                                                            color: '#93c5fd',
-                                                            textTransform:
-                                                                'uppercase',
-                                                            letterSpacing:
-                                                                '0.5px',
-                                                        }}
-                                                    >
-                                                        Comparing
-                                                    </span>
-                                                </div>
-                                            )}
-                                            {/* TP2 Hit Checkbox */}
-                                            <div
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    width: '18px',
-                                                    height: '18px',
-                                                    borderRadius: '4px',
-                                                    border: order.is_tp2_hit
-                                                        ? '2px solid #3b82f6'
-                                                        : '2px solid #1e293b',
-                                                    backgroundColor:
-                                                        order.is_tp2_hit
-                                                            ? '#3b82f6'
-                                                            : 'transparent',
-                                                    cursor: 'default',
-                                                }}
-                                                title={
-                                                    order.is_tp2_hit
-                                                        ? 'TP2 Hit'
-                                                        : 'TP2 Not Hit'
-                                                }
-                                            >
-                                                {order.is_tp2_hit && (
-                                                    <svg
-                                                        width="12"
-                                                        height="12"
-                                                        viewBox="0 0 12 12"
-                                                        fill="none"
-                                                        xmlns="http://www.w3.org/2000/svg"
-                                                    >
-                                                        <path
-                                                            d="M10 3L4.5 8.5L2 6"
-                                                            stroke="#ffffff"
-                                                            strokeWidth="2"
-                                                            strokeLinecap="round"
-                                                            strokeLinejoin="round"
-                                                        />
-                                                    </svg>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                {/* No Swing Values Message */}
-                                {(order.s1_sp_data === null ||
-                                    order.s1_sp_data === undefined) &&
-                                    (!order.is_s2 ||
-                                        order.s2_sp_data === null ||
-                                        order.s2_sp_data === undefined) && (
-                                        <span
-                                            style={{
-                                                fontSize: '12px',
-                                                color: '#64748b',
-                                                fontStyle: 'italic',
-                                            }}
-                                        >
-                                            No swing values set
-                                        </span>
-                                    )}
-                            </div>
-                        </div>
-
-                        {/* Update Button - Right Side */}
-                        <div
-                            style={{
-                                marginLeft: '16px',
-                            }}
-                        >
-                            <button
-                                className="update-button"
-                                onClick={handleUpdateClick}
-                                style={{
-                                    padding: '8px 16px',
-                                    fontSize: '14px',
-                                    fontWeight: '600',
-                                }}
-                            >
-                                Update
-                            </button>
-                        </div>
+                            Update
+                        </button>
                     </div>
                 </div>
             </div>

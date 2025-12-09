@@ -369,6 +369,76 @@ header {
     background: rgba(0, 0, 0, 0.1);
 }
 
+/* Notification tooltip styles */
+.notification-item.notification-with-tooltip .notification-message {
+    position: relative;
+    cursor: help;
+}
+
+.notification-item.notification-with-tooltip .notification-message::before {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    padding: 0.75rem 1rem;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    max-width: 500px;
+    min-width: 250px;
+    max-height: 400px;
+    overflow-y: auto;
+    box-shadow: var(--shadow-lg);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        opacity var(--transition-base),
+        transform var(--transition-base),
+        visibility var(--transition-base);
+    visibility: hidden;
+    z-index: 1000;
+    text-align: left;
+    word-break: break-word;
+}
+
+.notification-item.notification-with-tooltip .notification-message::after {
+    content: '';
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: var(--border-color);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        opacity var(--transition-base),
+        transform var(--transition-base),
+        visibility var(--transition-base);
+    visibility: hidden;
+    z-index: 1001;
+}
+
+.notification-item.notification-with-tooltip
+    .notification-message:hover::before,
+.notification-item.notification-with-tooltip
+    .notification-message:hover::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) translateY(-4px);
+}
+
+.notification-item.notification-with-tooltip
+    .notification-message:hover::after {
+    transform: translateX(-50%);
+}
+
 .notification-close:active {
     transform: scale(0.95);
 }
@@ -1138,7 +1208,6 @@ header::before {
     padding: 24px;
     box-shadow: var(--shadow-lg);
     border: 1px solid var(--border-color);
-    transition: all var(--transition-base);
     position: relative;
     overflow: hidden;
     animation: fadeIn 0.4s ease-out;
@@ -1153,19 +1222,9 @@ header::before {
     height: 3px;
     background: var(--gradient-primary);
     opacity: 0;
-    transition: opacity var(--transition-base);
 }
 
-.card:hover {
-    transform: translateY(-6px);
-    box-shadow: var(--shadow-xl), var(--shadow-glow);
-    border-color: var(--primary-color);
-    background: var(--bg-card-hover);
-}
-
-.card:hover::before {
-    opacity: 1;
-}
+/* Card hover effects removed */
 
 .card-header {
     display: flex;
@@ -1215,6 +1274,10 @@ header::before {
 
 .changelog-card::before {
     background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%);
+}
+
+.changelog-card .card-header {
+    border-bottom: none;
 }
 
 .portfolio-card {
@@ -2044,9 +2107,11 @@ header::before {
     gap: 16px;
     position: relative;
     padding-top: 20px;
+    overflow: visible;
 }
 
-.changelog-item:first-child {
+.changelog-item:first-child,
+.changelog-item:last-child {
     padding-top: 0;
 }
 
@@ -2087,6 +2152,8 @@ header::before {
     flex-direction: column;
     gap: 4px;
     padding-top: 2px;
+    position: relative;
+    overflow: visible;
 }
 
 .changelog-time {
@@ -2131,10 +2198,66 @@ header::before {
     color: var(--text-secondary);
     line-height: 1.5;
     transition: color var(--transition-fast);
+    position: relative;
 }
 
 .changelog-item:hover .changelog-message {
     color: var(--text-primary);
+}
+
+/* Tooltip for changelog message - only show cursor when tooltip exists */
+.changelog-message[data-tooltip]:not([data-tooltip='']) {
+    cursor: help;
+}
+
+/* Tooltip for changelog message */
+.changelog-message[data-tooltip]:not([data-tooltip='']):hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 14px;
+    background: rgba(0, 0, 0, 0.95);
+    color: #ffffff;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    border-radius: 8px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    max-width: 350px;
+    min-width: 200px;
+    box-shadow:
+        0 4px 16px rgba(0, 0, 0, 0.4),
+        0 0 0 1px rgba(255, 255, 255, 0.1);
+    z-index: 10000;
+    pointer-events: none;
+    animation: tooltipFadeIn 0.2s ease-out;
+    backdrop-filter: blur(10px);
+}
+
+.changelog-message[data-tooltip]:not([data-tooltip='']):hover::before {
+    content: '';
+    position: absolute;
+    bottom: calc(100% + 2px);
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: rgba(0, 0, 0, 0.95);
+    z-index: 10001;
+    pointer-events: none;
+    animation: tooltipFadeIn 0.2s ease-out;
+}
+
+@keyframes tooltipFadeIn {
+    from {
+        opacity: 0;
+        transform: translateX(-50%) translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+    }
 }
 
 /* Placeholder styles for empty slots */
@@ -2175,6 +2298,37 @@ header::before {
 .changelog-error p,
 .changelog-empty p {
     margin: 0;
+}
+
+.changelog-view-all {
+    margin-top: 16px;
+    padding-top: 16px;
+    padding-left: 36px;
+    text-align: left;
+}
+
+.changelog-view-all-link {
+    background: none;
+    border: none;
+    color: var(--text-tertiary);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color var(--transition-fast);
+    padding: 0;
+    text-decoration: none;
+    outline: none;
+}
+
+.changelog-view-all-link:focus,
+.changelog-view-all-link:active {
+    outline: none;
+    border: none;
+    box-shadow: none;
+}
+
+.changelog-view-all-link:hover {
+    color: var(--text-secondary);
 }
 
 @keyframes timePulse {

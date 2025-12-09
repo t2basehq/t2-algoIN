@@ -13,6 +13,8 @@ export interface Notification {
   metadata?: Record<string, any>;
   created_at?: string;
   updated_at?: string;
+  response?: string;
+  message_response?: string;
 }
 
 interface UseNotificationsReturn {
@@ -58,7 +60,11 @@ export function useNotifications(): UseNotificationsReturn {
       const result = await response.json();
       
       if (result.success && Array.isArray(result.data)) {
-        setNotifications(result.data);
+        // Preserve all fields from the API response, including any response message fields
+        setNotifications(result.data.map((n: any) => ({
+          ...n, // Preserve all fields from the API response
+          metadata: n.metadata || {},
+        })));
       } else {
         setNotifications([]);
       }

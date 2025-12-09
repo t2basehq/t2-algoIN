@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { useNotifications, Notification } from '../hooks/useNotifications';
 
 interface ChangelogCardProps {
@@ -16,6 +17,7 @@ const LOADING_PLACEHOLDER_ITEMS = Array.from({ length: 5 }, (_, i) => ({
 export default function ChangelogCard({}: ChangelogCardProps) {
     const { notifications, isLoading, error } = useNotifications();
     const [isMounted, setIsMounted] = useState(false);
+    const router = useRouter();
 
     useEffect(() => {
         setIsMounted(true);
@@ -118,6 +120,96 @@ export default function ChangelogCard({}: ChangelogCardProps) {
         return item.isLatest === true;
     };
 
+    // Extract response message from notification main object fields (not metadata)
+    const getResponseMessage = (item: any): string | null => {
+        if (!item || item.isPlaceholder) return null;
+
+        const notif = item as any;
+
+        // Debug: Log the notification object to see what fields are available
+        console.log('[ChangelogCard] Notification object:', notif);
+        console.log('[ChangelogCard] Notification keys:', Object.keys(notif));
+
+        // Check main object fields first (not metadata)
+        // Common field names for response message in the main notification object
+        if (
+            notif.message_response &&
+            typeof notif.message_response === 'string'
+        ) {
+            console.log(
+                '[ChangelogCard] Found message_response:',
+                notif.message_response,
+            );
+            return notif.message_response;
+        }
+        if (
+            notif.response_message &&
+            typeof notif.response_message === 'string'
+        ) {
+            console.log(
+                '[ChangelogCard] Found response_message:',
+                notif.response_message,
+            );
+            return notif.response_message;
+        }
+        if (notif.response && typeof notif.response === 'string') {
+            console.log('[ChangelogCard] Found response:', notif.response);
+            return notif.response;
+        }
+        if (notif.api_response && typeof notif.api_response === 'string') {
+            console.log(
+                '[ChangelogCard] Found api_response:',
+                notif.api_response,
+            );
+            return notif.api_response;
+        }
+        if (
+            notif.responseMessage &&
+            typeof notif.responseMessage === 'string'
+        ) {
+            console.log(
+                '[ChangelogCard] Found responseMessage:',
+                notif.responseMessage,
+            );
+            return notif.responseMessage;
+        }
+
+        // Check if response is an object and try to stringify it
+        if (notif.response && typeof notif.response === 'object') {
+            const responseStr = JSON.stringify(notif.response, null, 2);
+            console.log(
+                '[ChangelogCard] Found response (object):',
+                responseStr,
+            );
+            return responseStr;
+        }
+
+        // Only check metadata as a last resort fallback
+        if (
+            notif.metadata?.message_response &&
+            typeof notif.metadata.message_response === 'string'
+        ) {
+            console.log(
+                '[ChangelogCard] Found metadata.message_response:',
+                notif.metadata.message_response,
+            );
+            return notif.metadata.message_response;
+        }
+        if (
+            notif.metadata?.response &&
+            typeof notif.metadata.response === 'string'
+        ) {
+            console.log(
+                '[ChangelogCard] Found metadata.response:',
+                notif.metadata.response,
+            );
+            return notif.metadata.response;
+        }
+
+        console.log('[ChangelogCard] No response message found');
+        return null;
+    };
+
     return (
         <div className="card changelog-card">
             <div className="card-header">
@@ -148,46 +240,68 @@ export default function ChangelogCard({}: ChangelogCardProps) {
                         <p>Unable to load notifications</p>
                     </div>
                 ) : (
-                    <div className="changelog-list">
-                        {displayItems.map((item, index) => (
-                            <div
-                                key={item.id}
-                                className={`changelog-item ${item.isPlaceholder ? 'changelog-item-placeholder' : ''}`}
+                    <>
+                        <div className="changelog-list">
+                            {displayItems.map((item, index) => (
+                                <div
+                                    key={item.id}
+                                    className={`changelog-item ${item.isPlaceholder ? 'changelog-item-placeholder' : ''}`}
+                                >
+                                    <div className="changelog-timeline">
+                                        {index > 0 && (
+                                            <div className="changelog-timeline-line"></div>
+                                        )}
+                                    </div>
+                                    <div className="changelog-content">
+                                        {item.isPlaceholder ? (
+                                            <>
+                                                <div className="changelog-time-placeholder"></div>
+                                                <div className="changelog-message-placeholder"></div>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <div className="changelog-time">
+                                                    {item.created_at
+                                                        ? formatTimeAgo(
+                                                              item.created_at,
+                                                          )
+                                                        : ''}
+                                                    {shouldShowNewBadge(
+                                                        item,
+                                                    ) && (
+                                                        <span className="changelog-new-badge">
+                                                            New
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div
+                                                    className="changelog-message"
+                                                    {...(getResponseMessage(
+                                                        item,
+                                                    ) && {
+                                                        'data-tooltip':
+                                                            getResponseMessage(
+                                                                item,
+                                                            ),
+                                                    })}
+                                                >
+                                                    {item.title || item.message}
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                        <div className="changelog-view-all">
+                            <button
+                                className="changelog-view-all-link"
+                                onClick={() => router.push('/notifications')}
                             >
-                                <div className="changelog-timeline">
-                                    {index > 0 && (
-                                        <div className="changelog-timeline-line"></div>
-                                    )}
-                                </div>
-                                <div className="changelog-content">
-                                    {item.isPlaceholder ? (
-                                        <>
-                                            <div className="changelog-time-placeholder"></div>
-                                            <div className="changelog-message-placeholder"></div>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <div className="changelog-time">
-                                                {item.created_at
-                                                    ? formatTimeAgo(
-                                                          item.created_at,
-                                                      )
-                                                    : ''}
-                                                {shouldShowNewBadge(item) && (
-                                                    <span className="changelog-new-badge">
-                                                        New
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="changelog-message">
-                                                {item.title || item.message}
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                                View Notifications →
+                            </button>
+                        </div>
+                    </>
                 )}
             </div>
         </div>

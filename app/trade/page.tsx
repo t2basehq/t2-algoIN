@@ -16,7 +16,6 @@ import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
 import PageLayout from '../components/PageLayout';
 import PositionCard from '../components/PositionCard';
-import ActivityCard from '../components/ActivityCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ConnectionBanner from '../components/ConnectionBanner';
 
@@ -95,7 +94,7 @@ export default function TradePage() {
     const [syncError, setSyncError] = useState<string | null>(null);
     const { session } = useAuth();
 
-    const { connectionStatus, activities } = useMarketData();
+    const { connectionStatus } = useMarketData();
 
     const {
         ordersData,
@@ -253,7 +252,6 @@ export default function TradePage() {
                                         </div>
                                     </div>
                                 </div>
-                                <ActivityCard activities={[]} />
                             </div>
                         </main>
                     </div>
@@ -444,9 +442,6 @@ export default function TradePage() {
                                     </div>
                                 )}
                             </div>
-
-                            {/* Live Activity Log Section */}
-                            <ActivityCard activities={activities} />
                         </div>
                     </main>
                 </div>

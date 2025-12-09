@@ -204,8 +204,8 @@ export class WorkerStatusDto {
   @ApiProperty({ example: 1000, nullable: true })
   lastCycleMs: number | null;
 
-  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down'] })
-  status: 'operational' | 'degraded' | 'down';
+  @ApiProperty({ example: 'operational', enum: ['operational', 'degraded', 'down', 'idle'] })
+  status: 'operational' | 'degraded' | 'down' | 'idle';
 }
 
 export class WorkersStatusResponseDto {

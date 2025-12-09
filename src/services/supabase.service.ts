@@ -1161,6 +1161,58 @@ export class SupabaseService implements OnModuleInit {
     }
 
     /**
+     * Check if a token expired notification already exists for a user
+     * Returns true if a similar notification exists within the last 24 hours
+     */
+    async hasTokenExpiredNotification(
+        userId: string,
+        message: string,
+    ): Promise<boolean> {
+        if (!this.isDatabaseConnected()) {
+            return false;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            // Check for notifications with the same message and type='error' within last 24 hours
+            const twentyFourHoursAgo = new Date();
+            twentyFourHoursAgo.setHours(twentyFourHoursAgo.getHours() - 24);
+
+            const { data, error } = await clientToUse
+                .from('notifications')
+                .select('id')
+                .eq('user_id', userId)
+                .eq('message', message)
+                .eq('type', 'error')
+                .gte('created_at', twentyFourHoursAgo.toISOString())
+                .limit(1);
+
+            if (error) {
+                this.logger.debug(
+                    `Error checking for existing token expired notification: ${error.message}`,
+                );
+                return false;
+            }
+
+            const exists = data && data.length > 0;
+            if (exists) {
+                this.logger.debug(
+                    `Token expired notification already exists for user ${userId} (within last 24 hours)`,
+                );
+            }
+
+            return exists;
+        } catch (error) {
+            this.logger.debug(
+                'Error checking for existing token expired notification:',
+                error,
+            );
+            return false;
+        }
+    }
+
+    /**
      * Get notifications for a user
      * Uses service role client to bypass RLS, but still filters by user_id for security
      */
