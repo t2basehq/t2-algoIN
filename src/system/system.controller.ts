@@ -161,6 +161,8 @@ export class SystemController {
      * Kill all WebSocket and API connections
      */
     @Post('kill')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
     @ApiOperation({
         summary: 'Kill all connections',
         description:
@@ -183,46 +185,10 @@ export class SystemController {
             },
         },
     })
-    async killConnections(@Req() request: Request) {
+    async killConnections(@CurrentUserId() userId: string) {
         try {
             // Disconnect DhanHQ WebSocket
             await this.dhanWebSocketService.disconnect();
-
-            // Extract userId from request if token is provided (optional authentication)
-            let userId: string | undefined =
-                (request as any).userId || (request as any).user?.id;
-
-            // If not set by guard, try to extract from authorization header
-            if (!userId) {
-                const authHeader = request.headers.authorization;
-                if (authHeader) {
-                    try {
-                        const token = authHeader.replace('Bearer ', '').trim();
-                        const client = this.supabaseService.getClient();
-                        if (token && client) {
-                            const {
-                                data: { user },
-                                error,
-                            } = await client.auth.getUser(token);
-                            if (!error && user) {
-                                userId = user.id;
-                                this.logger.debug(
-                                    `Extracted userId from token: ${userId}`,
-                                );
-                            } else if (error) {
-                                this.logger.debug(
-                                    `Token verification failed: ${error.message}`,
-                                );
-                            }
-                        }
-                    } catch (error: any) {
-                        // Silent fail - token extraction is optional
-                        this.logger.debug(
-                            `Could not extract userId from token: ${error.message}`,
-                        );
-                    }
-                }
-            }
 
             // Send Telegram notification when system disconnects (if authenticated)
             if (userId) {
@@ -230,6 +196,7 @@ export class SystemController {
                     await this.telegramNotificationService.sendSystemDisconnectedNotification(
                         userId,
                     );
+
                     this.logger.log(
                         `Telegram notification sent for system disconnection to user ${userId}`,
                     );

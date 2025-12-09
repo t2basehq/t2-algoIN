@@ -63,11 +63,18 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
         setIsProcessing(true);
         try {
             // Call backend API to kill all connections
+            const headers: HeadersInit = {
+                'Content-Type': 'application/json',
+            };
+
+            // Add authentication token if available
+            if (session?.access_token) {
+                headers['Authorization'] = `Bearer ${session.access_token}`;
+            }
+
             const response = await fetch('/api/v1/system/kill', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers,
             });
 
             if (!response.ok) {

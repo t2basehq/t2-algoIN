@@ -155,7 +155,9 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
     invalidateCredentialsCache(userId: string): void {
         if (this.credentialCache.has(userId)) {
             this.credentialCache.delete(userId);
-            this.logger.debug(`Invalidated credential cache for user: ${userId}`);
+            this.logger.debug(
+                `Invalidated credential cache for user: ${userId}`,
+            );
         }
     }
 
@@ -196,7 +198,6 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         return isAfterOpen && isBeforeClose;
     }
 
-
     /**
      * Get cached credentials for a user
      * Fetches from database only if not cached or cache expired
@@ -220,7 +221,11 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         try {
             const profile = await this.supabaseService.getProfile(userId);
 
-            if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
+            if (
+                !profile ||
+                !profile.dhan_access_token ||
+                !profile.dhan_client_id
+            ) {
                 // No credentials available - clear cache if exists
                 if (cached) {
                     this.credentialCache.delete(userId);
@@ -289,7 +294,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
      */
     private async pollOrders(): Promise<void> {
         const cycleStartTime = Date.now();
-        
+
         if (this.activeUserIds.size === 0) {
             // Still send heartbeat even if no active users
             if (this.healthService) {
@@ -300,15 +305,14 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
 
         // Check if market is open
         const isMarketOpen = this.isMarketOpen();
-        
+
         // If market is closed, skip polling entirely
         if (!isMarketOpen) {
             // Log only once per minute to avoid log spam
             const now = Date.now();
-            if (now - this.lastSkipLogTime > 60000) { // Log once per minute
-                this.logger.debug(
-                    'Market is closed - skipping polling',
-                );
+            if (now - this.lastSkipLogTime > 60000) {
+                // Log once per minute
+                this.logger.debug('Market is closed - skipping polling');
                 this.lastSkipLogTime = now;
             }
             return;
@@ -433,8 +437,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                         'UNKNOWN',
                     orderType: order.orderType || order.order_type,
                     exchangeOrderId:
-                        order.exchangeOrderId ||
-                        order.exchange_order_id,
+                        order.exchangeOrderId || order.exchange_order_id,
                     exchangeSegment:
                         order.exchangeSegment || order.exchange_segment,
                     productType: order.productType || order.product_type,
@@ -459,7 +462,9 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                         order.tradingsymbol ||
                         order.symbol,
                     transactionType:
-                        order.transactionType || order.transaction_type || 'BUY',
+                        order.transactionType ||
+                        order.transaction_type ||
+                        'BUY',
                     quantity: order.quantity || 0,
                     disclosedQuantity:
                         order.disclosedQuantity || order.disclosed_quantity,
@@ -469,9 +474,12 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                     variety: order.variety,
                     exchange: order.exchange,
                     orderDateTime: order.orderDateTime || order.order_date_time,
-                    orderEntryTime: order.orderEntryTime || order.order_entry_time,
-                    orderModifyTime: order.orderModifyTime || order.order_modify_time,
-                    orderCancelTime: order.orderCancelTime || order.order_cancel_time,
+                    orderEntryTime:
+                        order.orderEntryTime || order.order_entry_time,
+                    orderModifyTime:
+                        order.orderModifyTime || order.order_modify_time,
+                    orderCancelTime:
+                        order.orderCancelTime || order.order_cancel_time,
                     filledQuantity:
                         order.filledQuantity ||
                         order.filled_quantity ||
@@ -567,7 +575,8 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                 } else {
                     // Check for changes
                     const statusChanged =
-                        lastSnapshot.orderStatus !== currentSnapshot.orderStatus;
+                        lastSnapshot.orderStatus !==
+                        currentSnapshot.orderStatus;
                     const filledChanged =
                         lastSnapshot.filledQuantity !==
                         currentSnapshot.filledQuantity;
@@ -578,7 +587,12 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                         lastSnapshot.averagePrice !==
                         currentSnapshot.averagePrice;
 
-                    if (statusChanged || filledChanged || cancelledChanged || priceChanged) {
+                    if (
+                        statusChanged ||
+                        filledChanged ||
+                        cancelledChanged ||
+                        priceChanged
+                    ) {
                         // Determine change type
                         let changeType: OrderChange['type'] = 'updated';
 
@@ -596,9 +610,15 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                             } else {
                                 changeType = 'status_change';
                             }
-                        } else if (filledChanged && currentSnapshot.filledQuantity > 0) {
+                        } else if (
+                            filledChanged &&
+                            currentSnapshot.filledQuantity > 0
+                        ) {
                             changeType = 'filled';
-                        } else if (cancelledChanged && currentSnapshot.cancelledQuantity > 0) {
+                        } else if (
+                            cancelledChanged &&
+                            currentSnapshot.cancelledQuantity > 0
+                        ) {
                             changeType = 'cancelled';
                         }
 
@@ -708,6 +728,96 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                     // Silent error handling - don't fail order processing if Telegram fails
                     this.logger.debug(
                         `Failed to send Telegram notification for order ${change.orderId}: ${telegramError.message}`,
+                    );
+                }
+
+                // Save notification to notifications table after sending Telegram notification
+                try {
+                    const tradingSymbol =
+                        change.current.tradingSymbol ||
+                        change.current.trading_symbol ||
+                        change.current.symbol ||
+                        'N/A';
+
+                    let notificationTitle = '';
+                    let notificationMessage = '';
+                    let notificationType:
+                        | 'info'
+                        | 'success'
+                        | 'warning'
+                        | 'error' = 'info';
+
+                    switch (change.type) {
+                        case 'new':
+                            notificationTitle = 'New Order Created';
+                            notificationMessage = `New order created. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
+                            if (change.current.quantity) {
+                                notificationMessage += `, Quantity: ${change.current.quantity}`;
+                            }
+                            notificationType = 'success';
+                            break;
+
+                        case 'status_change':
+                            notificationTitle = 'Order Status Changed';
+                            notificationMessage = `Order status changed. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
+                            if (change.current.orderStatus) {
+                                notificationMessage += `, Status: ${change.current.orderStatus}`;
+                            }
+                            notificationType = 'info';
+                            break;
+
+                        case 'filled':
+                            notificationTitle = 'Order Filled';
+                            notificationMessage = `Order filled. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
+                            if (change.current.filledQuantity) {
+                                notificationMessage += `, Filled Qty: ${change.current.filledQuantity}`;
+                            }
+                            if (change.current.averagePrice) {
+                                notificationMessage += `, Avg Price: ₹${change.current.averagePrice}`;
+                            }
+                            notificationType = 'success';
+                            break;
+
+                        case 'cancelled':
+                            notificationTitle = 'Order Cancelled';
+                            notificationMessage = `Order cancelled. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
+                            notificationType = 'warning';
+                            break;
+
+                        case 'updated':
+                            notificationTitle = 'Order Updated';
+                            notificationMessage = `Order updated. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
+                            if (change.current.orderStatus) {
+                                notificationMessage += `, Status: ${change.current.orderStatus}`;
+                            }
+                            notificationType = 'info';
+                            break;
+                    }
+
+                    await this.supabaseService.createNotification(userId, {
+                        message: notificationMessage,
+                        type: notificationType,
+                        title: notificationTitle,
+                        metadata: {
+                            source: 'order_event',
+                            action: change.type,
+                            order_id: change.orderId,
+                            trading_symbol: tradingSymbol,
+                            order_status: change.current.orderStatus,
+                            quantity: change.current.quantity,
+                            filled_quantity: change.current.filledQuantity,
+                            average_price: change.current.averagePrice,
+                            timestamp: new Date().toISOString(),
+                        },
+                    });
+
+                    this.logger.debug(
+                        `Notification saved to database for order ${change.orderId} (${change.type})`,
+                    );
+                } catch (notificationError: any) {
+                    // Silent error handling - don't fail order processing if notification save fails
+                    this.logger.debug(
+                        `Failed to save notification to database for order ${change.orderId}: ${notificationError.message}`,
                     );
                 }
             } catch (error: any) {
@@ -822,4 +932,3 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         };
     }
 }
-
