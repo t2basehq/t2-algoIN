@@ -55,6 +55,7 @@ interface PositionCardProps {
     marketData?: MarketData | null;
     isMarketDataConnected?: boolean;
     marketDataMap?: MarketDataMap;
+    isLatest?: boolean;
 }
 
 function getOrderStatusColor(status: string): string {
@@ -97,6 +98,42 @@ function getStatusColorValue(status: string): string {
     return '#06b6d4'; // info-color
 }
 
+function getExchangeSegmentColor(exchangeSegment: string | undefined): string {
+    if (!exchangeSegment) {
+        return '#6b7280'; // gray for unknown
+    }
+
+    const normalized =
+        exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM'
+            ? 'MCX_COM'
+            : exchangeSegment;
+
+    const colorMap: Record<string, string> = {
+        MCX_COM: '#f59e0b', // Orange/Amber for Commodities
+        NSE_FNO: '#3b82f6', // Blue for Futures & Options
+        NSE_EQ: '#10b981', // Green for NSE Equity
+        BSE_EQ: '#8b5cf6', // Purple for BSE Equity
+        IDX_I: '#ef4444', // Red for Index
+        NCDEX: '#ec4899', // Pink for NCDEX
+        BSE_FNO: '#14b8a6', // Teal for BSE FNO
+    };
+
+    return colorMap[normalized] || '#6b7280'; // Default gray for unknown segments
+}
+
+function formatExchangeSegment(exchangeSegment: string | undefined): string {
+    if (!exchangeSegment) {
+        return 'N/A';
+    }
+
+    // Normalize MCX_COMM to MCX_COM
+    if (exchangeSegment === 'MCX_COMM' || exchangeSegment === 'MCX_COM') {
+        return 'MCX_COM';
+    }
+
+    return exchangeSegment;
+}
+
 export default function PositionCard({
     order,
     formatCurrency,
@@ -105,6 +142,7 @@ export default function PositionCard({
     marketData: orderMarketData,
     isMarketDataConnected: isOrderConnected = false,
     marketDataMap = new Map(),
+    isLatest = false,
 }: PositionCardProps) {
     const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
     const [swing1, setSwing1] = useState<string>('');
@@ -138,6 +176,9 @@ export default function PositionCard({
     const price = order.price || 0;
     const orderStatus = order.orderStatus || 'UNKNOWN';
     const statusColorClass = getOrderStatusColor(orderStatus);
+    const isCancelled =
+        orderStatus.toUpperCase().includes('CANCELLED') ||
+        orderStatus.toUpperCase().includes('CANCELED');
 
     // Determine if we have instrument config for this order
     const getInstrumentConfig = () => {
@@ -608,6 +649,7 @@ export default function PositionCard({
     };
 
     const statusColorValue = getStatusColorValue(orderStatus);
+    const showNewTag = isLatest && !isCancelled;
 
     return (
         <>
@@ -615,8 +657,31 @@ export default function PositionCard({
                 className="card position-card"
                 style={{
                     borderLeft: `4px solid ${statusColorValue}80`,
+                    position: 'relative',
                 }}
             >
+                {showNewTag && (
+                    <span
+                        style={{
+                            position: 'absolute',
+                            top: '0',
+                            right: '0',
+                            fontSize: '0.55rem',
+                            fontWeight: '700',
+                            color: '#ffffff',
+                            backgroundColor: '#10b981',
+                            padding: '2px 6px',
+                            borderRadius: '0 8px 0 8px',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.3px',
+                            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.3)',
+                            zIndex: 10,
+                            lineHeight: '1.2',
+                        }}
+                    >
+                        New
+                    </span>
+                )}
                 <div className="card-header">
                     <h3>{tradingSymbol}</h3>
                 </div>
@@ -1088,21 +1153,48 @@ export default function PositionCard({
                     <div
                         style={{
                             display: 'flex',
-                            justifyContent: 'flex-end',
+                            justifyContent: 'space-between',
                             alignItems: 'center',
                             marginTop: '16px',
                             paddingTop: '16px',
                             borderTop: '1px solid #1e293b',
                         }}
                     >
+                        {order.exchangeSegment && (
+                            <span
+                                style={{
+                                    fontSize: '0.75rem',
+                                    fontWeight: '500',
+                                    color: getExchangeSegmentColor(
+                                        order.exchangeSegment,
+                                    ),
+                                    backgroundColor: `${getExchangeSegmentColor(order.exchangeSegment)}15`,
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    border: `1px solid ${getExchangeSegmentColor(order.exchangeSegment)}40`,
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.5px',
+                                }}
+                            >
+                                {formatExchangeSegment(order.exchangeSegment)}
+                            </span>
+                        )}
                         <button
                             className="update-button"
                             onClick={handleUpdateClick}
+                            disabled={isCancelled}
                             style={{
                                 padding: '8px 16px',
                                 fontSize: '14px',
                                 fontWeight: '600',
+                                opacity: isCancelled ? 0.5 : 1,
+                                cursor: isCancelled ? 'not-allowed' : 'pointer',
                             }}
+                            title={
+                                isCancelled
+                                    ? 'Cannot update cancelled order'
+                                    : 'Update order'
+                            }
                         >
                             Update
                         </button>

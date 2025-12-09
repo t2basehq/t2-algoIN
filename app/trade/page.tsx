@@ -435,6 +435,7 @@ export default function TradePage() {
                                                         marketDataMap={
                                                             marketDataMap
                                                         }
+                                                        isLatest={index === 0}
                                                     />
                                                 );
                                             },
