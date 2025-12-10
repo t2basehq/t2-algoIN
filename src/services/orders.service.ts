@@ -66,6 +66,27 @@ interface TradeOrder {
     s1_sp_data?: number;
     s2_sp_data?: number;
     is_s2?: boolean;
+    // New fields from Dhan API
+    exchange_order_id?: string;
+    correlation_id?: string;
+    dhan_client_id?: string;
+    product_type?: string;
+    validity?: string;
+    variety?: string;
+    exchange?: string;
+    disclosed_quantity?: number;
+    pending_quantity?: number;
+    cancelled_quantity?: number;
+    trigger_price?: number;
+    order_date_time?: string;
+    order_entry_time?: string;
+    order_modify_time?: string;
+    order_cancel_time?: string;
+    message?: string;
+    after_market_order?: boolean;
+    amo_time?: string;
+    bo_profit_value?: number;
+    bo_stop_loss_value?: number;
     [key: string]: any;
 }
 
@@ -243,6 +264,27 @@ export class OrdersService {
                     // Comparison status
                     isComparingS1,
                     isComparingS2,
+                    // New fields from Dhan API
+                    exchangeOrderId: dbOrder.exchange_order_id,
+                    correlationId: dbOrder.correlation_id,
+                    dhanClientId: dbOrder.dhan_client_id,
+                    productType: dbOrder.product_type,
+                    validity: dbOrder.validity,
+                    variety: dbOrder.variety,
+                    exchange: dbOrder.exchange,
+                    disclosedQuantity: dbOrder.disclosed_quantity,
+                    pendingQuantity: dbOrder.pending_quantity,
+                    cancelledQuantity: dbOrder.cancelled_quantity,
+                    triggerPrice: dbOrder.trigger_price,
+                    orderDateTime: dbOrder.order_date_time,
+                    orderEntryTime: dbOrder.order_entry_time,
+                    orderModifyTime: dbOrder.order_modify_time,
+                    orderCancelTime: dbOrder.order_cancel_time,
+                    message: dbOrder.message,
+                    afterMarketOrder: dbOrder.after_market_order,
+                    amoTime: dbOrder.amo_time,
+                    boProfitValue: dbOrder.bo_profit_value,
+                    boStopLossValue: dbOrder.bo_stop_loss_value,
                     // Include any other fields from database
                     ...Object.keys(dbOrder).reduce((acc, key) => {
                         const mappedKeys = [
@@ -265,6 +307,26 @@ export class OrdersService {
                             'is_tp2_hit',
                             'tp1_hit_at',
                             'tp2_hit_at',
+                            'exchange_order_id',
+                            'correlation_id',
+                            'dhan_client_id',
+                            'product_type',
+                            'validity',
+                            'variety',
+                            'exchange',
+                            'disclosed_quantity',
+                            'pending_quantity',
+                            'cancelled_quantity',
+                            'trigger_price',
+                            'order_date_time',
+                            'order_entry_time',
+                            'order_modify_time',
+                            'order_cancel_time',
+                            'message',
+                            'after_market_order',
+                            'amo_time',
+                            'bo_profit_value',
+                            'bo_stop_loss_value',
                         ];
                         if (!mappedKeys.includes(key)) {
                             acc[key] = dbOrder[key];
@@ -614,6 +676,146 @@ export class OrdersService {
             changedFields.avg_trading_price = newAvgPrice;
         }
 
+        // Compare new identification fields
+        if (
+            newOrderData.exchange_order_id !== undefined &&
+            newOrderData.exchange_order_id !== existingOrder.exchange_order_id
+        ) {
+            changedFields.exchange_order_id = newOrderData.exchange_order_id;
+        }
+
+        if (
+            newOrderData.correlation_id !== undefined &&
+            newOrderData.correlation_id !== existingOrder.correlation_id
+        ) {
+            changedFields.correlation_id = newOrderData.correlation_id;
+        }
+
+        if (
+            newOrderData.dhan_client_id !== undefined &&
+            newOrderData.dhan_client_id !== existingOrder.dhan_client_id
+        ) {
+            changedFields.dhan_client_id = newOrderData.dhan_client_id;
+        }
+
+        // Compare order detail fields
+        if (
+            newOrderData.product_type !== undefined &&
+            newOrderData.product_type !== existingOrder.product_type
+        ) {
+            changedFields.product_type = newOrderData.product_type;
+        }
+
+        if (
+            newOrderData.validity !== undefined &&
+            newOrderData.validity !== existingOrder.validity
+        ) {
+            changedFields.validity = newOrderData.validity;
+        }
+
+        if (
+            newOrderData.variety !== undefined &&
+            newOrderData.variety !== existingOrder.variety
+        ) {
+            changedFields.variety = newOrderData.variety;
+        }
+
+        if (
+            newOrderData.exchange !== undefined &&
+            newOrderData.exchange !== existingOrder.exchange
+        ) {
+            changedFields.exchange = newOrderData.exchange;
+        }
+
+        // Compare quantity fields
+        const existingDisclosedQty = existingOrder.disclosed_quantity ?? null;
+        const newDisclosedQty = newOrderData.disclosed_quantity ?? null;
+        if (newDisclosedQty !== existingDisclosedQty) {
+            changedFields.disclosed_quantity = newDisclosedQty;
+        }
+
+        const existingPendingQty = existingOrder.pending_quantity ?? null;
+        const newPendingQty = newOrderData.pending_quantity ?? null;
+        if (newPendingQty !== existingPendingQty) {
+            changedFields.pending_quantity = newPendingQty;
+        }
+
+        const existingCancelledQty = existingOrder.cancelled_quantity ?? null;
+        const newCancelledQty = newOrderData.cancelled_quantity ?? null;
+        if (newCancelledQty !== existingCancelledQty) {
+            changedFields.cancelled_quantity = newCancelledQty;
+        }
+
+        // Compare price fields
+        const existingTriggerPrice = existingOrder.trigger_price ?? null;
+        const newTriggerPrice = newOrderData.trigger_price ?? null;
+        if (newTriggerPrice !== existingTriggerPrice) {
+            changedFields.trigger_price = newTriggerPrice;
+        }
+
+        // Compare timestamp fields
+        if (
+            newOrderData.order_date_time !== undefined &&
+            newOrderData.order_date_time !== existingOrder.order_date_time
+        ) {
+            changedFields.order_date_time = newOrderData.order_date_time;
+        }
+
+        if (
+            newOrderData.order_entry_time !== undefined &&
+            newOrderData.order_entry_time !== existingOrder.order_entry_time
+        ) {
+            changedFields.order_entry_time = newOrderData.order_entry_time;
+        }
+
+        if (
+            newOrderData.order_modify_time !== undefined &&
+            newOrderData.order_modify_time !== existingOrder.order_modify_time
+        ) {
+            changedFields.order_modify_time = newOrderData.order_modify_time;
+        }
+
+        if (
+            newOrderData.order_cancel_time !== undefined &&
+            newOrderData.order_cancel_time !== existingOrder.order_cancel_time
+        ) {
+            changedFields.order_cancel_time = newOrderData.order_cancel_time;
+        }
+
+        // Compare metadata fields
+        if (
+            newOrderData.message !== undefined &&
+            newOrderData.message !== existingOrder.message
+        ) {
+            changedFields.message = newOrderData.message;
+        }
+
+        if (
+            newOrderData.after_market_order !== undefined &&
+            newOrderData.after_market_order !== existingOrder.after_market_order
+        ) {
+            changedFields.after_market_order = newOrderData.after_market_order;
+        }
+
+        if (
+            newOrderData.amo_time !== undefined &&
+            newOrderData.amo_time !== existingOrder.amo_time
+        ) {
+            changedFields.amo_time = newOrderData.amo_time;
+        }
+
+        const existingBoProfit = existingOrder.bo_profit_value ?? null;
+        const newBoProfit = newOrderData.bo_profit_value ?? null;
+        if (newBoProfit !== existingBoProfit) {
+            changedFields.bo_profit_value = newBoProfit;
+        }
+
+        const existingBoStopLoss = existingOrder.bo_stop_loss_value ?? null;
+        const newBoStopLoss = newOrderData.bo_stop_loss_value ?? null;
+        if (newBoStopLoss !== existingBoStopLoss) {
+            changedFields.bo_stop_loss_value = newBoStopLoss;
+        }
+
         return changedFields;
     }
 
@@ -784,6 +986,75 @@ export class OrdersService {
                             order.averagePrice ||
                             order.average_price ||
                             order.avg_trading_price ||
+                            null,
+                        // Core identification fields
+                        exchange_order_id:
+                            order.exchangeOrderId ||
+                            order.exchange_order_id ||
+                            null,
+                        correlation_id:
+                            order.correlationId || order.correlation_id || null,
+                        dhan_client_id:
+                            order.dhanClientId || order.dhan_client_id || null,
+                        // Order details
+                        product_type:
+                            order.productType || order.product_type || null,
+                        validity: order.validity || null,
+                        variety: order.variety || null,
+                        exchange: order.exchange || null,
+                        // Quantity fields
+                        disclosed_quantity:
+                            order.disclosedQuantity ||
+                            order.disclosed_quantity ||
+                            null,
+                        pending_quantity:
+                            order.pendingQuantity ||
+                            order.pending_quantity ||
+                            null,
+                        cancelled_quantity:
+                            order.cancelledQuantity ||
+                            order.cancelled_quantity ||
+                            null,
+                        // Price fields
+                        trigger_price:
+                            order.triggerPrice || order.trigger_price || null,
+                        // Timestamp fields - convert to ISO string if provided
+                        order_date_time: order.orderDateTime
+                            ? new Date(order.orderDateTime).toISOString()
+                            : order.order_date_time
+                              ? new Date(order.order_date_time).toISOString()
+                              : null,
+                        order_entry_time: order.orderEntryTime
+                            ? new Date(order.orderEntryTime).toISOString()
+                            : order.order_entry_time
+                              ? new Date(order.order_entry_time).toISOString()
+                              : null,
+                        order_modify_time: order.orderModifyTime
+                            ? new Date(order.orderModifyTime).toISOString()
+                            : order.order_modify_time
+                              ? new Date(order.order_modify_time).toISOString()
+                              : null,
+                        order_cancel_time: order.orderCancelTime
+                            ? new Date(order.orderCancelTime).toISOString()
+                            : order.order_cancel_time
+                              ? new Date(order.order_cancel_time).toISOString()
+                              : null,
+                        // Additional metadata
+                        message: order.message || null,
+                        after_market_order:
+                            order.afterMarketOrder !== undefined
+                                ? order.afterMarketOrder
+                                : order.after_market_order !== undefined
+                                  ? order.after_market_order
+                                  : false,
+                        amo_time: order.amoTime || order.amo_time || null,
+                        bo_profit_value:
+                            order.boProfitValue ||
+                            order.bo_profit_value ||
+                            null,
+                        bo_stop_loss_value:
+                            order.boStopLossValue ||
+                            order.bo_stop_loss_value ||
                             null,
                     };
 
