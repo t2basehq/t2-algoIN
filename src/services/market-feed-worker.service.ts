@@ -645,14 +645,17 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(logMessage);
 
             // Fetch order data once at the beginning (needed for both order placement and notifications)
-            let orderData: { user_id: string; trading_symbol?: string } | null =
-                null;
+            let orderData: {
+                user_id: string;
+                trading_symbol?: string;
+                exchange_segment?: string;
+            } | null = null;
             if (this.supabaseService.isDatabaseConnected()) {
                 const client = this.supabaseService.getClient();
                 if (client) {
                     const { data, error } = await client
                         .from('trade_orders')
-                        .select('user_id, trading_symbol')
+                        .select('user_id, trading_symbol, exchange_segment')
                         .eq('order_id', session.orderId)
                         .single();
 
@@ -938,7 +941,108 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 }
 
                 // ============================================
-                // STEP 5: Continue processing
+                // STEP 5: Place LIMIT SELL order if S2 swing exists
+                // ============================================
+                // Check if S2 swing exists and place LIMIT order at entry price
+                if (
+                    session.s2_sp_data !== null &&
+                    session.s2_sp_data !== undefined &&
+                    orderPlacementResult?.success
+                ) {
+                    try {
+                        this.logger.log(
+                            `S2 swing detected for order ${session.orderId}. Placing LIMIT SELL order at entry price for remaining quantity...`,
+                        );
+
+                        // Get TP1 sell quantity from order placement result
+                        // We need to fetch it from database or calculate it
+                        const client = this.supabaseService.getClient();
+                        if (client) {
+                            const { data: orderDetails } = await client
+                                .from('trade_orders')
+                                .select('quantity')
+                                .eq('order_id', session.orderId)
+                                .single();
+
+                            if (orderDetails?.quantity) {
+                                // Calculate TP1 sell quantity (same logic as in placeTP1SellOrder)
+                                let tp1SellQuantity: number;
+                                if (orderData.exchange_segment === 'NSE_FNO') {
+                                    const originalQty = orderDetails.quantity;
+                                    if (originalQty === 75) {
+                                        tp1SellQuantity = 75;
+                                    } else {
+                                        const halfQty = Math.floor(
+                                            originalQty / 2,
+                                        );
+                                        tp1SellQuantity =
+                                            Math.floor(halfQty / 75) * 75;
+                                        if (
+                                            tp1SellQuantity === 0 &&
+                                            originalQty >= 75
+                                        ) {
+                                            tp1SellQuantity = 75;
+                                        }
+                                    }
+                                } else {
+                                    tp1SellQuantity = Math.floor(
+                                        orderDetails.quantity / 2,
+                                    );
+                                }
+
+                                // Place LIMIT order for remaining quantity
+                                const limitOrderResult =
+                                    await this.ordersService.placeTP1LimitSellOrder(
+                                        orderData.user_id,
+                                        session.orderId,
+                                        tp1SellQuantity,
+                                    );
+
+                                if (limitOrderResult.success) {
+                                    this.logger.log(
+                                        `✅ TP1 LIMIT SELL order placed successfully for order ${session.orderId}. Order ID: ${limitOrderResult.orderId || 'N/A'}, Exchange Order ID: ${limitOrderResult.exchangeOrderId || 'N/A'}`,
+                                    );
+
+                                    // Send success notification
+                                    await this.sendTP1LimitOrderSuccessNotification(
+                                        orderData.user_id,
+                                        session.orderId,
+                                        orderData.trading_symbol ||
+                                            session.tradingSymbol ||
+                                            'N/A',
+                                        limitOrderResult.orderId || null,
+                                        limitOrderResult.exchangeOrderId ||
+                                            null,
+                                        orderDetails.quantity - tp1SellQuantity,
+                                    );
+                                } else {
+                                    this.logger.error(
+                                        `❌ Failed to place TP1 LIMIT SELL order for order ${session.orderId}: ${limitOrderResult.message}`,
+                                    );
+
+                                    // Send failure notification
+                                    await this.sendTP1LimitOrderFailureNotification(
+                                        orderData.user_id,
+                                        session.orderId,
+                                        orderData.trading_symbol ||
+                                            session.tradingSymbol ||
+                                            'N/A',
+                                        limitOrderResult.message,
+                                    );
+                                }
+                            }
+                        }
+                    } catch (limitOrderError: any) {
+                        // Don't fail TP1 processing if LIMIT order placement fails
+                        this.logger.error(
+                            `❌ Exception placing TP1 LIMIT SELL order for order ${session.orderId}: ${limitOrderError.message}`,
+                            limitOrderError,
+                        );
+                    }
+                }
+
+                // ============================================
+                // STEP 6: Continue processing
                 // ============================================
                 this.logger.log(
                     `TP1 hit processing completed for order ${session.orderId}`,
@@ -1095,6 +1199,192 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
+     * Send success notification for TP1 LIMIT order placement
+     * Sends both Telegram notification and saves to database
+     */
+    private async sendTP1LimitOrderSuccessNotification(
+        userId: string,
+        orderId: string,
+        tradingSymbol: string,
+        limitOrderId: string | null,
+        exchangeOrderId: string | null,
+        remainingQuantity: number,
+    ): Promise<void> {
+        try {
+            const timestamp = new Date().toISOString();
+            const notificationMessage = `TP1 LIMIT SELL order placed successfully for ${tradingSymbol}. Remaining quantity: ${remainingQuantity}`;
+
+            // Save notification to database
+            try {
+                await this.supabaseService.createNotification(userId, {
+                    message: notificationMessage,
+                    type: 'success',
+                    title: 'TP1 LIMIT Order Placed',
+                    metadata: {
+                        source: 'tp1_limit_order',
+                        order_id: orderId,
+                        trading_symbol: tradingSymbol,
+                        limit_order_id: limitOrderId,
+                        exchange_order_id: exchangeOrderId,
+                        remaining_quantity: remainingQuantity,
+                        timestamp: timestamp,
+                    },
+                });
+
+                this.logger.debug(
+                    `Success notification saved to database for TP1 LIMIT order on order ${orderId}`,
+                );
+            } catch (dbError: any) {
+                this.logger.error(
+                    `Failed to save success notification to database: ${dbError.message}`,
+                );
+            }
+
+            // Send Telegram notification
+            try {
+                const telegramMessage =
+                    this.formatTP1LimitOrderSuccessTelegramMessage(
+                        orderId,
+                        tradingSymbol,
+                        limitOrderId,
+                        exchangeOrderId,
+                        remainingQuantity,
+                    );
+
+                await this.telegramNotificationService.sendCustomNotification(
+                    userId,
+                    'TP1 LIMIT Order Placed',
+                    telegramMessage,
+                );
+
+                this.logger.debug(
+                    `Telegram success notification sent for TP1 LIMIT order on order ${orderId} to user ${userId}`,
+                );
+            } catch (telegramError: any) {
+                this.logger.error(
+                    `Failed to send Telegram success notification: ${telegramError.message}`,
+                );
+            }
+        } catch (error: any) {
+            this.logger.error(
+                `Exception in sendTP1LimitOrderSuccessNotification: ${error.message}`,
+                error,
+            );
+        }
+    }
+
+    /**
+     * Send failure notification for TP1 LIMIT order placement
+     * Sends both Telegram notification and saves to database
+     */
+    private async sendTP1LimitOrderFailureNotification(
+        userId: string,
+        orderId: string,
+        tradingSymbol: string,
+        errorMessage: string,
+    ): Promise<void> {
+        try {
+            const timestamp = new Date().toISOString();
+            const notificationMessage = `TP1 LIMIT SELL order failed for ${tradingSymbol}. Error: ${errorMessage}`;
+
+            // Save notification to database
+            try {
+                await this.supabaseService.createNotification(userId, {
+                    message: notificationMessage,
+                    type: 'error',
+                    title: 'TP1 LIMIT Order Failed',
+                    metadata: {
+                        source: 'tp1_limit_order_failure',
+                        order_id: orderId,
+                        trading_symbol: tradingSymbol,
+                        error_message: errorMessage,
+                        timestamp: timestamp,
+                    },
+                });
+
+                this.logger.debug(
+                    `Failure notification saved to database for TP1 LIMIT order on order ${orderId}`,
+                );
+            } catch (dbError: any) {
+                this.logger.error(
+                    `Failed to save failure notification to database: ${dbError.message}`,
+                );
+            }
+
+            // Send Telegram notification
+            try {
+                const telegramMessage =
+                    this.formatTP1LimitOrderFailureTelegramMessage(
+                        orderId,
+                        tradingSymbol,
+                        errorMessage,
+                    );
+
+                await this.telegramNotificationService.sendCustomNotification(
+                    userId,
+                    'TP1 LIMIT Order Failed',
+                    telegramMessage,
+                );
+
+                this.logger.debug(
+                    `Telegram failure notification sent for TP1 LIMIT order on order ${orderId} to user ${userId}`,
+                );
+            } catch (telegramError: any) {
+                this.logger.error(
+                    `Failed to send Telegram failure notification: ${telegramError.message}`,
+                );
+            }
+        } catch (error: any) {
+            this.logger.error(
+                `Exception in sendTP1LimitOrderFailureNotification: ${error.message}`,
+                error,
+            );
+        }
+    }
+
+    /**
+     * Format Telegram message for TP1 LIMIT order success
+     */
+    private formatTP1LimitOrderSuccessTelegramMessage(
+        orderId: string,
+        tradingSymbol: string,
+        limitOrderId: string | null,
+        exchangeOrderId: string | null,
+        remainingQuantity: number,
+    ): string {
+        let message = `✅ <b>TP1 LIMIT Order Placed</b>\n\n`;
+        message += `Order ID: ${orderId}\n`;
+        message += `Symbol: ${tradingSymbol}\n`;
+        message += `Remaining Quantity: ${remainingQuantity}\n`;
+        if (limitOrderId) {
+            message += `Limit Order ID: ${limitOrderId}\n`;
+        }
+        if (exchangeOrderId) {
+            message += `Exchange Order ID: ${exchangeOrderId}\n`;
+        }
+        message += `\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+
+        return message;
+    }
+
+    /**
+     * Format Telegram message for TP1 LIMIT order failure
+     */
+    private formatTP1LimitOrderFailureTelegramMessage(
+        orderId: string,
+        tradingSymbol: string,
+        errorMessage: string,
+    ): string {
+        let message = `❌ <b>TP1 LIMIT Order Failed</b>\n\n`;
+        message += `Order ID: ${orderId}\n`;
+        message += `Symbol: ${tradingSymbol}\n`;
+        message += `Error: ${errorMessage}\n`;
+        message += `\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+
+        return message;
+    }
+
+    /**
      * Get display name for failed step
      */
     private getStepDisplayName(step: string): string {
@@ -1136,6 +1426,13 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
     /**
      * Handle TP2 hit
+     * Flow:
+     * 1. IMMEDIATELY cancel LIMIT order (placed after TP1)
+     * 2. IMMEDIATELY place MARKET SELL order for remaining quantity
+     * 3. If both succeed, update database (mark TP2 as hit)
+     * 4. Emit WebSocket events
+     * 5. Send notifications
+     * 6. Stop all comparisons
      */
     private async handleTP2Hit(
         session: ActiveOrderSession,
@@ -1151,69 +1448,418 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             const hitTimestamp = new Date();
             const timestampStr = hitTimestamp.toISOString();
 
-            // Log TP2 hit with both spot price and order's own security price
+            // Log TP2 hit detection
             const logMessage = `TP2 HIT ============ Order: ${session.orderId}, Spot Price: ${spotPrice}, Order Security Price: ${orderSecurityPrice !== null ? orderSecurityPrice : 'N/A'}, S2 Swing: ${session.s2_sp_data}, Time: ${timestampStr}`;
             this.logger.log(logMessage);
 
-            // Update database with spot price, order security price, and timestamp
-            const updatedOrderData = await this.updateTP2HitInDatabase(
-                session.orderId,
-                spotPrice,
-                orderSecurityPrice,
-                hitTimestamp,
-            );
+            // Fetch order data once at the beginning
+            let orderData: {
+                user_id: string;
+                trading_symbol?: string;
+                exchange_segment?: string;
+                securityid?: string;
+            } | null = null;
+            if (this.supabaseService.isDatabaseConnected()) {
+                const client = this.supabaseService.getClient();
+                if (client) {
+                    const { data, error } = await client
+                        .from('trade_orders')
+                        .select(
+                            'user_id, trading_symbol, exchange_segment, securityid',
+                        )
+                        .eq('order_id', session.orderId)
+                        .single();
 
-            // Update session
-            session.is_tp2_hit = true;
-            session.lastCheckedAt = hitTimestamp;
+                    if (error || !data) {
+                        const errorMessage = `Failed to fetch order data: ${error?.message || 'Order not found'}`;
+                        this.logger.error(
+                            `Failed to fetch order data for ${session.orderId}: ${errorMessage}`,
+                        );
+                        await this.sendTP2FailureNotification(
+                            null,
+                            session.orderId,
+                            session.tradingSymbol || 'N/A',
+                            'STEP_PREPARATION',
+                            errorMessage,
+                            spotPrice,
+                            session.s2_sp_data || 0,
+                        );
+                        return;
+                    }
 
-            // Emit WebSocket event to frontend for notification
-            try {
-                const tradingSymbol = session.tradingSymbol || 'N/A';
-                const swingValue = session.s2_sp_data;
-                const formattedMessage = `TP2 hit for ${tradingSymbol} at price ${swingValue} price in Spot`;
-
-                this.marketGateway.server.emit('tp2-hit', {
-                    orderId: session.orderId,
-                    spotPrice: spotPrice,
-                    orderSecurityPrice: orderSecurityPrice,
-                    swingValue: swingValue,
-                    tradingSymbol: tradingSymbol,
-                    message: formattedMessage,
-                    timestamp: timestampStr,
-                });
-            } catch (emitError: any) {
-                // Log removed - silent error handling
+                    orderData = data;
+                }
             }
 
-            // Emit order_update event to immediately update frontend order data
+            if (!orderData?.user_id) {
+                const errorMessage = 'No user_id found in order data';
+                this.logger.error(
+                    `No user_id found for order ${session.orderId}, cannot proceed with TP2 processing`,
+                );
+                await this.sendTP2FailureNotification(
+                    null,
+                    session.orderId,
+                    session.tradingSymbol || 'N/A',
+                    'STEP_PREPARATION',
+                    errorMessage,
+                    spotPrice,
+                    session.s2_sp_data || 0,
+                );
+                return;
+            }
+
+            // ============================================
+            // STEP 1: Find and cancel LIMIT order
+            // ============================================
+            let limitOrderCancelSuccess = false;
+            let limitOrderId: string | null = null;
+
             try {
-                if (updatedOrderData) {
-                    const formattedOrder =
-                        this.formatOrderFromDatabase(updatedOrderData);
-                    this.marketGateway.server.emit('order_update', {
-                        type: 'order_update',
+                if (!this.ordersService) {
+                    const errorMessage = 'OrdersService not available';
+                    this.logger.error(
+                        `OrdersService not available - cannot cancel LIMIT order for order ${session.orderId}`,
+                    );
+                    await this.sendTP2FailureNotification(
+                        orderData.user_id,
+                        session.orderId,
+                        orderData.trading_symbol ||
+                            session.tradingSymbol ||
+                            'N/A',
+                        'STEP_1_CANCEL_LIMIT_ORDER',
+                        errorMessage,
+                        spotPrice,
+                        session.s2_sp_data || 0,
+                    );
+                    return;
+                }
+
+                // Find LIMIT order ID
+                this.logger.log(
+                    `🔍 Finding LIMIT order ID for order ${session.orderId}...`,
+                );
+
+                const findLimitOrderResult =
+                    await this.ordersService.findLimitOrderId(
+                        orderData.user_id,
+                        session.orderId,
+                        String(orderData.securityid || session.securityId),
+                    );
+
+                if (
+                    !findLimitOrderResult.success ||
+                    !findLimitOrderResult.limitOrderId
+                ) {
+                    const errorMessage =
+                        findLimitOrderResult.message ||
+                        'LIMIT order ID not found';
+                    this.logger.error(
+                        `Failed to find LIMIT order ID: ${errorMessage}`,
+                    );
+                    await this.sendTP2FailureNotification(
+                        orderData.user_id,
+                        session.orderId,
+                        orderData.trading_symbol ||
+                            session.tradingSymbol ||
+                            'N/A',
+                        'STEP_1_CANCEL_LIMIT_ORDER',
+                        errorMessage,
+                        spotPrice,
+                        session.s2_sp_data || 0,
+                    );
+                    return;
+                }
+
+                limitOrderId = findLimitOrderResult.limitOrderId;
+                this.logger.log(`✅ Found LIMIT order ID: ${limitOrderId}`);
+
+                // Cancel LIMIT order
+                this.logger.log(`🚫 Cancelling LIMIT order ${limitOrderId}...`);
+
+                const cancelResult = await this.ordersService.cancelOrder(
+                    orderData.user_id,
+                    limitOrderId,
+                );
+
+                if (cancelResult.success) {
+                    limitOrderCancelSuccess = true;
+                    this.logger.log(
+                        `✅ LIMIT order ${limitOrderId} cancelled successfully`,
+                    );
+                } else {
+                    const errorMessage =
+                        cancelResult.message || 'Unknown error';
+                    this.logger.error(
+                        `❌ Failed to cancel LIMIT order ${limitOrderId}: ${errorMessage}`,
+                    );
+                    await this.sendTP2FailureNotification(
+                        orderData.user_id,
+                        session.orderId,
+                        orderData.trading_symbol ||
+                            session.tradingSymbol ||
+                            'N/A',
+                        'STEP_1_CANCEL_LIMIT_ORDER',
+                        errorMessage,
+                        spotPrice,
+                        session.s2_sp_data || 0,
+                    );
+                    return;
+                }
+            } catch (cancelError: any) {
+                const errorMessage = cancelError.message || 'Unknown exception';
+                this.logger.error(
+                    `❌ Exception cancelling LIMIT order: ${errorMessage}`,
+                    cancelError,
+                );
+                await this.sendTP2FailureNotification(
+                    orderData.user_id,
+                    session.orderId,
+                    orderData.trading_symbol || session.tradingSymbol || 'N/A',
+                    'STEP_1_CANCEL_LIMIT_ORDER',
+                    errorMessage,
+                    spotPrice,
+                    session.s2_sp_data || 0,
+                );
+                return;
+            }
+
+            // ============================================
+            // STEP 2: Place MARKET SELL order for remaining quantity
+            // ============================================
+            let tp2OrderPlacementSuccess = false;
+            let tp2OrderPlacementResult: {
+                success: boolean;
+                orderId?: string;
+                exchangeOrderId?: string;
+                message: string;
+            } | null = null;
+
+            try {
+                // IMMEDIATELY place MARKET SELL order - await for result
+                this.logger.log(
+                    `🚀 Placing TP2 MARKET SELL order immediately for order ${session.orderId}...`,
+                );
+
+                tp2OrderPlacementResult =
+                    await this.ordersService.placeTP2SellOrder(
+                        orderData.user_id,
+                        session.orderId,
+                    );
+
+                if (tp2OrderPlacementResult.success) {
+                    tp2OrderPlacementSuccess = true;
+                    this.logger.log(
+                        `✅ TP2 MARKET SELL order placed successfully for order ${session.orderId}. Order ID: ${tp2OrderPlacementResult.orderId || 'N/A'}, Exchange Order ID: ${tp2OrderPlacementResult.exchangeOrderId || 'N/A'}`,
+                    );
+                } else {
+                    const errorMessage =
+                        tp2OrderPlacementResult.message || 'Unknown error';
+                    this.logger.error(
+                        `❌ Failed to place TP2 MARKET SELL order for order ${session.orderId}: ${errorMessage}`,
+                    );
+                    // Send failure notification
+                    await this.sendTP2FailureNotification(
+                        orderData.user_id,
+                        session.orderId,
+                        orderData.trading_symbol ||
+                            session.tradingSymbol ||
+                            'N/A',
+                        'STEP_2_PLACE_MARKET_ORDER',
+                        errorMessage,
+                        spotPrice,
+                        session.s2_sp_data || 0,
+                    );
+                    // Don't proceed if order placement failed
+                    return;
+                }
+            } catch (orderError: any) {
+                const errorMessage = orderError.message || 'Unknown exception';
+                this.logger.error(
+                    `❌ Exception placing TP2 MARKET SELL order for order ${session.orderId}: ${errorMessage}`,
+                    orderError,
+                );
+                // Send failure notification
+                await this.sendTP2FailureNotification(
+                    orderData.user_id,
+                    session.orderId,
+                    orderData.trading_symbol || session.tradingSymbol || 'N/A',
+                    'STEP_2_PLACE_MARKET_ORDER',
+                    errorMessage,
+                    spotPrice,
+                    session.s2_sp_data || 0,
+                );
+                return;
+            }
+
+            // ============================================
+            // STEP 3: Update database (only if both steps succeeded)
+            // ============================================
+            if (limitOrderCancelSuccess && tp2OrderPlacementSuccess) {
+                let updatedOrderData: any = null;
+                try {
+                    updatedOrderData = await this.updateTP2HitInDatabase(
+                        session.orderId,
+                        spotPrice,
+                        orderSecurityPrice,
+                        hitTimestamp,
+                    );
+
+                    // Update session
+                    session.is_tp2_hit = true;
+                    session.lastCheckedAt = hitTimestamp;
+                } catch (dbError: any) {
+                    const errorMessage =
+                        dbError.message || 'Unknown database error';
+                    this.logger.error(
+                        `❌ Failed to update database for TP2 hit on order ${session.orderId}: ${errorMessage}`,
+                        dbError,
+                    );
+                    // Send failure notification
+                    await this.sendTP2FailureNotification(
+                        orderData.user_id,
+                        session.orderId,
+                        orderData.trading_symbol ||
+                            session.tradingSymbol ||
+                            'N/A',
+                        'STEP_3_DATABASE_UPDATE',
+                        errorMessage,
+                        spotPrice,
+                        session.s2_sp_data || 0,
+                    );
+                    // Note: Orders were placed/cancelled but DB update failed
+                    return;
+                }
+
+                // ============================================
+                // STEP 4: Emit WebSocket events
+                // ============================================
+                try {
+                    const tradingSymbol = session.tradingSymbol || 'N/A';
+                    const swingValue = session.s2_sp_data;
+                    const formattedMessage = `TP2 hit for ${tradingSymbol} at price ${swingValue} price in Spot`;
+
+                    this.marketGateway.server.emit('tp2-hit', {
                         orderId: session.orderId,
-                        order: formattedOrder,
+                        spotPrice: spotPrice,
+                        orderSecurityPrice: orderSecurityPrice,
+                        swingValue: swingValue,
+                        tradingSymbol: tradingSymbol,
+                        message: formattedMessage,
                         timestamp: timestampStr,
                     });
+                } catch (emitError: any) {
                     this.logger.debug(
-                        `Emitted order_update event for TP2 hit on order ${session.orderId}`,
+                        `Failed to emit tp2-hit event: ${emitError.message}`,
                     );
                 }
-            } catch (orderUpdateError: any) {
-                // Silent error handling - don't fail TP hit processing if order update emission fails
-                this.logger.debug(
-                    `Failed to emit order_update event for TP2 hit: ${orderUpdateError.message}`,
+
+                // Emit order_update event
+                try {
+                    if (updatedOrderData) {
+                        const formattedOrder =
+                            this.formatOrderFromDatabase(updatedOrderData);
+                        this.marketGateway.server.emit('order_update', {
+                            type: 'order_update',
+                            orderId: session.orderId,
+                            order: formattedOrder,
+                            timestamp: timestampStr,
+                        });
+                        this.logger.debug(
+                            `Emitted order_update event for TP2 hit on order ${session.orderId}`,
+                        );
+                    }
+                } catch (orderUpdateError: any) {
+                    this.logger.debug(
+                        `Failed to emit order_update event for TP2 hit: ${orderUpdateError.message}`,
+                    );
+                }
+
+                // ============================================
+                // STEP 5: Send notifications
+                // ============================================
+                try {
+                    const tradingSymbol =
+                        orderData.trading_symbol ||
+                        session.tradingSymbol ||
+                        'N/A';
+                    const swingValue = session.s2_sp_data!;
+                    const notificationMessage = `TP2 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
+
+                    // Save notification to database
+                    await this.supabaseService.createNotification(
+                        orderData.user_id,
+                        {
+                            message: notificationMessage,
+                            type: 'success',
+                            title: 'TP2 Hit',
+                            metadata: {
+                                source: 'tp_hit',
+                                tp_type: 'TP2',
+                                order_id: session.orderId,
+                                trading_symbol: tradingSymbol,
+                                swing_value: swingValue,
+                                spot_price: spotPrice,
+                                order_security_price: orderSecurityPrice,
+                                timestamp: timestampStr,
+                                cancelled_limit_order_id: limitOrderId || null,
+                                tp2_order_id:
+                                    tp2OrderPlacementResult?.orderId || null,
+                                tp2_exchange_order_id:
+                                    tp2OrderPlacementResult?.exchangeOrderId ||
+                                    null,
+                            },
+                        },
+                    );
+
+                    this.logger.debug(
+                        `Notification saved to database for TP2 hit on order ${session.orderId}`,
+                    );
+
+                    // Send Telegram notification
+                    try {
+                        await this.telegramNotificationService.sendSwingTPHitNotification(
+                            orderData.user_id,
+                            'TP2',
+                            {
+                                orderId: session.orderId,
+                                tradingSymbol: tradingSymbol,
+                                swingValue: swingValue,
+                                spotPrice: spotPrice,
+                                orderSecurityPrice: orderSecurityPrice,
+                            },
+                        );
+                        this.logger.debug(
+                            `Telegram notification sent for TP2 hit on order ${session.orderId} to user ${orderData.user_id}`,
+                        );
+                    } catch (telegramError: any) {
+                        this.logger.debug(
+                            `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                        );
+                    }
+                } catch (notificationError: any) {
+                    this.logger.debug(
+                        `Failed to save notification to database for TP2 hit: ${notificationError.message}`,
+                    );
+                }
+
+                // ============================================
+                // STEP 6: Stop all comparisons
+                // ============================================
+                this.logger.log(
+                    `TP2 hit processing completed for order ${session.orderId}. All comparisons stopped.`,
                 );
             }
-
-            // Create notification in database and send Telegram notification for the order owner
+        } catch (error: any) {
+            const errorMessage = error.message || 'Unknown unexpected error';
+            this.logger.error(
+                `Unexpected error in handleTP2Hit for order ${session.orderId}: ${errorMessage}`,
+                error,
+            );
+            // Try to send failure notification for unexpected errors
             try {
                 if (this.supabaseService.isDatabaseConnected()) {
                     const client = this.supabaseService.getClient();
                     if (client) {
-                        // Fetch order to get user_id
                         const { data: orderData } = await client
                             .from('trade_orders')
                             .select('user_id, trading_symbol')
@@ -1221,76 +1867,175 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                             .single();
 
                         if (orderData?.user_id) {
-                            const tradingSymbol =
-                                orderData.trading_symbol ||
-                                session.tradingSymbol ||
-                                'N/A';
-                            const swingValue = session.s2_sp_data!;
-                            const notificationMessage = `TP2 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
-
-                            // Save notification to database
-                            await this.supabaseService.createNotification(
+                            await this.sendTP2FailureNotification(
                                 orderData.user_id,
-                                {
-                                    message: notificationMessage,
-                                    type: 'success',
-                                    title: 'TP2 Hit',
-                                    metadata: {
-                                        source: 'tp_hit',
-                                        tp_type: 'TP2',
-                                        order_id: session.orderId,
-                                        trading_symbol: tradingSymbol,
-                                        swing_value: swingValue,
-                                        spot_price: spotPrice,
-                                        order_security_price:
-                                            orderSecurityPrice,
-                                        timestamp: timestampStr,
-                                    },
-                                },
-                            );
-
-                            this.logger.debug(
-                                `Notification saved to database for TP2 hit on order ${session.orderId}`,
-                            );
-
-                            // Send Telegram notification to the order owner
-                            try {
-                                await this.telegramNotificationService.sendSwingTPHitNotification(
-                                    orderData.user_id,
-                                    'TP2',
-                                    {
-                                        orderId: session.orderId,
-                                        tradingSymbol: tradingSymbol,
-                                        swingValue: swingValue,
-                                        spotPrice: spotPrice,
-                                        orderSecurityPrice: orderSecurityPrice,
-                                    },
-                                );
-                                this.logger.debug(
-                                    `Telegram notification sent for TP2 hit on order ${session.orderId} to user ${orderData.user_id}`,
-                                );
-                            } catch (telegramError: any) {
-                                // Silent error handling - don't fail TP hit processing if Telegram fails
-                                this.logger.debug(
-                                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
-                                );
-                            }
-                        } else {
-                            this.logger.debug(
-                                `No user_id found for order ${session.orderId}, skipping notification`,
+                                session.orderId,
+                                orderData.trading_symbol ||
+                                    session.tradingSymbol ||
+                                    'N/A',
+                                'STEP_UNEXPECTED_ERROR',
+                                errorMessage,
+                                spotPrice,
+                                session.s2_sp_data || 0,
                             );
                         }
                     }
                 }
             } catch (notificationError: any) {
-                // Silent error handling - don't fail TP hit processing if notification save fails
+                this.logger.error(
+                    `Failed to send failure notification for unexpected error: ${notificationError.message}`,
+                );
+            }
+        }
+    }
+
+    /**
+     * Send failure notification for TP2 processing
+     * Sends both Telegram notification and saves to database
+     */
+    private async sendTP2FailureNotification(
+        userId: string | null,
+        orderId: string,
+        tradingSymbol: string,
+        failedStep: string,
+        errorMessage: string,
+        spotPrice: number,
+        swingValue: number,
+    ): Promise<void> {
+        try {
+            // If no userId provided, try to fetch it
+            if (!userId) {
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        const { data: orderData } = await client
+                            .from('trade_orders')
+                            .select('user_id')
+                            .eq('order_id', orderId)
+                            .single();
+
+                        if (orderData?.user_id) {
+                            userId = orderData.user_id;
+                        }
+                    }
+                }
+            }
+
+            if (!userId) {
+                this.logger.warn(
+                    `Cannot send TP2 failure notification - no user_id for order ${orderId}`,
+                );
+                return;
+            }
+
+            // Format step name for display
+            const stepDisplayName = this.getTP2StepDisplayName(failedStep);
+            const timestamp = new Date().toISOString();
+
+            // Prepare notification message
+            const notificationMessage = `TP2 processing failed for ${tradingSymbol} at step: ${stepDisplayName}. Error: ${errorMessage}`;
+
+            // Save notification to database
+            try {
+                await this.supabaseService.createNotification(userId, {
+                    message: notificationMessage,
+                    type: 'error',
+                    title: 'TP2 Processing Failed',
+                    metadata: {
+                        source: 'tp2_hit_failure',
+                        tp_type: 'TP2',
+                        order_id: orderId,
+                        trading_symbol: tradingSymbol,
+                        failed_step: failedStep,
+                        step_display_name: stepDisplayName,
+                        error_message: errorMessage,
+                        spot_price: spotPrice,
+                        swing_value: swingValue,
+                        timestamp: timestamp,
+                    },
+                });
+
                 this.logger.debug(
-                    `Failed to save notification to database for TP2 hit: ${notificationError.message}`,
+                    `Failure notification saved to database for TP2 processing failure on order ${orderId}`,
+                );
+            } catch (dbError: any) {
+                this.logger.error(
+                    `Failed to save failure notification to database: ${dbError.message}`,
+                );
+            }
+
+            // Send Telegram notification
+            try {
+                const telegramMessage = this.formatTP2FailureTelegramMessage(
+                    orderId,
+                    tradingSymbol,
+                    stepDisplayName,
+                    errorMessage,
+                    spotPrice,
+                    swingValue,
+                );
+
+                await this.telegramNotificationService.sendCustomNotification(
+                    userId,
+                    'TP2 Processing Failed',
+                    telegramMessage,
+                );
+
+                this.logger.debug(
+                    `Telegram failure notification sent for TP2 processing failure on order ${orderId} to user ${userId}`,
+                );
+            } catch (telegramError: any) {
+                this.logger.error(
+                    `Failed to send Telegram failure notification: ${telegramError.message}`,
                 );
             }
         } catch (error: any) {
-            // Log removed
+            this.logger.error(
+                `Exception in sendTP2FailureNotification: ${error.message}`,
+                error,
+            );
         }
+    }
+
+    /**
+     * Get display name for failed TP2 step
+     */
+    private getTP2StepDisplayName(step: string): string {
+        const stepNames: { [key: string]: string } = {
+            STEP_PREPARATION: 'Preparation (Fetching Order Data)',
+            STEP_1_CANCEL_LIMIT_ORDER: 'Step 1 (Cancelling LIMIT Order)',
+            STEP_2_PLACE_MARKET_ORDER: 'Step 2 (Placing MARKET SELL Order)',
+            STEP_3_DATABASE_UPDATE: 'Step 3 (Updating Database)',
+            STEP_4_WEBSOCKET_EVENTS: 'Step 4 (Sending WebSocket Events)',
+            STEP_5_NOTIFICATIONS: 'Step 5 (Sending Notifications)',
+            STEP_UNEXPECTED_ERROR: 'Unexpected Error',
+        };
+
+        return stepNames[step] || step;
+    }
+
+    /**
+     * Format Telegram message for TP2 failure
+     */
+    private formatTP2FailureTelegramMessage(
+        orderId: string,
+        tradingSymbol: string,
+        stepDisplayName: string,
+        errorMessage: string,
+        spotPrice: number,
+        swingValue: number,
+    ): string {
+        let message = `❌ <b>TP2 Processing Failed</b>\n\n`;
+        message += `Order ID: ${orderId}\n`;
+        message += `Symbol: ${tradingSymbol}\n`;
+        message += `Failed Step: ${stepDisplayName}\n`;
+        message += `Error: ${errorMessage}\n\n`;
+        message += `Details:\n`;
+        message += `Swing Value: ₹${swingValue}\n`;
+        message += `Spot Price: ₹${spotPrice}\n`;
+        message += `\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+
+        return message;
     }
 
     /**

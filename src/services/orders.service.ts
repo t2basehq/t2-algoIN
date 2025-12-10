@@ -1307,9 +1307,6 @@ export class OrdersService {
             // 4. Prepare request body
             const requestBody = {
                 dhanClientId: dhanClientId,
-                correlationId:
-                    orderData.correlation_id ||
-                    `tp1-sell-${orderId}-${Date.now()}`,
                 transactionType: 'SELL',
                 exchangeSegment: orderData.exchange_segment,
                 productType: orderData.product_type || 'INTRADAY',
@@ -1336,6 +1333,12 @@ export class OrdersService {
                 },
                 body: JSON.stringify(requestBody),
             });
+
+            // Log request body to console after API call
+            console.log(
+                `[TP1 SELL Order] Request Body for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
 
             if (!response.ok) {
                 const errorText = await response.text();
@@ -1378,6 +1381,783 @@ export class OrdersService {
         } catch (error: any) {
             logger.error(
                 `Unexpected error placing TP1 SELL order for order ${orderId}: ${error.message}`,
+                error,
+            );
+            return {
+                success: false,
+                message: `Failed to place order: ${error.message}`,
+            };
+        }
+    }
+
+    /**
+     * Place LIMIT SELL order after TP1 is hit if S2 swing exists
+     * This places a LIMIT order at entry price for remaining quantity
+     */
+    async placeTP1LimitSellOrder(
+        userId: string,
+        orderId: string,
+        tp1SellQuantity: number,
+    ): Promise<{
+        success: boolean;
+        orderId?: string;
+        exchangeOrderId?: string;
+        message: string;
+    }> {
+        logger.info(
+            `Placing TP1 LIMIT SELL order for remaining quantity after TP1 for order ${orderId} for user ${userId}`,
+        );
+
+        try {
+            // 1. Get user profile to fetch dhan_client_id and access token
+            const profile = await this.supabaseService.getProfile(userId);
+            if (!profile || !profile.dhan_access_token) {
+                const errorMsg = `DhanHQ access token not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!profile.dhan_client_id) {
+                const errorMsg = `DhanHQ client ID not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const accessToken = profile.dhan_access_token;
+            const dhanClientId = profile.dhan_client_id;
+
+            // 2. Get order details from database (including price for LIMIT order)
+            if (!this.supabaseService.isDatabaseConnected()) {
+                const errorMsg = 'Database not connected';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                const errorMsg = 'Database client not available';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const { data: orderData, error: orderError } = await client
+                .from('trade_orders')
+                .select(
+                    'exchange_segment, product_type, validity, securityid, quantity, price, s2_sp_data',
+                )
+                .eq('order_id', orderId)
+                .single();
+
+            if (orderError || !orderData) {
+                const errorMsg = `Order ${orderId} not found in database`;
+                logger.error(errorMsg, orderError);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // Check if S2 swing exists
+            if (!orderData.s2_sp_data || orderData.s2_sp_data === null) {
+                const errorMsg = `S2 swing not found for order ${orderId}`;
+                logger.info(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // Validate required fields
+            if (!orderData.exchange_segment) {
+                const errorMsg = `Exchange segment missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.securityid) {
+                const errorMsg = `Security ID missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.price || orderData.price <= 0) {
+                const errorMsg = `Entry price missing or invalid for order ${orderId}: ${orderData.price}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.quantity || orderData.quantity <= 0) {
+                const errorMsg = `Invalid quantity for order ${orderId}: ${orderData.quantity}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 3. Calculate remaining quantity after TP1 sell
+            const originalQuantity = orderData.quantity;
+            const remainingQuantity = originalQuantity - tp1SellQuantity;
+
+            if (remainingQuantity <= 0) {
+                const errorMsg = `No remaining quantity to sell for order ${orderId}. Original: ${originalQuantity}, TP1 Sold: ${tp1SellQuantity}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 4. For NSE_FNO orders, ensure quantity is in multiples of 75
+            let sellQuantity: number;
+            const exchangeSegment = orderData.exchange_segment;
+
+            if (exchangeSegment === 'NSE_FNO') {
+                // Round down to nearest multiple of 75
+                sellQuantity = Math.floor(remainingQuantity / 75) * 75;
+
+                // Ensure we don't sell 0 (minimum should be 75 if remaining quantity allows)
+                if (sellQuantity === 0 && remainingQuantity >= 75) {
+                    sellQuantity = 75;
+                } else if (sellQuantity === 0) {
+                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 75 for NSE_FNO order ${orderId}`;
+                    logger.error(errorMsg);
+                    return {
+                        success: false,
+                        message: errorMsg,
+                    };
+                }
+            } else {
+                // For non-NSE_FNO orders, use remaining quantity as is
+                sellQuantity = remainingQuantity;
+            }
+
+            if (sellQuantity <= 0) {
+                const errorMsg = `Calculated sell quantity is 0 or negative for order ${orderId}. Remaining quantity: ${remainingQuantity}, Exchange: ${exchangeSegment}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 5. Prepare request body (LIMIT order at entry price)
+            const requestBody = {
+                dhanClientId: dhanClientId,
+                transactionType: 'SELL',
+                exchangeSegment: orderData.exchange_segment,
+                productType: orderData.product_type || 'INTRADAY',
+                orderType: 'LIMIT',
+                validity: orderData.validity || 'DAY',
+                securityId: String(orderData.securityid),
+                quantity: sellQuantity,
+                price: orderData.price, // Entry price for LIMIT order
+                afterMarketOrder: false,
+            };
+
+            logger.info(
+                `Placing LIMIT SELL order after TP1 for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            // 6. Call Dhan API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
+
+            // Log request body to console before API call
+            console.log(
+                `[TP1 LIMIT SELL Order] Request Body for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+                body: JSON.stringify(requestBody),
+            });
+
+            // Log request body to console after API call
+            console.log(
+                `[TP1 LIMIT SELL Order] Request Body sent for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error placing LIMIT SELL order: ${response.status} - ${errorText}`,
+                );
+                return {
+                    success: false,
+                    message: `DhanHQ API error: ${response.status} - ${errorText}`,
+                };
+            }
+
+            const responseData: any = await response.json();
+            logger.info(
+                `LIMIT SELL order placed successfully after TP1 for order ${orderId}:`,
+                JSON.stringify(responseData, null, 2),
+            );
+
+            // Extract order ID from response
+            const placedOrderId =
+                responseData.orderId ||
+                responseData.order_id ||
+                responseData.data?.orderId ||
+                responseData.data?.order_id ||
+                null;
+
+            const exchangeOrderId =
+                responseData.exchangeOrderId ||
+                responseData.exchange_order_id ||
+                responseData.data?.exchangeOrderId ||
+                responseData.data?.exchange_order_id ||
+                null;
+
+            return {
+                success: true,
+                orderId: placedOrderId,
+                exchangeOrderId: exchangeOrderId,
+                message: `LIMIT SELL order placed successfully. Quantity: ${sellQuantity}, Price: ${orderData.price}`,
+            };
+        } catch (error: any) {
+            logger.error(
+                `Unexpected error placing TP1 LIMIT SELL order for order ${orderId}: ${error.message}`,
+                error,
+            );
+            return {
+                success: false,
+                message: `Failed to place order: ${error.message}`,
+            };
+        }
+    }
+    /**
+     * Find LIMIT order ID that was placed after TP1
+     * Fetches from Dhan API and finds the most recent LIMIT SELL order
+     */
+    async findLimitOrderId(
+        userId: string,
+        originalOrderId: string,
+        securityId: string,
+    ): Promise<{
+        success: boolean;
+        limitOrderId?: string;
+        message: string;
+    }> {
+        logger.info(
+            `Finding LIMIT order ID for order ${originalOrderId} and security ${securityId}`,
+        );
+
+        try {
+            // 1. Get user profile to fetch access token
+            const profile = await this.supabaseService.getProfile(userId);
+            if (!profile || !profile.dhan_access_token) {
+                const errorMsg = `DhanHQ access token not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const accessToken = profile.dhan_access_token;
+
+            // 2. Fetch orders from Dhan API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
+            const response = await fetch(apiUrl, {
+                method: 'GET',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error fetching orders: ${response.status} - ${errorText}`,
+                );
+                return {
+                    success: false,
+                    message: `DhanHQ API error: ${response.status} - ${errorText}`,
+                };
+            }
+
+            const ordersData: any = await response.json();
+
+            // Handle different response formats
+            let orders: any[] = [];
+            if (Array.isArray(ordersData)) {
+                orders = ordersData;
+            } else if (ordersData?.data && Array.isArray(ordersData.data)) {
+                orders = ordersData.data;
+            } else if (ordersData?.orders && Array.isArray(ordersData.orders)) {
+                orders = ordersData.orders;
+            }
+
+            // 3. Find LIMIT SELL order for this security
+            // Filter: SELL orders, LIMIT type, matching securityId, most recent
+            const limitOrders = orders
+                .filter(
+                    (order) =>
+                        (order.transactionType === 'SELL' ||
+                            order.transaction_type === 'SELL') &&
+                        (order.orderType === 'LIMIT' ||
+                            order.order_type === 'LIMIT') &&
+                        (String(order.securityId) === String(securityId) ||
+                            String(order.security_id) === String(securityId) ||
+                            String(order.securityid) === String(securityId)),
+                )
+                .sort((a, b) => {
+                    // Sort by order entry time (most recent first)
+                    const timeA =
+                        new Date(
+                            a.orderEntryTime ||
+                                a.order_entry_time ||
+                                a.orderDateTime ||
+                                a.order_date_time ||
+                                0,
+                        ).getTime() || 0;
+                    const timeB =
+                        new Date(
+                            b.orderEntryTime ||
+                                b.order_entry_time ||
+                                b.orderDateTime ||
+                                b.order_date_time ||
+                                0,
+                        ).getTime() || 0;
+                    return timeB - timeA; // Descending (newest first)
+                });
+
+            if (limitOrders.length === 0) {
+                const errorMsg = `No LIMIT SELL order found for security ${securityId}`;
+                logger.warn(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // Get the most recent LIMIT order
+            const limitOrder = limitOrders[0];
+            const limitOrderId =
+                limitOrder.orderId ||
+                limitOrder.order_id ||
+                limitOrder.exchangeOrderId ||
+                limitOrder.exchange_order_id ||
+                null;
+
+            if (!limitOrderId) {
+                const errorMsg = `LIMIT order found but no order ID available`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            logger.info(
+                `Found LIMIT order ID: ${limitOrderId} for security ${securityId}`,
+            );
+
+            return {
+                success: true,
+                limitOrderId: limitOrderId,
+                message: `LIMIT order ID found: ${limitOrderId}`,
+            };
+        } catch (error: any) {
+            logger.error(
+                `Unexpected error finding LIMIT order ID: ${error.message}`,
+                error,
+            );
+            return {
+                success: false,
+                message: `Failed to find LIMIT order: ${error.message}`,
+            };
+        }
+    }
+
+    /**
+     * Cancel order via Dhan API
+     * Used to cancel LIMIT order before placing TP2 MARKET order
+     */
+    async cancelOrder(
+        userId: string,
+        orderIdToCancel: string,
+    ): Promise<{
+        success: boolean;
+        message: string;
+    }> {
+        logger.info(`Cancelling order ${orderIdToCancel} for user ${userId}`);
+
+        try {
+            // 1. Get user profile to fetch access token
+            const profile = await this.supabaseService.getProfile(userId);
+            if (!profile || !profile.dhan_access_token) {
+                const errorMsg = `DhanHQ access token not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const accessToken = profile.dhan_access_token;
+
+            // 2. Call Dhan API to cancel order
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders/${orderIdToCancel}`;
+
+            logger.info(`Cancelling order via Dhan API: ${apiUrl}`);
+
+            // Log cancellation request
+            console.log(
+                `[Cancel Order] Cancelling order ${orderIdToCancel} for user ${userId}`,
+            );
+
+            const response = await fetch(apiUrl, {
+                method: 'DELETE',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+            });
+
+            // Log response
+            console.log(
+                `[Cancel Order] Response for order ${orderIdToCancel}: Status ${response.status}`,
+            );
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error cancelling order: ${response.status} - ${errorText}`,
+                );
+                return {
+                    success: false,
+                    message: `DhanHQ API error: ${response.status} - ${errorText}`,
+                };
+            }
+
+            const responseData: any = await response.json();
+            logger.info(
+                `Order cancelled successfully: ${orderIdToCancel}`,
+                JSON.stringify(responseData, null, 2),
+            );
+
+            return {
+                success: true,
+                message: `Order ${orderIdToCancel} cancelled successfully`,
+            };
+        } catch (error: any) {
+            logger.error(
+                `Unexpected error cancelling order ${orderIdToCancel}: ${error.message}`,
+                error,
+            );
+            return {
+                success: false,
+                message: `Failed to cancel order: ${error.message}`,
+            };
+        }
+    }
+
+    /**
+     * Place MARKET SELL order via Dhan API when TP2 is hit
+     * This places a MARKET order for remaining quantity after TP1 and LIMIT order
+     */
+    async placeTP2SellOrder(
+        userId: string,
+        orderId: string,
+    ): Promise<{
+        success: boolean;
+        orderId?: string;
+        exchangeOrderId?: string;
+        message: string;
+    }> {
+        logger.info(
+            `Placing TP2 MARKET SELL order for order ${orderId} for user ${userId}`,
+        );
+
+        try {
+            // 1. Get user profile to fetch dhan_client_id and access token
+            const profile = await this.supabaseService.getProfile(userId);
+            if (!profile || !profile.dhan_access_token) {
+                const errorMsg = `DhanHQ access token not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!profile.dhan_client_id) {
+                const errorMsg = `DhanHQ client ID not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const accessToken = profile.dhan_access_token;
+            const dhanClientId = profile.dhan_client_id;
+
+            // 2. Get order details from database
+            if (!this.supabaseService.isDatabaseConnected()) {
+                const errorMsg = 'Database not connected';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                const errorMsg = 'Database client not available';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const { data: orderData, error: orderError } = await client
+                .from('trade_orders')
+                .select(
+                    'exchange_segment, product_type, validity, securityid, quantity',
+                )
+                .eq('order_id', orderId)
+                .single();
+
+            if (orderError || !orderData) {
+                const errorMsg = `Order ${orderId} not found in database`;
+                logger.error(errorMsg, orderError);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // Validate required fields
+            if (!orderData.exchange_segment) {
+                const errorMsg = `Exchange segment missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.securityid) {
+                const errorMsg = `Security ID missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.quantity || orderData.quantity <= 0) {
+                const errorMsg = `Invalid quantity for order ${orderId}: ${orderData.quantity}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 3. Calculate remaining quantity
+            // Remaining = Original - TP1 Sold - LIMIT Order Quantity
+            // We need to fetch TP1 sell quantity and LIMIT order quantity
+            // For now, we'll calculate: Original - (Original / 2) - (Remaining after TP1 / 2)
+            // Actually, simpler: Remaining = Original - TP1 Sold - LIMIT Sold
+            // But we need to know LIMIT order quantity. Let's fetch from Dhan orders API or calculate
+
+            // Calculate TP1 sell quantity
+            let tp1SellQuantity: number;
+            if (orderData.exchange_segment === 'NSE_FNO') {
+                const originalQty = orderData.quantity;
+                if (originalQty === 75) {
+                    tp1SellQuantity = 75;
+                } else {
+                    const halfQty = Math.floor(originalQty / 2);
+                    tp1SellQuantity = Math.floor(halfQty / 75) * 75;
+                    if (tp1SellQuantity === 0 && originalQty >= 75) {
+                        tp1SellQuantity = 75;
+                    }
+                }
+            } else {
+                tp1SellQuantity = Math.floor(orderData.quantity / 2);
+            }
+
+            // Calculate LIMIT order quantity (remaining after TP1)
+            const remainingAfterTP1 = orderData.quantity - tp1SellQuantity;
+            let limitOrderQuantity: number;
+            if (orderData.exchange_segment === 'NSE_FNO') {
+                limitOrderQuantity = Math.floor(remainingAfterTP1 / 75) * 75;
+                if (limitOrderQuantity === 0 && remainingAfterTP1 >= 75) {
+                    limitOrderQuantity = 75;
+                }
+            } else {
+                limitOrderQuantity = remainingAfterTP1;
+            }
+
+            // Calculate final remaining quantity for TP2
+            const remainingQuantity =
+                orderData.quantity - tp1SellQuantity - limitOrderQuantity;
+
+            if (remainingQuantity <= 0) {
+                const errorMsg = `No remaining quantity to sell for TP2. Original: ${orderData.quantity}, TP1 Sold: ${tp1SellQuantity}, LIMIT Sold: ${limitOrderQuantity}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 4. For NSE_FNO orders, ensure quantity is in multiples of 75
+            let sellQuantity: number;
+            const exchangeSegment = orderData.exchange_segment;
+
+            if (exchangeSegment === 'NSE_FNO') {
+                // Round down to nearest multiple of 75
+                sellQuantity = Math.floor(remainingQuantity / 75) * 75;
+
+                // Ensure we don't sell 0 (minimum should be 75 if remaining quantity allows)
+                if (sellQuantity === 0 && remainingQuantity >= 75) {
+                    sellQuantity = 75;
+                } else if (sellQuantity === 0) {
+                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 75 for NSE_FNO order ${orderId}`;
+                    logger.error(errorMsg);
+                    return {
+                        success: false,
+                        message: errorMsg,
+                    };
+                }
+            } else {
+                // For non-NSE_FNO orders, use remaining quantity as is
+                sellQuantity = remainingQuantity;
+            }
+
+            if (sellQuantity <= 0) {
+                const errorMsg = `Calculated sell quantity is 0 or negative for order ${orderId}. Remaining quantity: ${remainingQuantity}, Exchange: ${exchangeSegment}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 5. Prepare request body (MARKET order for remaining quantity)
+            const requestBody = {
+                dhanClientId: dhanClientId,
+                transactionType: 'SELL',
+                exchangeSegment: orderData.exchange_segment,
+                productType: orderData.product_type || 'INTRADAY',
+                orderType: 'MARKET',
+                validity: orderData.validity || 'DAY',
+                securityId: String(orderData.securityid),
+                quantity: sellQuantity,
+                afterMarketOrder: false,
+            };
+
+            logger.info(
+                `Placing TP2 MARKET SELL order for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            // 6. Call Dhan API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
+
+            // Log request body to console before API call
+            console.log(
+                `[TP2 MARKET SELL Order] Request Body for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+                body: JSON.stringify(requestBody),
+            });
+
+            // Log request body to console after API call
+            console.log(
+                `[TP2 MARKET SELL Order] Request Body sent for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error placing TP2 MARKET SELL order: ${response.status} - ${errorText}`,
+                );
+                return {
+                    success: false,
+                    message: `DhanHQ API error: ${response.status} - ${errorText}`,
+                };
+            }
+
+            const responseData: any = await response.json();
+            logger.info(
+                `TP2 MARKET SELL order placed successfully for order ${orderId}:`,
+                JSON.stringify(responseData, null, 2),
+            );
+
+            // Extract order ID from response
+            const placedOrderId =
+                responseData.orderId ||
+                responseData.order_id ||
+                responseData.data?.orderId ||
+                responseData.data?.order_id ||
+                null;
+
+            const exchangeOrderId =
+                responseData.exchangeOrderId ||
+                responseData.exchange_order_id ||
+                responseData.data?.exchangeOrderId ||
+                responseData.data?.exchange_order_id ||
+                null;
+
+            return {
+                success: true,
+                orderId: placedOrderId,
+                exchangeOrderId: exchangeOrderId,
+                message: `TP2 MARKET SELL order placed successfully. Quantity: ${sellQuantity}`,
+            };
+        } catch (error: any) {
+            logger.error(
+                `Unexpected error placing TP2 MARKET SELL order for order ${orderId}: ${error.message}`,
                 error,
             );
             return {
