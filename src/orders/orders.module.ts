@@ -14,29 +14,34 @@ import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
 
 @Module({
-  imports: [CoreModule, DatabaseModule, forwardRef(() => MarketWebSocketModule)],
-  controllers: [OrdersController],
-  providers: [OrdersService, OrdersPollingService],
-  exports: [OrdersService, OrdersPollingService],
+    imports: [
+        CoreModule,
+        DatabaseModule,
+        forwardRef(() => MarketWebSocketModule),
+    ],
+    controllers: [OrdersController],
+    providers: [OrdersService, OrdersPollingService],
+    exports: [OrdersService, OrdersPollingService],
 })
 export class OrdersModule implements OnModuleInit {
-  constructor(
-    private readonly ordersPollingService: OrdersPollingService,
-    private readonly marketGateway: MarketGateway,
-    private readonly ordersService: OrdersService,
-    private readonly marketFeedWorkerService: MarketFeedWorkerService,
-    private readonly healthService: HealthService,
-  ) {}
+    constructor(
+        private readonly ordersPollingService: OrdersPollingService,
+        private readonly marketGateway: MarketGateway,
+        private readonly ordersService: OrdersService,
+        private readonly marketFeedWorkerService: MarketFeedWorkerService,
+        private readonly healthService: HealthService,
+    ) {}
 
-  onModuleInit() {
-    // Wire up the services to avoid circular dependency
-    this.marketGateway.setOrdersPollingService(this.ordersPollingService);
-    // Set MarketFeedWorkerService in OrdersService after initialization
-    this.ordersService.setMarketFeedWorkerService(this.marketFeedWorkerService);
-    // Set HealthService in OrdersPollingService after initialization
-    this.ordersPollingService.setHealthService(this.healthService);
-    // Set OrdersPollingService in HealthService after initialization
-    this.healthService.setOrdersPollingService(this.ordersPollingService);
-  }
+    onModuleInit() {
+        // Wire up the services to avoid circular dependency
+        this.marketGateway.setOrdersPollingService(this.ordersPollingService);
+        // Set MarketFeedWorkerService in OrdersService after initialization
+        this.ordersService.setMarketFeedWorkerService(
+            this.marketFeedWorkerService,
+        );
+        // Set HealthService in OrdersPollingService after initialization
+        this.ordersPollingService.setHealthService(this.healthService);
+        // Set OrdersPollingService in HealthService after initialization
+        this.healthService.setOrdersPollingService(this.ordersPollingService);
+    }
 }
-

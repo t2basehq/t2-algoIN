@@ -173,12 +173,16 @@ body::before {
 
 /* Dim page content section when killswitch is active */
 .page-content-section {
-    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
+    transition:
+        opacity 0.3s ease-in-out,
+        filter 0.3s ease-in-out;
 }
 
 /* Dim header when killswitch is active (fallback for inline styles) */
 header {
-    transition: opacity 0.3s ease-in-out, filter 0.3s ease-in-out;
+    transition:
+        opacity 0.3s ease-in-out,
+        filter 0.3s ease-in-out;
 }
 
 /* Keep status indicator and killswitch button fully visible and active */
@@ -363,6 +367,76 @@ header {
 .notification-close:hover {
     opacity: 1;
     background: rgba(0, 0, 0, 0.1);
+}
+
+/* Notification tooltip styles */
+.notification-item.notification-with-tooltip .notification-message {
+    position: relative;
+    cursor: help;
+}
+
+.notification-item.notification-with-tooltip .notification-message::before {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    padding: 0.75rem 1rem;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    max-width: 500px;
+    min-width: 250px;
+    max-height: 400px;
+    overflow-y: auto;
+    box-shadow: var(--shadow-lg);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        opacity var(--transition-base),
+        transform var(--transition-base),
+        visibility var(--transition-base);
+    visibility: hidden;
+    z-index: 1000;
+    text-align: left;
+    word-break: break-word;
+}
+
+.notification-item.notification-with-tooltip .notification-message::after {
+    content: '';
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: var(--border-color);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        opacity var(--transition-base),
+        transform var(--transition-base),
+        visibility var(--transition-base);
+    visibility: hidden;
+    z-index: 1001;
+}
+
+.notification-item.notification-with-tooltip
+    .notification-message:hover::before,
+.notification-item.notification-with-tooltip
+    .notification-message:hover::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) translateY(-4px);
+}
+
+.notification-item.notification-with-tooltip
+    .notification-message:hover::after {
+    transform: translateX(-50%);
 }
 
 .notification-close:active {
@@ -586,8 +660,26 @@ header::before {
 
 .notifications-header > div:first-child {
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+.notifications-header > div:first-child h1 {
+    margin: 0;
+}
+
+.notifications-header > div:first-child > div {
+    display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.notifications-subtitle {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    font-weight: 400;
 }
 
 .unread-badge {
@@ -1134,7 +1226,6 @@ header::before {
     padding: 24px;
     box-shadow: var(--shadow-lg);
     border: 1px solid var(--border-color);
-    transition: all var(--transition-base);
     position: relative;
     overflow: hidden;
     animation: fadeIn 0.4s ease-out;
@@ -1149,19 +1240,9 @@ header::before {
     height: 3px;
     background: var(--gradient-primary);
     opacity: 0;
-    transition: opacity var(--transition-base);
 }
 
-.card:hover {
-    transform: translateY(-6px);
-    box-shadow: var(--shadow-xl), var(--shadow-glow);
-    border-color: var(--primary-color);
-    background: var(--bg-card-hover);
-}
-
-.card:hover::before {
-    opacity: 1;
-}
+/* Card hover effects removed */
 
 .card-header {
     display: flex;
@@ -1205,6 +1286,18 @@ header::before {
     background: var(--gradient-success);
 }
 
+.changelog-card {
+    border-left: 4px solid var(--info-color);
+}
+
+.changelog-card::before {
+    background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%);
+}
+
+.changelog-card .card-header {
+    border-bottom: none;
+}
+
 .portfolio-card {
     border-left: 4px solid var(--warning-color);
 }
@@ -1237,6 +1330,49 @@ header::before {
     -webkit-text-fill-color: transparent;
     background-clip: text;
     margin: 0;
+}
+
+.positions-header-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.exchange-segment-filter {
+    padding: 6px 10px;
+    padding-right: 28px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12'%3E%3Cpath fill='%23cbd5e1' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 10px;
+    min-width: 130px;
+    height: 36px;
+}
+
+.exchange-segment-filter:hover {
+    border-color: var(--border-light);
+    background-color: var(--bg-elevated);
+}
+
+.exchange-segment-filter:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.exchange-segment-filter option {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    padding: 8px;
 }
 
 .refresh-button {
@@ -2015,6 +2151,245 @@ header::before {
     font-weight: 500;
     letter-spacing: 1px;
     text-transform: uppercase;
+}
+
+/* ============================================
+   CHANGELOG CARD STYLES
+   ============================================ */
+
+.changelog-list {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0;
+}
+
+.changelog-item {
+    display: flex;
+    gap: 16px;
+    position: relative;
+    padding-top: 20px;
+    overflow: visible;
+}
+
+.changelog-item:first-child,
+.changelog-item:last-child {
+    padding-top: 0;
+}
+
+.changelog-timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 20px;
+}
+
+.changelog-timeline::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--info-color);
+    border: 2px solid var(--bg-card);
+    box-shadow: 0 0 0 2px var(--info-color);
+    position: relative;
+    z-index: 2;
+}
+
+.changelog-timeline-line {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: calc(100% + 20px);
+    background: var(--border-color);
+    z-index: 1;
+}
+
+.changelog-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 2px;
+    position: relative;
+    overflow: visible;
+}
+
+.changelog-time {
+    font-size: 0.75rem;
+    color: var(--text-tertiary);
+    font-weight: 500;
+    margin-bottom: 2px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.changelog-new-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    background: var(--success-color);
+    color: white;
+    font-size: 0.65rem;
+    font-weight: 600;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+    animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+    0%,
+    100% {
+        opacity: 1;
+        box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+    }
+    50% {
+        opacity: 0.8;
+        box-shadow: 0 0 12px rgba(16, 185, 129, 0.6);
+    }
+}
+
+.changelog-message {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    transition: color var(--transition-fast);
+    position: relative;
+}
+
+.changelog-item:hover .changelog-message {
+    color: var(--text-primary);
+}
+
+/* Tooltip for changelog message - only show cursor when tooltip exists */
+.changelog-message[data-tooltip]:not([data-tooltip='']) {
+    cursor: help;
+}
+
+/* Tooltip for changelog message */
+.changelog-message[data-tooltip]:not([data-tooltip='']):hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 14px;
+    background: rgba(0, 0, 0, 0.95);
+    color: #ffffff;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    border-radius: 8px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    max-width: 350px;
+    min-width: 200px;
+    box-shadow:
+        0 4px 16px rgba(0, 0, 0, 0.4),
+        0 0 0 1px rgba(255, 255, 255, 0.1);
+    z-index: 10000;
+    pointer-events: none;
+    animation: tooltipFadeIn 0.2s ease-out;
+    backdrop-filter: blur(10px);
+}
+
+.changelog-message[data-tooltip]:not([data-tooltip='']):hover::before {
+    content: '';
+    position: absolute;
+    bottom: calc(100% + 2px);
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: rgba(0, 0, 0, 0.95);
+    z-index: 10001;
+    pointer-events: none;
+    animation: tooltipFadeIn 0.2s ease-out;
+}
+
+@keyframes tooltipFadeIn {
+    from {
+        opacity: 0;
+        transform: translateX(-50%) translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+    }
+}
+
+/* Placeholder styles for empty slots */
+.changelog-item-placeholder {
+    opacity: 0.3;
+}
+
+.changelog-item-placeholder .changelog-timeline::before {
+    background: var(--border-color);
+    box-shadow: 0 0 0 2px var(--border-color);
+}
+
+.changelog-time-placeholder,
+.changelog-message-placeholder {
+    height: 12px;
+    background: var(--border-color);
+    border-radius: 4px;
+    opacity: 0.5;
+}
+
+.changelog-time-placeholder {
+    width: 60px;
+    margin-bottom: 8px;
+}
+
+.changelog-message-placeholder {
+    width: 80%;
+}
+
+.changelog-error,
+.changelog-empty {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-tertiary);
+    font-size: 0.9rem;
+}
+
+.changelog-error p,
+.changelog-empty p {
+    margin: 0;
+}
+
+.changelog-view-all {
+    margin-top: 16px;
+    padding-top: 16px;
+    padding-left: 36px;
+    text-align: left;
+}
+
+.changelog-view-all-link {
+    background: none;
+    border: none;
+    color: var(--text-tertiary);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color var(--transition-fast);
+    padding: 0;
+    text-decoration: none;
+    outline: none;
+}
+
+.changelog-view-all-link:focus,
+.changelog-view-all-link:active {
+    outline: none;
+    border: none;
+    box-shadow: none;
+}
+
+.changelog-view-all-link:hover {
+    color: var(--text-secondary);
 }
 
 @keyframes timePulse {
@@ -3202,7 +3577,7 @@ input:focus {
     height: 100%;
     background: rgba(0, 0, 0, 0.75);
     backdrop-filter: blur(4px);
-    z-index: 9998;
+    z-index: 10002;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3222,7 +3597,7 @@ input:focus {
     box-shadow:
         0 10px 40px rgba(0, 0, 0, 0.6),
         0 0 20px rgba(59, 130, 246, 0.15);
-    z-index: 9999;
+    z-index: 10003;
     min-width: 320px;
     max-width: 420px;
     width: auto;
@@ -3541,6 +3916,41 @@ input:focus {
     width: 18px;
     height: 18px;
     transition: all var(--transition-base);
+}
+
+/* Notification badge (red dot indicator) */
+.notification-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    background: var(--danger-color);
+    color: var(--text-primary);
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3), 0 0 0 2px var(--bg-primary);
+    animation: pulse 2s ease-in-out infinite;
+    z-index: 10;
+    white-space: nowrap;
+}
+
+/* Pulse animation for notification badge */
+@keyframes pulse {
+    0%, 100% {
+        transform: scale(1);
+        opacity: 1;
+    }
+    50% {
+        transform: scale(1.1);
+        opacity: 0.9;
+    }
 }
 
 /* ============================================
@@ -5760,7 +6170,11 @@ input:focus {
 }
 
 .telegram-help-box {
-    background: linear-gradient(135deg, var(--bg-tertiary) 0%, var(--bg-elevated) 100%);
+    background: linear-gradient(
+        135deg,
+        var(--bg-tertiary) 0%,
+        var(--bg-elevated) 100%
+    );
     border: 1px solid var(--border-color);
     border-radius: 12px;
     padding: 0;

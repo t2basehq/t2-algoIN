@@ -416,7 +416,7 @@ export class HealthService {
         ordersPolling: {
             lastHeartbeatAt: string | null;
             lastCycleMs: number | null;
-            status: 'operational' | 'degraded' | 'down';
+            status: 'operational' | 'degraded' | 'down' | 'idle';
         };
         marketFeedWorker: {
             lastHeartbeatAt: string | null;
@@ -426,7 +426,7 @@ export class HealthService {
         tpEngine: {
             lastHeartbeatAt: string | null;
             lastCycleMs: number | null;
-            status: 'operational' | 'degraded' | 'down';
+            status: 'operational' | 'degraded' | 'down' | 'idle';
         };
         notifications: {
             lastHeartbeatAt: string | null;
@@ -437,13 +437,64 @@ export class HealthService {
     } {
         const now = new Date();
 
-        // Orders polling worker
+        // Orders polling worker - check if there are active users first
+        // Only show status as operational/degraded/down if there are active users
+        // Otherwise show as 'idle' (not polling any users)
         const ordersPollingHeartbeat =
             this.workerHeartbeats.get('ordersPolling');
-        const ordersPollingStatus = this.getWorkerStatus(
-            ordersPollingHeartbeat,
-            now,
-        );
+
+        // Check if there are active users to poll for FIRST
+        // This is the primary check - if no active users, always return 'idle'
+        let hasActiveUsers = false;
+        if (
+            this.ordersPollingService &&
+            typeof this.ordersPollingService.getActiveUsersCount === 'function'
+        ) {
+            try {
+                const activeUsersCount =
+                    this.ordersPollingService.getActiveUsersCount();
+                hasActiveUsers = activeUsersCount > 0;
+                this.logger.debug(
+                    `Orders polling: activeUsersCount=${activeUsersCount}, hasActiveUsers=${hasActiveUsers}`,
+                );
+            } catch (error) {
+                // If we can't check, assume no active users (idle state)
+                this.logger.debug(
+                    'Could not check active users count for orders polling:',
+                    error,
+                );
+                hasActiveUsers = false;
+            }
+        } else {
+            // Service not available or method doesn't exist - assume idle (not an error)
+            this.logger.debug(
+                'Orders polling service not available or method missing, assuming idle state',
+            );
+            hasActiveUsers = false;
+        }
+
+        // Determine status based on active users
+        let ordersPollingStatus: 'operational' | 'degraded' | 'down' | 'idle';
+
+        if (!hasActiveUsers) {
+            // No active users - worker is idle (not polling anything)
+            // This is fine, not an error - ALWAYS return 'idle' in this case
+            // Do NOT check heartbeat when there are no active users
+            ordersPollingStatus = 'idle';
+            this.logger.debug(
+                `Orders polling: no active users, status=idle (heartbeat check skipped)`,
+            );
+        } else {
+            // There are active users - check heartbeat status to determine if worker is operational
+            const heartbeatStatus = this.getWorkerStatus(
+                ordersPollingHeartbeat,
+                now,
+            );
+            ordersPollingStatus = heartbeatStatus;
+            this.logger.debug(
+                `Orders polling: hasActiveUsers=true, heartbeatStatus=${heartbeatStatus}, finalStatus=${ordersPollingStatus}`,
+            );
+        }
 
         // Market feed worker (use last tick from WS service)
         const wsMetrics = this.dhanWebSocketService.getHealthMetrics();
@@ -455,24 +506,59 @@ export class HealthService {
             now,
         );
 
-        // TP engine (use market feed worker's last compare)
+        // TP engine - check if there are active sessions first
+        // Only show status as operational/degraded/down if there are active sessions
+        // Otherwise show as 'idle' (not monitoring any orders)
         const tpEngineHeartbeat = this.workerHeartbeats.get('tpEngine');
-        const tpEngineStatus = this.getWorkerStatus(tpEngineHeartbeat, now);
+        let tpEngineStatus: 'operational' | 'degraded' | 'down' | 'idle' =
+            'idle';
 
-        // Notifications (use last notification success)
-        const notificationsStatus = this.getWorkerStatus(
-            {
-                lastHeartbeatAt: this.lastNotificationSuccessAt,
-                lastCycleMs: null,
-            },
-            now,
-        );
+        // Check if there are active sessions (orders with swing values being monitored)
+        const activeSessionsCount =
+            this.marketFeedWorkerService?.getActiveSessionsCount() ?? 0;
+        const hasActiveSessions = activeSessionsCount > 0;
 
-        // Overall status (worst case)
+        if (hasActiveSessions) {
+            // Only check heartbeat status if there are active sessions
+            tpEngineStatus = this.getWorkerStatus(tpEngineHeartbeat, now);
+        } else {
+            // No active sessions - engine is idle (not monitoring anything)
+            tpEngineStatus = 'idle';
+        }
+
+        // Notifications - custom logic:
+        // - If null (no notifications created yet) → "operational" (system ready, just not used)
+        // - If recent (≤ 15 minutes) → "operational"
+        // - If old (> 15 minutes) → "down" (potential issue)
+        let notificationsStatus: 'operational' | 'degraded' | 'down' =
+            'operational';
+        if (!this.lastNotificationSuccessAt) {
+            // No notifications created yet - system is ready, just not used
+            // This is fine, not an error
+            notificationsStatus = 'operational';
+        } else {
+            // Check age of last successful notification
+            const ageSeconds = Math.floor(
+                (now.getTime() - this.lastNotificationSuccessAt.getTime()) /
+                    1000,
+            );
+
+            if (ageSeconds <= NOTIFICATIONS_THRESHOLDS.LAST_SUCCESS_AGE_OK) {
+                // Recent success (≤ 15 minutes) - operational
+                notificationsStatus = 'operational';
+            } else {
+                // Last success was > 15 minutes ago - potential issue
+                notificationsStatus = 'down';
+            }
+        }
+
+        // Overall status (worst case, excluding 'idle' from consideration)
         const statuses = [
-            ordersPollingStatus,
+            ordersPollingStatus === 'idle'
+                ? 'operational'
+                : ordersPollingStatus, // Treat 'idle' as operational for overall status
             marketFeedWorkerStatus,
-            tpEngineStatus,
+            tpEngineStatus === 'idle' ? 'operational' : tpEngineStatus, // Treat 'idle' as operational for overall status
             notificationsStatus,
         ];
         let overallStatus: 'operational' | 'degraded' | 'down' = 'operational';

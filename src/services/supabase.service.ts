@@ -660,7 +660,7 @@ export class SupabaseService implements OnModuleInit {
             this.logger.debug(
                 `Fetching raw profile for user: ${userId} (type: ${typeof userId}, length: ${userId?.length || 0})`,
             );
-            
+
             // Ensure userId is a valid string
             if (!userId || typeof userId !== 'string') {
                 this.logger.error(
@@ -680,25 +680,26 @@ export class SupabaseService implements OnModuleInit {
             if (error) {
                 if (error.code === 'PGRST116') {
                     // Not found - this is expected if profile doesn't exist
-                    this.logger.log(`Profile not found for user ${userId} (PGRST116)`);
+                    this.logger.log(
+                        `Profile not found for user ${userId} (PGRST116)`,
+                    );
                     return null;
                 }
-                
+
                 // Log detailed error information
-                this.logger.error(
-                    `Failed to get profile for user ${userId}:`,
-                    {
-                        code: error.code,
-                        message: (error as any).message || String(error),
-                        details: (error as any).details,
-                        hint: (error as any).hint,
-                    },
-                );
+                this.logger.error(`Failed to get profile for user ${userId}:`, {
+                    code: error.code,
+                    message: (error as any).message || String(error),
+                    details: (error as any).details,
+                    hint: (error as any).hint,
+                });
                 return null;
             }
 
             if (!data) {
-                this.logger.log(`No data returned for user ${userId} (data is null/undefined)`);
+                this.logger.log(
+                    `No data returned for user ${userId} (data is null/undefined)`,
+                );
                 return null;
             }
 
@@ -728,11 +729,11 @@ export class SupabaseService implements OnModuleInit {
             // Use service role client if available (bypasses RLS), otherwise use regular client
             // This ensures we can read profiles that were written with service role client
             const clientToUse = this.serviceRoleClient || this.client;
-            
+
             this.logger.debug(
                 `Fetching profile for user: ${userId} (using ${this.serviceRoleClient ? 'service role' : 'regular'} client)`,
             );
-            
+
             const { data, error } = await clientToUse
                 .from('profiles')
                 .select('*')
@@ -759,7 +760,9 @@ export class SupabaseService implements OnModuleInit {
             let decryptedAccessToken: string | undefined = undefined;
             if (data.dhan_access_token) {
                 try {
-                    decryptedAccessToken = await decrypt(data.dhan_access_token);
+                    decryptedAccessToken = await decrypt(
+                        data.dhan_access_token,
+                    );
                     this.logger.debug(
                         `Successfully decrypted access token for user: ${userId}`,
                     );
@@ -984,12 +987,14 @@ export class SupabaseService implements OnModuleInit {
 
             // Token validity doesn't need encryption
             if (profileData.dhan_token_validity !== undefined) {
-                updateData.dhan_token_validity = profileData.dhan_token_validity || null;
+                updateData.dhan_token_validity =
+                    profileData.dhan_token_validity || null;
             }
 
             // Telegram chat ID doesn't need encryption
             if (profileData.telegram_chat_id !== undefined) {
-                updateData.telegram_chat_id = profileData.telegram_chat_id || null;
+                updateData.telegram_chat_id =
+                    profileData.telegram_chat_id || null;
             }
 
             // Check if there's anything to update
@@ -1084,7 +1089,8 @@ export class SupabaseService implements OnModuleInit {
                 id: profileRaw.id,
                 dhan_access_token: decryptedAccessToken,
                 dhan_client_id: profileRaw.dhan_client_id || undefined,
-                dhan_token_validity: profileRaw.dhan_token_validity || undefined,
+                dhan_token_validity:
+                    profileRaw.dhan_token_validity || undefined,
                 created_at: profileRaw.created_at,
                 updated_at: profileRaw.updated_at,
             };
@@ -1144,9 +1150,9 @@ export class SupabaseService implements OnModuleInit {
             }
 
             this.logger.log(
-                `Notification created successfully for user ${userId}`,
+                `Notification created successfully for user ${userId} (id: ${data?.id})`,
             );
-            
+
             return data as Notification;
         } catch (error) {
             this.logger.error('Error creating notification:', error);
@@ -1155,7 +1161,60 @@ export class SupabaseService implements OnModuleInit {
     }
 
     /**
+     * Check if a token expired notification already exists for a user
+     * Returns true if a similar notification exists within the last 24 hours
+     */
+    async hasTokenExpiredNotification(
+        userId: string,
+        message: string,
+    ): Promise<boolean> {
+        if (!this.isDatabaseConnected()) {
+            return false;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            // Check for notifications with the same message and type='error' within last 24 hours
+            const twentyFourHoursAgo = new Date();
+            twentyFourHoursAgo.setHours(twentyFourHoursAgo.getHours() - 24);
+
+            const { data, error } = await clientToUse
+                .from('notifications')
+                .select('id')
+                .eq('user_id', userId)
+                .eq('message', message)
+                .eq('type', 'error')
+                .gte('created_at', twentyFourHoursAgo.toISOString())
+                .limit(1);
+
+            if (error) {
+                this.logger.debug(
+                    `Error checking for existing token expired notification: ${error.message}`,
+                );
+                return false;
+            }
+
+            const exists = data && data.length > 0;
+            if (exists) {
+                this.logger.debug(
+                    `Token expired notification already exists for user ${userId} (within last 24 hours)`,
+                );
+            }
+
+            return exists;
+        } catch (error) {
+            this.logger.debug(
+                'Error checking for existing token expired notification:',
+                error,
+            );
+            return false;
+        }
+    }
+
+    /**
      * Get notifications for a user
+     * Uses service role client to bypass RLS, but still filters by user_id for security
      */
     async getNotifications(
         userId: string,
@@ -1171,16 +1230,39 @@ export class SupabaseService implements OnModuleInit {
             return [];
         }
 
-        if (!this.client) {
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
             this.logger.error('Supabase client not available');
             return [];
         }
 
+        if (!this.serviceRoleClient) {
+            this.logger.warn(
+                'Service role client not available. Notification fetching may fail due to RLS.',
+            );
+        }
+
         try {
-            let query = this.client
+            // Validate userId
+            if (!userId || typeof userId !== 'string') {
+                this.logger.error(
+                    `Invalid userId provided: ${userId} (type: ${typeof userId})`,
+                );
+                return [];
+            }
+
+            this.logger.debug(
+                `Fetching notifications for user: ${userId} (using ${this.serviceRoleClient ? 'service role' : 'regular'} client)`,
+            );
+
+            // Query all notifications - the service role client ensures we bypass RLS
+            // and get immediate read-after-write consistency
+            let query = clientToUse
                 .from('notifications')
                 .select('*')
-                .eq('user_id', userId)
+                .eq('user_id', userId.trim()) // Trim any whitespace
                 .order('created_at', { ascending: false });
 
             if (options?.isRead !== undefined) {
@@ -1202,14 +1284,41 @@ export class SupabaseService implements OnModuleInit {
                 );
             }
 
+            // Execute query - service role client ensures we read from primary database
+            // This provides immediate read-after-write consistency
+            const queryStartTime = Date.now();
             const { data, error } = await query;
+            const queryDuration = Date.now() - queryStartTime;
+
+            this.logger.debug(
+                `Notification query completed in ${queryDuration}ms for user: ${userId}`,
+            );
 
             if (error) {
-                this.logger.error('Failed to get notifications:', error);
+                this.logger.error(
+                    `Failed to get notifications: ${error.message || error}`,
+                    error,
+                );
                 return [];
             }
 
-            return (data || []) as Notification[];
+            const notifications = (data || []) as Notification[];
+            this.logger.debug(
+                `Successfully fetched ${notifications.length} notifications for user: ${userId}`,
+            );
+
+            // Sort by created_at descending to ensure newest first (in case of any ordering issues)
+            const sortedNotifications = notifications.sort((a, b) => {
+                const timeA = a.created_at
+                    ? new Date(a.created_at).getTime()
+                    : 0;
+                const timeB = b.created_at
+                    ? new Date(b.created_at).getTime()
+                    : 0;
+                return timeB - timeA;
+            });
+
+            return sortedNotifications;
         } catch (error: any) {
             // Catch all errors including network errors, database connection errors, etc.
             const errorMessage =
@@ -1224,6 +1333,7 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Mark notification as read
+     * Uses service role client to bypass RLS, but still filters by user_id for security
      */
     async markNotificationAsRead(
         notificationId: string,
@@ -1234,15 +1344,23 @@ export class SupabaseService implements OnModuleInit {
             return null;
         }
 
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
+            this.logger.error('Supabase client not available');
+            return null;
+        }
+
         try {
-            const { data, error } = await this.client
+            const { data, error } = await clientToUse
                 .from('notifications')
                 .update({
                     is_read: true,
                     read_at: new Date().toISOString(),
                 })
                 .eq('id', notificationId)
-                .eq('user_id', userId) // Ensure user owns the notification
+                .eq('user_id', userId.trim()) // Ensure user owns the notification
                 .select()
                 .single();
 
@@ -1263,6 +1381,7 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Mark all notifications as read for a user
+     * Uses service role client to bypass RLS, but still filters by user_id for security
      */
     async markAllNotificationsAsRead(userId: string): Promise<boolean> {
         if (!this.isDatabaseConnected()) {
@@ -1270,14 +1389,22 @@ export class SupabaseService implements OnModuleInit {
             return false;
         }
 
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
+            this.logger.error('Supabase client not available');
+            return false;
+        }
+
         try {
-            const { error } = await this.client
+            const { error } = await clientToUse
                 .from('notifications')
                 .update({
                     is_read: true,
                     read_at: new Date().toISOString(),
                 })
-                .eq('user_id', userId)
+                .eq('user_id', userId.trim())
                 .eq('is_read', false);
 
             if (error) {
@@ -1300,6 +1427,7 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Delete a notification
+     * Uses service role client to bypass RLS, but still filters by user_id for security
      */
     async deleteNotification(
         notificationId: string,
@@ -1310,12 +1438,20 @@ export class SupabaseService implements OnModuleInit {
             return false;
         }
 
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
+            this.logger.error('Supabase client not available');
+            return false;
+        }
+
         try {
-            const { error } = await this.client
+            const { error } = await clientToUse
                 .from('notifications')
                 .delete()
                 .eq('id', notificationId)
-                .eq('user_id', userId); // Ensure user owns the notification
+                .eq('user_id', userId.trim()); // Ensure user owns the notification
 
             if (error) {
                 this.logger.error('Failed to delete notification:', error);
@@ -1331,6 +1467,7 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Get unread notification count for a user
+     * Uses service role client to bypass RLS, but still filters by user_id for security
      */
     async getUnreadNotificationCount(userId: string): Promise<number> {
         if (!this.isDatabaseConnected()) {
@@ -1338,11 +1475,19 @@ export class SupabaseService implements OnModuleInit {
             return 0;
         }
 
+        // Use service role client if available (bypasses RLS), otherwise use regular client
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        if (!clientToUse) {
+            this.logger.error('Supabase client not available');
+            return 0;
+        }
+
         try {
-            const { count, error } = await this.client
+            const { count, error } = await clientToUse
                 .from('notifications')
                 .select('*', { count: 'exact', head: true })
-                .eq('user_id', userId)
+                .eq('user_id', userId.trim())
                 .eq('is_read', false);
 
             if (error) {

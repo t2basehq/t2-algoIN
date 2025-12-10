@@ -233,24 +233,44 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     return;
                 }
 
-                // Fetch trading symbol from database
+                // Fetch trading symbol and TP hit status from database
                 let tradingSymbol = 'N/A';
+                let is_tp1_hit = false;
+                let is_tp2_hit = false;
+
+                // Always load TP hit status from database first (database is source of truth)
+                // This ensures that when swing is deleted and re-added, we use the correct TP hit status
                 try {
                     if (this.supabaseService.isDatabaseConnected()) {
                         const client = this.supabaseService.getClient();
                         if (client) {
                             const { data } = await client
                                 .from('trade_orders')
-                                .select('trading_symbol')
+                                .select(
+                                    'trading_symbol, is_tp1_hit, is_tp2_hit',
+                                )
                                 .eq('order_id', event.orderId)
                                 .single();
-                            if (data?.trading_symbol) {
-                                tradingSymbol = data.trading_symbol;
+                            if (data) {
+                                if (data.trading_symbol) {
+                                    tradingSymbol = data.trading_symbol;
+                                }
+                                // Load TP hit status from database (database is source of truth)
+                                // This ensures deleted and re-added swings get correct status
+                                is_tp1_hit = data.is_tp1_hit === true;
+                                is_tp2_hit = data.is_tp2_hit === true;
                             }
                         }
                     }
                 } catch (dbError: any) {
-                    // Log removed - use default 'N/A'
+                    // If database query fails, fallback to existing session values
+                    const existingSession = this.activeSessions.get(
+                        event.orderId,
+                    );
+                    if (existingSession) {
+                        is_tp1_hit = existingSession.is_tp1_hit;
+                        is_tp2_hit = existingSession.is_tp2_hit;
+                    }
                 }
 
                 // Get spot instrument mapping
@@ -269,8 +289,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     spotExchangeSegment: spotMapping.spotExchangeSegment,
                     spotSecurityId: spotMapping.spotSecurityId,
                     tradingSymbol: tradingSymbol,
-                    is_tp1_hit: false, // Will be loaded from DB if exists
-                    is_tp2_hit: false,
+                    is_tp1_hit: is_tp1_hit,
+                    is_tp2_hit: is_tp2_hit,
                 });
             } else {
                 // Remove session if no swing data
@@ -285,8 +305,16 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
      * Add or update active session
      */
     private addOrUpdateSession(session: ActiveOrderSession): void {
+        // Use TP hit status from session parameter (loaded from database)
+        // This ensures that when swing is deleted and re-added, we use the correct status
+        // Database is the source of truth, so we trust the session values
+        const is_tp1_hit = session.is_tp1_hit;
+        const is_tp2_hit = session.is_tp2_hit;
+
         this.activeSessions.set(session.orderId, {
             ...session,
+            is_tp1_hit: is_tp1_hit,
+            is_tp2_hit: is_tp2_hit,
             lastCheckedAt: new Date(),
         });
 
@@ -295,6 +323,23 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(
                 `SWING 1 SET: Order ${session.orderId} | S1: ${session.s1_sp_data} | Spot Instrument: ${session.spotExchangeSegment}:${session.spotSecurityId}`,
             );
+        }
+
+        // Log when swing 2 is set
+        if (session.s2_sp_data !== null && session.s2_sp_data !== undefined) {
+            if (is_tp1_hit && !is_tp2_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | TP1 already hit, comparing Swing 2`,
+                );
+            } else if (is_tp1_hit && is_tp2_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | TP1 and TP2 already hit, not comparing`,
+                );
+            } else if (!is_tp1_hit) {
+                this.logger.log(
+                    `SWING 2 SET: Order ${session.orderId} | S2: ${session.s2_sp_data} | Waiting for TP1 hit before comparing Swing 2`,
+                );
+            }
         }
     }
 
@@ -584,7 +629,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(logMessage);
 
             // Update database with spot price, order security price, and timestamp
-            await this.updateTP1HitInDatabase(
+            const updatedOrderData = await this.updateTP1HitInDatabase(
                 session.orderId,
                 spotPrice,
                 orderSecurityPrice,
@@ -595,7 +640,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             session.is_tp1_hit = true;
             session.lastCheckedAt = hitTimestamp;
 
-            // Emit WebSocket event to frontend
+            // Emit WebSocket event to frontend for notification
             try {
                 const tradingSymbol = session.tradingSymbol || 'N/A';
                 const swingValue = session.s1_sp_data;
@@ -614,19 +659,106 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 // Log removed - silent error handling
             }
 
-            // Send Telegram notification to all users with telegram_chat_id
+            // Emit order_update event to immediately update frontend order data
             try {
-                await this.sendTelegramNotificationToAllUsers('TP1', {
-                    orderId: session.orderId,
-                    tradingSymbol: session.tradingSymbol || 'N/A',
-                    swingValue: session.s1_sp_data!,
-                    spotPrice: spotPrice,
-                    orderSecurityPrice: orderSecurityPrice,
-                });
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail TP hit processing if Telegram fails
+                if (updatedOrderData) {
+                    const formattedOrder =
+                        this.formatOrderFromDatabase(updatedOrderData);
+                    this.marketGateway.server.emit('order_update', {
+                        type: 'order_update',
+                        orderId: session.orderId,
+                        order: formattedOrder,
+                        timestamp: timestampStr,
+                    });
+                    this.logger.debug(
+                        `Emitted order_update event for TP1 hit on order ${session.orderId}`,
+                    );
+                }
+            } catch (orderUpdateError: any) {
+                // Silent error handling - don't fail TP hit processing if order update emission fails
                 this.logger.debug(
-                    `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
+                    `Failed to emit order_update event for TP1 hit: ${orderUpdateError.message}`,
+                );
+            }
+
+            // Create notification in database and send Telegram notification for the order owner
+            try {
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        // Fetch order to get user_id
+                        const { data: orderData } = await client
+                            .from('trade_orders')
+                            .select('user_id, trading_symbol')
+                            .eq('order_id', session.orderId)
+                            .single();
+
+                        if (orderData?.user_id) {
+                            const tradingSymbol =
+                                orderData.trading_symbol ||
+                                session.tradingSymbol ||
+                                'N/A';
+                            const swingValue = session.s1_sp_data!;
+                            const notificationMessage = `TP1 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
+
+                            // Save notification to database
+                            await this.supabaseService.createNotification(
+                                orderData.user_id,
+                                {
+                                    message: notificationMessage,
+                                    type: 'success',
+                                    title: 'TP1 Hit',
+                                    metadata: {
+                                        source: 'tp_hit',
+                                        tp_type: 'TP1',
+                                        order_id: session.orderId,
+                                        trading_symbol: tradingSymbol,
+                                        swing_value: swingValue,
+                                        spot_price: spotPrice,
+                                        order_security_price:
+                                            orderSecurityPrice,
+                                        timestamp: timestampStr,
+                                    },
+                                },
+                            );
+
+                            this.logger.debug(
+                                `Notification saved to database for TP1 hit on order ${session.orderId}`,
+                            );
+
+                            // Send Telegram notification to the order owner
+                            try {
+                                await this.telegramNotificationService.sendSwingTPHitNotification(
+                                    orderData.user_id,
+                                    'TP1',
+                                    {
+                                        orderId: session.orderId,
+                                        tradingSymbol: tradingSymbol,
+                                        swingValue: swingValue,
+                                        spotPrice: spotPrice,
+                                        orderSecurityPrice: orderSecurityPrice,
+                                    },
+                                );
+                                this.logger.debug(
+                                    `Telegram notification sent for TP1 hit on order ${session.orderId} to user ${orderData.user_id}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail TP hit processing if Telegram fails
+                                this.logger.debug(
+                                    `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
+                                );
+                            }
+                        } else {
+                            this.logger.debug(
+                                `No user_id found for order ${session.orderId}, skipping notification`,
+                            );
+                        }
+                    }
+                }
+            } catch (notificationError: any) {
+                // Silent error handling - don't fail TP hit processing if notification save fails
+                this.logger.debug(
+                    `Failed to save notification to database for TP1 hit: ${notificationError.message}`,
                 );
             }
         } catch (error: any) {
@@ -656,7 +788,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(logMessage);
 
             // Update database with spot price, order security price, and timestamp
-            await this.updateTP2HitInDatabase(
+            const updatedOrderData = await this.updateTP2HitInDatabase(
                 session.orderId,
                 spotPrice,
                 orderSecurityPrice,
@@ -667,7 +799,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             session.is_tp2_hit = true;
             session.lastCheckedAt = hitTimestamp;
 
-            // Emit WebSocket event to frontend
+            // Emit WebSocket event to frontend for notification
             try {
                 const tradingSymbol = session.tradingSymbol || 'N/A';
                 const swingValue = session.s2_sp_data;
@@ -686,19 +818,106 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 // Log removed - silent error handling
             }
 
-            // Send Telegram notification to all users with telegram_chat_id
+            // Emit order_update event to immediately update frontend order data
             try {
-                await this.sendTelegramNotificationToAllUsers('TP2', {
-                    orderId: session.orderId,
-                    tradingSymbol: session.tradingSymbol || 'N/A',
-                    swingValue: session.s2_sp_data!,
-                    spotPrice: spotPrice,
-                    orderSecurityPrice: orderSecurityPrice,
-                });
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail TP hit processing if Telegram fails
+                if (updatedOrderData) {
+                    const formattedOrder =
+                        this.formatOrderFromDatabase(updatedOrderData);
+                    this.marketGateway.server.emit('order_update', {
+                        type: 'order_update',
+                        orderId: session.orderId,
+                        order: formattedOrder,
+                        timestamp: timestampStr,
+                    });
+                    this.logger.debug(
+                        `Emitted order_update event for TP2 hit on order ${session.orderId}`,
+                    );
+                }
+            } catch (orderUpdateError: any) {
+                // Silent error handling - don't fail TP hit processing if order update emission fails
                 this.logger.debug(
-                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                    `Failed to emit order_update event for TP2 hit: ${orderUpdateError.message}`,
+                );
+            }
+
+            // Create notification in database and send Telegram notification for the order owner
+            try {
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        // Fetch order to get user_id
+                        const { data: orderData } = await client
+                            .from('trade_orders')
+                            .select('user_id, trading_symbol')
+                            .eq('order_id', session.orderId)
+                            .single();
+
+                        if (orderData?.user_id) {
+                            const tradingSymbol =
+                                orderData.trading_symbol ||
+                                session.tradingSymbol ||
+                                'N/A';
+                            const swingValue = session.s2_sp_data!;
+                            const notificationMessage = `TP2 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
+
+                            // Save notification to database
+                            await this.supabaseService.createNotification(
+                                orderData.user_id,
+                                {
+                                    message: notificationMessage,
+                                    type: 'success',
+                                    title: 'TP2 Hit',
+                                    metadata: {
+                                        source: 'tp_hit',
+                                        tp_type: 'TP2',
+                                        order_id: session.orderId,
+                                        trading_symbol: tradingSymbol,
+                                        swing_value: swingValue,
+                                        spot_price: spotPrice,
+                                        order_security_price:
+                                            orderSecurityPrice,
+                                        timestamp: timestampStr,
+                                    },
+                                },
+                            );
+
+                            this.logger.debug(
+                                `Notification saved to database for TP2 hit on order ${session.orderId}`,
+                            );
+
+                            // Send Telegram notification to the order owner
+                            try {
+                                await this.telegramNotificationService.sendSwingTPHitNotification(
+                                    orderData.user_id,
+                                    'TP2',
+                                    {
+                                        orderId: session.orderId,
+                                        tradingSymbol: tradingSymbol,
+                                        swingValue: swingValue,
+                                        spotPrice: spotPrice,
+                                        orderSecurityPrice: orderSecurityPrice,
+                                    },
+                                );
+                                this.logger.debug(
+                                    `Telegram notification sent for TP2 hit on order ${session.orderId} to user ${orderData.user_id}`,
+                                );
+                            } catch (telegramError: any) {
+                                // Silent error handling - don't fail TP hit processing if Telegram fails
+                                this.logger.debug(
+                                    `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
+                                );
+                            }
+                        } else {
+                            this.logger.debug(
+                                `No user_id found for order ${session.orderId}, skipping notification`,
+                            );
+                        }
+                    }
+                }
+            } catch (notificationError: any) {
+                // Silent error handling - don't fail TP hit processing if notification save fails
+                this.logger.debug(
+                    `Failed to save notification to database for TP2 hit: ${notificationError.message}`,
                 );
             }
         } catch (error: any) {
@@ -714,14 +933,14 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         spotPrice: number,
         orderSecurityPrice: number | null,
         hitTimestamp: Date,
-    ): Promise<void> {
+    ): Promise<any | null> {
         if (!this.supabaseService.isDatabaseConnected()) {
-            return;
+            return null;
         }
 
         const client = this.supabaseService.getClient();
         if (!client) {
-            return;
+            return null;
         }
 
         try {
@@ -740,14 +959,18 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     hitTimestamp.toISOString();
             }
 
-            const { error } = await client
+            const { data, error } = await client
                 .from('trade_orders')
                 .update(updateData)
-                .eq('order_id', orderId);
+                .eq('order_id', orderId)
+                .select()
+                .single();
 
             if (error) {
                 throw error;
             }
+
+            return data;
         } catch (error: any) {
             throw error;
         }
@@ -761,14 +984,14 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         spotPrice: number,
         orderSecurityPrice: number | null,
         hitTimestamp: Date,
-    ): Promise<void> {
+    ): Promise<any | null> {
         if (!this.supabaseService.isDatabaseConnected()) {
-            return;
+            return null;
         }
 
         const client = this.supabaseService.getClient();
         if (!client) {
-            return;
+            return null;
         }
 
         try {
@@ -787,17 +1010,100 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     hitTimestamp.toISOString();
             }
 
-            const { error } = await client
+            const { data, error } = await client
                 .from('trade_orders')
                 .update(updateData)
-                .eq('order_id', orderId);
+                .eq('order_id', orderId)
+                .select()
+                .single();
 
             if (error) {
                 throw error;
             }
+
+            return data;
         } catch (error: any) {
             throw error;
         }
+    }
+
+    /**
+     * Format order from database format to frontend format
+     */
+    formatOrderFromDatabase(dbOrder: any): any {
+        const tradingSymbol = dbOrder.trading_symbol || 'N/A';
+        const orderId = dbOrder.order_id || '';
+        const orderStatus = dbOrder.order_status || 'UNKNOWN';
+        const quantity = dbOrder.quantity || 0;
+        const price = dbOrder.price || 0;
+        const filledQuantity = dbOrder.filled_qty || 0;
+        const averagePrice = dbOrder.avg_trading_price || 0;
+
+        // Check if order is actively being compared
+        const comparingSwing = this.getComparingSwing(orderId) ?? null;
+        const isComparingS1 = comparingSwing === 's1';
+        const isComparingS2 = comparingSwing === 's2';
+
+        // Map database fields to order interface
+        return {
+            // Core identification
+            orderId,
+            orderStatus,
+            orderType: dbOrder.order_type,
+            exchangeSegment: dbOrder.exchange_segment,
+            securityId: dbOrder.securityid,
+            symbol: tradingSymbol,
+            tradingsymbol: tradingSymbol,
+            tradingSymbol: tradingSymbol,
+            transactionType: dbOrder.transaction_type,
+            // Quantity and pricing
+            quantity,
+            price,
+            filledQuantity,
+            averagePrice,
+            // Additional database fields
+            s1_sp_data:
+                dbOrder.s1_sp_data != null ? Number(dbOrder.s1_sp_data) : null,
+            s2_sp_data:
+                dbOrder.s2_sp_data != null ? Number(dbOrder.s2_sp_data) : null,
+            is_s2: dbOrder.is_s2,
+            // TP hit tracking fields
+            is_tp1_hit: dbOrder.is_tp1_hit || false,
+            is_tp2_hit: dbOrder.is_tp2_hit || false,
+            tp1_hit_at: dbOrder.tp1_hit_at || null,
+            tp2_hit_at: dbOrder.tp2_hit_at || null,
+            // Comparison status
+            isComparingS1,
+            isComparingS2,
+            // Include any other fields from database
+            ...Object.keys(dbOrder).reduce((acc, key) => {
+                const mappedKeys = [
+                    'id',
+                    'order_id',
+                    'transaction_type',
+                    'order_status',
+                    'exchange_segment',
+                    'order_type',
+                    'trading_symbol',
+                    'securityid',
+                    'quantity',
+                    'price',
+                    'filled_qty',
+                    'avg_trading_price',
+                    's1_sp_data',
+                    's2_sp_data',
+                    'is_s2',
+                    'is_tp1_hit',
+                    'is_tp2_hit',
+                    'tp1_hit_at',
+                    'tp2_hit_at',
+                ];
+                if (!mappedKeys.includes(key)) {
+                    acc[key] = dbOrder[key];
+                }
+                return acc;
+            }, {} as any),
+        };
     }
 
     /**
@@ -843,7 +1149,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
             // Send notification to all users with telegram_chat_id
             const userIds = profiles.map((p) => p.id).filter((id) => id);
-            
+
             await Promise.allSettled(
                 userIds.map((userId) =>
                     this.telegramNotificationService.sendSwingTPHitNotification(

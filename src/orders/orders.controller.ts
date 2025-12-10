@@ -236,4 +236,54 @@ export class OrdersController {
             timestamp: new Date().toISOString(),
         };
     }
+
+    /**
+     * DELETE /api/v1/orders/:orderId/swing/:swingType
+     * Delete swing value and reset corresponding TP hit status
+     */
+    @Post(':orderId/swing/:swingType/delete')
+    @Throttle({ default: { limit: 30, ttl: 60000 } }) // 30 requests per minute
+    @ApiOperation({
+        summary: 'Delete swing value',
+        description:
+            'Deletes the specified swing value (s1 or s2) and resets the corresponding TP hit status.',
+    })
+    @ApiOkResponse({
+        description: 'Swing deleted successfully',
+        type: Object,
+    })
+    @ApiResponse({
+        status: 404,
+        description: 'Order not found',
+    })
+    @ApiResponse({
+        status: 400,
+        description: 'Invalid swing type',
+    })
+    async deleteSwing(
+        @Param('orderId') orderId: string,
+        @Param('swingType') swingType: string,
+    ): Promise<{
+        success: boolean;
+        message: string;
+        timestamp: string;
+    }> {
+        if (swingType !== 's1' && swingType !== 's2') {
+            return {
+                success: false,
+                message: 'Invalid swing type. Must be "s1" or "s2"',
+                timestamp: new Date().toISOString(),
+            };
+        }
+
+        await this.ordersService.deleteSwingData(
+            orderId,
+            swingType as 's1' | 's2',
+        );
+        return {
+            success: true,
+            message: `Swing ${swingType} deleted successfully`,
+            timestamp: new Date().toISOString(),
+        };
+    }
 }

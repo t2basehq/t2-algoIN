@@ -58,8 +58,6 @@ interface DhanProfileResponseDto {
 @Controller('api/v1/profile')
 @UseGuards(SupabaseAuthGuard)
 @ApiBearerAuth()
-
-
 export class ProfileController {
     private readonly logger = new Logger(ProfileController.name);
 
@@ -94,9 +92,7 @@ export class ProfileController {
         status: 401,
         description: 'Unauthorized - Authentication required',
     })
-    async getProfile(
-        @CurrentUserId() userId: string,
-    ): Promise<{
+    async getProfile(@CurrentUserId() userId: string): Promise<{
         success: boolean;
         data: {
             telegram_chat_id?: string | null;
@@ -551,6 +547,46 @@ export class ProfileController {
                 }
             }
 
+            // Save notification to notifications table after successful token update
+            try {
+                const updatedFields: string[] = [];
+                if (updatePayload.dhan_access_token) {
+                    updatedFields.push('Access Token');
+                }
+                if (updatePayload.dhan_client_id) {
+                    updatedFields.push('Client ID');
+                }
+                if (updatePayload.dhan_token_validity) {
+                    updatedFields.push('Token Validity');
+                }
+
+                const notificationMessage =
+                    updatedFields.length > 0
+                        ? `DhanHQ credentials updated successfully. Updated fields: ${updatedFields.join(', ')}.`
+                        : 'DhanHQ credentials updated successfully.';
+
+                await this.supabaseService.createNotification(userId, {
+                    message: notificationMessage,
+                    type: 'success',
+                    title: 'DhanHQ Token Updated',
+                    metadata: {
+                        source: 'profile_update',
+                        action: 'token_update',
+                        updated_fields: updatedFields,
+                        timestamp: new Date().toISOString(),
+                    },
+                });
+
+                this.logger.log(
+                    `Notification saved to database for token update to user ${userId}`,
+                );
+            } catch (notificationError: any) {
+                // Silent error handling - don't fail update if notification save fails
+                this.logger.debug(
+                    `Failed to save notification to database: ${notificationError.message}`,
+                );
+            }
+
             return {
                 success: true,
                 data: {
@@ -832,7 +868,7 @@ export class ProfileController {
 
             // Explicitly set status to 'Active' after spreading to ensure it's always present
             responseData.status = 'Active';
-            
+
             // Check if timeToExpiry is "Expired" and send notification
             if (responseData.timeToExpiry === 'Expired') {
                 try {
@@ -849,7 +885,7 @@ export class ProfileController {
                     );
                 }
             }
-            
+
             const prepareTime = Date.now() - prepareStart;
             this.logger.log(
                 `[dhan-profile] STEP 8 SUCCESS: Response prepared in ${prepareTime}ms. Status: ${responseData.status}, Keys: ${Object.keys(responseData).join(', ')}`,

@@ -53,7 +53,7 @@ export interface TradingStatus {
 export interface WorkerStatus {
     lastHeartbeatAt: string | null;
     lastCycleMs: number | null;
-    status: 'operational' | 'degraded' | 'down';
+    status: 'operational' | 'degraded' | 'down' | 'idle';
     // Legacy fields for backward compatibility (mapped from lastHeartbeatAt)
     lastTickAt?: string | null;
     lastCompareAt?: string | null;

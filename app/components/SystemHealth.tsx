@@ -253,17 +253,21 @@ function getLoginAuthHealthStatus(authStatus: string): 'green' | 'red' {
  * Red: nothing works (0 working)
  */
 function getWorkersHealthStatus(
-    ordersPolling: { lastHeartbeatAt: string | null },
-    marketFeedWorker: { lastHeartbeatAt: string | null },
-    tpEngine: { lastHeartbeatAt: string | null },
-    notifications: { lastHeartbeatAt: string | null },
+    ordersPolling: { lastHeartbeatAt: string | null; status?: string },
+    marketFeedWorker: { lastHeartbeatAt: string | null; status?: string },
+    tpEngine: { lastHeartbeatAt: string | null; status?: string },
+    notifications: { lastHeartbeatAt: string | null; status?: string },
 ): 'green' | 'yellow' | 'red' {
     // Check each worker - if it has a recent heartbeat, it's working
     // Consider a worker working if it has a heartbeat within the last 5 minutes (300 seconds)
     const now = Date.now();
     const fiveMinutesAgo = now - 300000; // 5 minutes in milliseconds
 
-    const isOrdersPollingWorking = ordersPolling.lastHeartbeatAt
+    // Orders Polling: if status is 'idle', it's not an error - it's just not polling any users
+    // Treat 'idle' as working (not an error state)
+    const isOrdersPollingWorking = ordersPolling.status === 'idle'
+        ? true // Idle is fine - no users to poll
+        : ordersPolling.lastHeartbeatAt
         ? new Date(ordersPolling.lastHeartbeatAt).getTime() > fiveMinutesAgo
         : false;
 
@@ -271,7 +275,11 @@ function getWorkersHealthStatus(
         ? new Date(marketFeedWorker.lastHeartbeatAt).getTime() > fiveMinutesAgo
         : false;
 
-    const isTpEngineWorking = tpEngine.lastHeartbeatAt
+    // TP Engine: if status is 'idle', it's not an error - it's just not monitoring anything
+    // Treat 'idle' as working (not an error state)
+    const isTpEngineWorking = tpEngine.status === 'idle' 
+        ? true // Idle is fine - no orders to monitor
+        : tpEngine.lastHeartbeatAt
         ? new Date(tpEngine.lastHeartbeatAt).getTime() > fiveMinutesAgo
         : false;
 
@@ -456,7 +464,8 @@ function mapStatusToType(status: string): StatusType {
     if (
         statusLower === 'operational' ||
         statusLower === 'ok' ||
-        statusLower === 'connected'
+        statusLower === 'connected' ||
+        statusLower === 'idle' // 'idle' is not an error - it means not monitoring anything
     ) {
         return 'operational';
     }
@@ -1117,8 +1126,8 @@ export default function SystemHealth() {
             workersStatus.notifications,
         );
         const workersVitals: Vital[] = [];
-        // Only show non-operational workers
-        if (workersStatus.ordersPolling.status !== 'operational') {
+        // Only show non-operational workers (exclude 'idle' from errors)
+        if (workersStatus.ordersPolling.status !== 'operational' && workersStatus.ordersPolling.status !== 'idle') {
             workersVitals.push({
                 key: 'worker-orders-polling',
                 label: 'Orders Polling',
@@ -1140,7 +1149,9 @@ export default function SystemHealth() {
                 color: 'danger',
             });
         }
-        if (workersStatus.tpEngine.status !== 'operational') {
+        // Only show TP Engine as an issue if it's not operational AND not idle
+        // 'idle' means no orders are being monitored, which is fine
+        if (workersStatus.tpEngine.status !== 'operational' && workersStatus.tpEngine.status !== 'idle') {
             workersVitals.push({
                 key: 'worker-tp-engine',
                 label: 'TP Engine',
