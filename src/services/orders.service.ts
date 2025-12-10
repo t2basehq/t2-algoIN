@@ -1155,4 +1155,235 @@ export class OrdersService {
             );
         }
     }
+
+    /**
+     * Place SELL order via Dhan API when TP1 is hit
+     * This is called immediately after TP1 detection
+     */
+    async placeTP1SellOrder(
+        userId: string,
+        orderId: string,
+    ): Promise<{
+        success: boolean;
+        orderId?: string;
+        exchangeOrderId?: string;
+        message: string;
+    }> {
+        logger.info(
+            `Placing TP1 SELL order for order ${orderId} for user ${userId}`,
+        );
+
+        try {
+            // 1. Get user profile to fetch dhan_client_id and access token
+            const profile = await this.supabaseService.getProfile(userId);
+            if (!profile || !profile.dhan_access_token) {
+                const errorMsg = `DhanHQ access token not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!profile.dhan_client_id) {
+                const errorMsg = `DhanHQ client ID not found for user ${userId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const accessToken = profile.dhan_access_token;
+            const dhanClientId = profile.dhan_client_id;
+
+            // 2. Get order details from database
+            if (!this.supabaseService.isDatabaseConnected()) {
+                const errorMsg = 'Database not connected';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                const errorMsg = 'Database client not available';
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            const { data: orderData, error: orderError } = await client
+                .from('trade_orders')
+                .select(
+                    'correlation_id, exchange_segment, product_type, validity, securityid, quantity',
+                )
+                .eq('order_id', orderId)
+                .single();
+
+            if (orderError || !orderData) {
+                const errorMsg = `Order ${orderId} not found in database`;
+                logger.error(errorMsg, orderError);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // Validate required fields
+            if (!orderData.exchange_segment) {
+                const errorMsg = `Exchange segment missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.securityid) {
+                const errorMsg = `Security ID missing for order ${orderId}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            if (!orderData.quantity || orderData.quantity <= 0) {
+                const errorMsg = `Invalid quantity for order ${orderId}: ${orderData.quantity}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 3. Calculate quantity (divide by 2)
+            // For NSE_FNO orders, ensure quantity is in multiples of 75 (lot size)
+            let sellQuantity: number;
+            const exchangeSegment = orderData.exchange_segment;
+
+            if (exchangeSegment === 'NSE_FNO') {
+                // Special handling for NSE F&O orders
+                const originalQuantity = orderData.quantity;
+
+                // If quantity is exactly 75, sell all 75
+                if (originalQuantity === 75) {
+                    sellQuantity = 75;
+                } else {
+                    // Calculate half quantity
+                    const halfQuantity = Math.floor(originalQuantity / 2);
+
+                    // Round down to nearest multiple of 75
+                    sellQuantity = Math.floor(halfQuantity / 75) * 75;
+
+                    // Ensure we don't sell 0 (minimum should be 75 if original quantity allows)
+                    if (sellQuantity === 0 && originalQuantity >= 75) {
+                        sellQuantity = 75;
+                    }
+                }
+
+                logger.info(
+                    `NSE_FNO order quantity calculation: Original=${originalQuantity}, Half=${Math.floor(originalQuantity / 2)}, Final Sell Quantity=${sellQuantity}`,
+                );
+            } else {
+                // For non-NSE_FNO orders, use simple division by 2
+                sellQuantity = Math.floor(orderData.quantity / 2);
+            }
+
+            if (sellQuantity <= 0) {
+                const errorMsg = `Calculated sell quantity is 0 or negative for order ${orderId}. Original quantity: ${orderData.quantity}, Exchange: ${exchangeSegment}`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 4. Prepare request body
+            const requestBody = {
+                dhanClientId: dhanClientId,
+                correlationId:
+                    orderData.correlation_id ||
+                    `tp1-sell-${orderId}-${Date.now()}`,
+                transactionType: 'SELL',
+                exchangeSegment: orderData.exchange_segment,
+                productType: orderData.product_type || 'INTRADAY',
+                orderType: 'MARKET',
+                validity: orderData.validity || 'DAY',
+                securityId: String(orderData.securityid),
+                quantity: sellQuantity,
+                afterMarketOrder: false,
+            };
+
+            logger.info(
+                `Placing SELL order via Dhan API for order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
+            );
+
+            // 5. Call Dhan API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'access-token': accessToken,
+                },
+                body: JSON.stringify(requestBody),
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                logger.error(
+                    `DhanHQ API error placing SELL order: ${response.status} - ${errorText}`,
+                );
+                return {
+                    success: false,
+                    message: `DhanHQ API error: ${response.status} - ${errorText}`,
+                };
+            }
+
+            const responseData: any = await response.json();
+            logger.info(
+                `SELL order placed successfully for order ${orderId}:`,
+                JSON.stringify(responseData, null, 2),
+            );
+
+            // Extract order ID from response
+            const placedOrderId =
+                responseData.orderId ||
+                responseData.order_id ||
+                responseData.data?.orderId ||
+                responseData.data?.order_id ||
+                null;
+
+            const exchangeOrderId =
+                responseData.exchangeOrderId ||
+                responseData.exchange_order_id ||
+                responseData.data?.exchangeOrderId ||
+                responseData.data?.exchange_order_id ||
+                null;
+
+            return {
+                success: true,
+                orderId: placedOrderId,
+                exchangeOrderId: exchangeOrderId,
+                message: `SELL order placed successfully. Quantity: ${sellQuantity}`,
+            };
+        } catch (error: any) {
+            logger.error(
+                `Unexpected error placing TP1 SELL order for order ${orderId}: ${error.message}`,
+                error,
+            );
+            return {
+                success: false,
+                message: `Failed to place order: ${error.message}`,
+            };
+        }
+    }
 }

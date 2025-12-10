@@ -39,6 +39,8 @@ export class OrdersModule implements OnModuleInit {
         this.ordersService.setMarketFeedWorkerService(
             this.marketFeedWorkerService,
         );
+        // Set OrdersService in MarketFeedWorkerService for TP1 auto-sell
+        this.marketFeedWorkerService.setOrdersService(this.ordersService);
         // Set HealthService in OrdersPollingService after initialization
         this.ordersPollingService.setHealthService(this.healthService);
         // Set OrdersPollingService in HealthService after initialization
