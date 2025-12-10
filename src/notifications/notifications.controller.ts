@@ -186,6 +186,9 @@ export class NotificationsController {
                 },
             );
 
+            // Update health service - successful read operation indicates notifications service is working
+            this.healthService.updateNotificationSuccess();
+
             // Always return success, even if notifications array is empty
             // Empty array means no notifications found, not an error
             return {
@@ -232,6 +235,9 @@ export class NotificationsController {
         try {
             const count =
                 await this.supabaseService.getUnreadNotificationCount(userId);
+
+            // Update health service - successful read operation indicates notifications service is working
+            this.healthService.updateNotificationSuccess();
 
             return {
                 success: true,
@@ -286,6 +292,9 @@ export class NotificationsController {
                 );
             }
 
+            // Update health service - successful operation indicates notifications service is working
+            this.healthService.updateNotificationSuccess();
+
             return {
                 success: true,
                 data: notification,
@@ -335,6 +344,9 @@ export class NotificationsController {
                     HttpStatus.INTERNAL_SERVER_ERROR,
                 );
             }
+
+            // Update health service - successful operation indicates notifications service is working
+            this.healthService.updateNotificationSuccess();
 
             return {
                 success: true,

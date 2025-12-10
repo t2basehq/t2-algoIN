@@ -658,6 +658,8 @@ export default function PositionCard({
                 style={{
                     borderLeft: `4px solid ${statusColorValue}80`,
                     position: 'relative',
+                    opacity: isCancelled ? 0.75 : 1,
+                    transition: 'opacity 0.2s ease',
                 }}
             >
                 {showNewTag && (

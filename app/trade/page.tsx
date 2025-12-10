@@ -92,6 +92,7 @@ export default function TradePage() {
     const [isMounted, setIsMounted] = useState(false);
     const [isSyncing, setIsSyncing] = useState(false);
     const [syncError, setSyncError] = useState<string | null>(null);
+    const [selectedExchangeSegment, setSelectedExchangeSegment] = useState<string>('all');
     const { session } = useAuth();
 
     const { connectionStatus } = useMarketData();
@@ -140,6 +141,40 @@ export default function TradePage() {
 
         return Array.from(instrumentMap.values());
     }, [ordersData?.orders]);
+
+    // Extract unique exchange segments from orders
+    const availableExchangeSegments = useMemo(() => {
+        if (!ordersData?.orders) {
+            return [];
+        }
+        const segments = new Set<string>();
+        ordersData.orders.forEach((order) => {
+            if (order.exchangeSegment) {
+                // Normalize MCX_COMM to MCX_COM
+                const normalized = order.exchangeSegment === 'MCX_COMM' 
+                    ? 'MCX_COM' 
+                    : order.exchangeSegment;
+                segments.add(normalized);
+            }
+        });
+        return Array.from(segments).sort();
+    }, [ordersData?.orders]);
+
+    // Filter orders based on selected exchange segment
+    const filteredOrders = useMemo(() => {
+        if (!ordersData?.orders) {
+            return [];
+        }
+        if (selectedExchangeSegment === 'all') {
+            return ordersData.orders;
+        }
+        return ordersData.orders.filter((order) => {
+            const normalized = order.exchangeSegment === 'MCX_COMM' 
+                ? 'MCX_COM' 
+                : order.exchangeSegment;
+            return normalized === selectedExchangeSegment;
+        });
+    }, [ordersData?.orders, selectedExchangeSegment]);
 
     // Use centralized market data hook for all orders
     const {
@@ -275,18 +310,35 @@ export default function TradePage() {
                             <div className="positions-section">
                                 <div className="positions-header">
                                     <h2>Orders</h2>
-                                    <button
-                                        onClick={handleSyncAndRefresh}
-                                        disabled={ordersLoading || isSyncing}
-                                        className="refresh-button"
-                                        title="Sync from DhanHQ and refresh orders"
-                                    >
-                                        {ordersLoading || isSyncing ? (
-                                            <span className="button-spinner"></span>
-                                        ) : (
-                                            '🔄'
+                                    <div className="positions-header-controls">
+                                        {availableExchangeSegments.length > 0 && (
+                                            <select
+                                                value={selectedExchangeSegment}
+                                                onChange={(e) => setSelectedExchangeSegment(e.target.value)}
+                                                className="exchange-segment-filter"
+                                                title="Filter by exchange segment"
+                                            >
+                                                <option value="all">All Segments</option>
+                                                {availableExchangeSegments.map((segment) => (
+                                                    <option key={segment} value={segment}>
+                                                        {segment}
+                                                    </option>
+                                                ))}
+                                            </select>
                                         )}
-                                    </button>
+                                        <button
+                                            onClick={handleSyncAndRefresh}
+                                            disabled={ordersLoading || isSyncing}
+                                            className="refresh-button"
+                                            title="Sync from DhanHQ and refresh orders"
+                                        >
+                                            {ordersLoading || isSyncing ? (
+                                                <span className="button-spinner"></span>
+                                            ) : (
+                                                '🔄'
+                                            )}
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {syncError && (
@@ -398,9 +450,27 @@ export default function TradePage() {
                                             )}
                                         </button>
                                     </div>
+                                ) : filteredOrders.length === 0 ? (
+                                    <div className="positions-empty">
+                                        <div className="empty-state-icon">
+                                            🔍
+                                        </div>
+                                        <h3 className="empty-state-title">
+                                            No orders found
+                                        </h3>
+                                        <p className="empty-state-message">
+                                            No orders match the selected exchange segment filter.
+                                        </p>
+                                        <button
+                                            onClick={() => setSelectedExchangeSegment('all')}
+                                            className="empty-state-refresh-button"
+                                        >
+                                            <span>Show All Orders</span>
+                                        </button>
+                                    </div>
                                 ) : (
                                     <div className="positions-grid">
-                                        {ordersData.orders.map(
+                                        {filteredOrders.map(
                                             (order, index) => {
                                                 // Get market data for this order's instrument
                                                 const config =

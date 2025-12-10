@@ -25,6 +25,8 @@ import { SupabaseService } from '../services/supabase.service.js';
 import { HealthService } from '../services/health.service.js';
 import { MarketService } from '../services/market.service.js';
 import { TelegramNotificationService } from '../services/telegram-notification.service.js';
+import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
+import { MarketGateway } from '../websocket/market.gateway.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import {
@@ -48,6 +50,8 @@ export class SystemController {
         private readonly healthService: HealthService,
         private readonly marketService: MarketService,
         private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly marketFeedWorkerService: MarketFeedWorkerService,
+        private readonly marketGateway: MarketGateway,
     ) {}
 
     /**
@@ -467,5 +471,237 @@ export class SystemController {
     })
     getWorkersStatus(): WorkersStatusResponseDto {
         return this.healthService.getWorkersStatus();
+    }
+
+    /**
+     * GET /api/v1/system/tp-engine/status
+     * Get TP engine detailed status and diagnostics
+     */
+    @Get('tp-engine/status')
+    @CacheTTL(5) // Cache for 5 seconds
+    @ApiOperation({
+        summary: 'Get TP engine detailed status',
+        description:
+            'Returns detailed TP engine diagnostics including active sessions, heartbeat status, and potential issues. Helps diagnose why TP engine might be down.',
+    })
+    @ApiOkResponse({
+        description: 'TP engine status retrieved successfully',
+        schema: {
+            type: 'object',
+            properties: {
+                success: { type: 'boolean' },
+                data: {
+                    type: 'object',
+                    properties: {
+                        activeSessionsCount: { type: 'number' },
+                        workersStatus: { type: 'object' },
+                        websocketConnected: { type: 'boolean' },
+                        diagnostics: {
+                            type: 'object',
+                            properties: {
+                                hasActiveSessions: { type: 'boolean' },
+                                hasRecentHeartbeat: { type: 'boolean' },
+                                heartbeatAgeSeconds: { type: 'number' },
+                                potentialIssues: {
+                                    type: 'array',
+                                    items: { type: 'string' },
+                                },
+                            },
+                        },
+                    },
+                },
+                timestamp: { type: 'string' },
+            },
+        },
+    })
+    getTpEngineStatus() {
+        const workersStatus = this.healthService.getWorkersStatus();
+        const tpEngineStatus = workersStatus.tpEngine;
+        const activeSessionsCount =
+            this.marketFeedWorkerService.getActiveSessionsCount();
+        const wsStatus = this.dhanWebSocketService.getConnectionStatus();
+
+        const now = new Date();
+        const heartbeatAgeSeconds = tpEngineStatus.lastHeartbeatAt
+            ? Math.floor(
+                  (now.getTime() -
+                      new Date(tpEngineStatus.lastHeartbeatAt).getTime()) /
+                      1000,
+              )
+            : null;
+
+        const hasActiveSessions = activeSessionsCount > 0;
+        const hasRecentHeartbeat =
+            heartbeatAgeSeconds !== null && heartbeatAgeSeconds <= 60;
+
+        const potentialIssues: string[] = [];
+
+        if (hasActiveSessions) {
+            if (!wsStatus.connected) {
+                potentialIssues.push(
+                    'WebSocket is disconnected - market data not flowing',
+                );
+            }
+            if (heartbeatAgeSeconds === null) {
+                potentialIssues.push(
+                    'No heartbeat recorded - TP engine never started',
+                );
+            } else if (heartbeatAgeSeconds > 60) {
+                potentialIssues.push(
+                    `Last heartbeat was ${heartbeatAgeSeconds} seconds ago (> 60s threshold)`,
+                );
+                potentialIssues.push(
+                    'Market data may not be flowing for monitored instruments',
+                );
+                potentialIssues.push(
+                    'Check if WebSocket is connected and receiving market data',
+                );
+            }
+        } else {
+            potentialIssues.push(
+                'No active sessions - no orders with swing values to monitor (this is normal if no orders are being compared)',
+            );
+        }
+
+        return {
+            success: true,
+            data: {
+                activeSessionsCount,
+                workersStatus: tpEngineStatus,
+                websocketConnected: wsStatus.connected,
+                diagnostics: {
+                    hasActiveSessions,
+                    hasRecentHeartbeat,
+                    heartbeatAgeSeconds,
+                    potentialIssues,
+                },
+            },
+            timestamp: now.toISOString(),
+        };
+    }
+
+    /**
+     * POST /api/v1/system/tp-engine/sync-orders
+     * Manually sync orders with TP hits to frontend
+     */
+    @Post('tp-engine/sync-orders')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
+    @ApiOperation({
+        summary: 'Sync orders with TP hits',
+        description:
+            'Manually fetches orders with TP hits from database and emits order_update events to sync frontend. Useful when frontend is not immediately updated after TP hit.',
+    })
+    @ApiOkResponse({
+        description: 'Orders synced successfully',
+        schema: {
+            type: 'object',
+            properties: {
+                success: { type: 'boolean' },
+                message: { type: 'string' },
+                syncedCount: { type: 'number' },
+                timestamp: { type: 'string' },
+            },
+        },
+    })
+    async syncOrdersWithTpHits(@CurrentUserId() userId: string) {
+        try {
+            if (!this.supabaseService.isDatabaseConnected()) {
+                return {
+                    success: false,
+                    message: 'Database not connected',
+                    syncedCount: 0,
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            const client = this.supabaseService.getClient();
+            if (!client) {
+                return {
+                    success: false,
+                    message: 'Database client not available',
+                    syncedCount: 0,
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            // Fetch orders with TP hits for this user
+            const { data: orders, error } = await client
+                .from('trade_orders')
+                .select('*')
+                .eq('user_id', userId)
+                .or('is_tp1_hit.eq.true,is_tp2_hit.eq.true');
+
+            if (error) {
+                this.logger.error(
+                    'Failed to fetch orders with TP hits:',
+                    error,
+                );
+                return {
+                    success: false,
+                    message: `Database error: ${error.message}`,
+                    syncedCount: 0,
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            if (!orders || orders.length === 0) {
+                return {
+                    success: true,
+                    message: 'No orders with TP hits found',
+                    syncedCount: 0,
+                    timestamp: new Date().toISOString(),
+                };
+            }
+
+            // Import MarketGateway to emit events
+            const { MarketGateway } =
+                await import('../websocket/market.gateway.js');
+            // Note: This requires MarketGateway to be accessible - we'll need to inject it
+            // For now, we'll use the marketFeedWorkerService's gateway reference
+
+            // Format and emit order_update events for each order
+            let syncedCount = 0;
+            for (const dbOrder of orders) {
+                try {
+                    const formattedOrder =
+                        this.marketFeedWorkerService.formatOrderFromDatabase(
+                            dbOrder,
+                        );
+
+                    // Emit order_update event to sync frontend
+                    this.marketGateway.server.emit('order_update', {
+                        type: 'order_update',
+                        orderId: dbOrder.order_id,
+                        order: formattedOrder,
+                        timestamp: new Date().toISOString(),
+                    });
+
+                    this.logger.debug(
+                        `Synced order ${dbOrder.order_id} with TP hits to frontend`,
+                    );
+                    syncedCount++;
+                } catch (orderError: any) {
+                    this.logger.debug(
+                        `Failed to sync order ${dbOrder.order_id}: ${orderError.message}`,
+                    );
+                }
+            }
+
+            return {
+                success: true,
+                message: `Found ${orders.length} orders with TP hits, ${syncedCount} processed`,
+                syncedCount,
+                timestamp: new Date().toISOString(),
+            };
+        } catch (error: any) {
+            this.logger.error('Failed to sync orders with TP hits:', error);
+            return {
+                success: false,
+                message: error.message || 'Failed to sync orders',
+                syncedCount: 0,
+                timestamp: new Date().toISOString(),
+            };
+        }
     }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useMarketData } from '../hooks/useMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useNotifications, Notification } from '../hooks/useNotifications';
@@ -11,6 +11,7 @@ import ConfirmationDialog from '../components/ConfirmationDialog';
 
 export default function NotificationsPage() {
     const [isMounted, setIsMounted] = useState(false);
+    const hasMarkedAsReadRef = useRef(false);
     const { connectionStatus } = useMarketData();
     const { session } = useAuth();
     const {
@@ -34,6 +35,32 @@ export default function NotificationsPage() {
         unreadCount,
     } = useNotifications();
 
+    // Filter notifications to show only today's notifications by default
+    const isToday = (dateString?: string): boolean => {
+        if (!dateString) return false;
+        const notificationDate = new Date(dateString);
+        const today = new Date();
+        
+        // Compare year, month, and day
+        return (
+            notificationDate.getFullYear() === today.getFullYear() &&
+            notificationDate.getMonth() === today.getMonth() &&
+            notificationDate.getDate() === today.getDate()
+        );
+    };
+
+    // Filter notifications to show only today's notifications
+    const todayNotifications = useMemo(() => {
+        return notifications.filter((notification) =>
+            isToday(notification.created_at),
+        );
+    }, [notifications]);
+
+    // Calculate unread count for today's notifications only
+    const todayUnreadCount = useMemo(() => {
+        return todayNotifications.filter((n) => !n.is_read).length;
+    }, [todayNotifications]);
+
     const handleKillConfirm = async () => {
         try {
             await kill();
@@ -53,6 +80,37 @@ export default function NotificationsPage() {
     useEffect(() => {
         setIsMounted(true);
     }, []);
+
+    // Automatically mark all notifications as read when page loads (only once per visit)
+    useEffect(() => {
+        if (
+            isMounted &&
+            session?.access_token &&
+            notifications.length > 0 &&
+            !hasMarkedAsReadRef.current
+        ) {
+            // Mark all notifications as read when user visits the page
+            const markAllAsReadOnVisit = async () => {
+                try {
+                    hasMarkedAsReadRef.current = true; // Set flag before API call to prevent duplicate calls
+                    await markAllAsRead();
+                } catch (error) {
+                    console.error(
+                        'Error marking all notifications as read on page visit:',
+                        error,
+                    );
+                    hasMarkedAsReadRef.current = false; // Reset flag on error so it can retry
+                }
+            };
+
+            markAllAsReadOnVisit();
+        }
+    }, [
+        isMounted,
+        session?.access_token,
+        notifications.length,
+        markAllAsRead,
+    ]);
 
     const formatDate = (dateString?: string) => {
         if (!dateString) return 'Unknown date';
@@ -125,18 +183,31 @@ export default function NotificationsPage() {
                             <div className="notifications-header">
                                 <div>
                                     <h1>Notifications</h1>
-                                    {unreadCount > 0 && (
-                                        <span className="unread-badge">
-                                            {unreadCount} unread
+                                    <div>
+                                        <span className="notifications-subtitle">
+                                            Today's notifications
                                         </span>
-                                    )}
+                                        {todayUnreadCount > 0 && (
+                                            <span className="unread-badge">
+                                                {todayUnreadCount} unread
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
                                 {session?.access_token && (
                                     <div className="notifications-actions">
-                                        {unreadCount > 0 && (
+                                        {todayUnreadCount > 0 && (
                                             <button
                                                 className="btn-mark-all-read"
-                                                onClick={markAllAsRead}
+                                                onClick={async () => {
+                                                    // Mark all today's unread notifications as read
+                                                    const todayUnread = todayNotifications.filter(
+                                                        (n) => !n.is_read,
+                                                    );
+                                                    for (const notification of todayUnread) {
+                                                        await markAsRead(notification.id);
+                                                    }
+                                                }}
                                                 disabled={isLoading}
                                             >
                                                 Mark all as read
@@ -175,17 +246,17 @@ export default function NotificationsPage() {
                                 <div className="notifications-loading">
                                     <p>Loading notifications...</p>
                                 </div>
-                            ) : notifications.length === 0 ? (
+                            ) : todayNotifications.length === 0 ? (
                                 <div className="notifications-empty">
-                                    <p>No notifications yet.</p>
+                                    <p>No notifications for today.</p>
                                     <p className="empty-subtitle">
-                                        You'll see notifications here when there
+                                        You'll see today's notifications here when there
                                         are updates.
                                     </p>
                                 </div>
                             ) : (
                                 <div className="notifications-list">
-                                    {notifications.map((notification) => (
+                                    {todayNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
                                             className={`notification-card ${notification.is_read ? 'read' : 'unread'} notification-${notification.type}`}
