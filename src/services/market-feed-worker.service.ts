@@ -41,7 +41,9 @@ interface ActiveOrderSession {
     tradingSymbol?: string; // Trading symbol for display
     is_tp1_hit: boolean;
     is_tp2_hit: boolean;
+    is_tp2_fail: boolean; // Flag set when entry price equals current security price (stops TP2 comparison)
     previousPrice?: number; // Track previous price to detect crossing
+    entryPrice?: number; // Entry price from order (for LIMIT order execution check)
     lastCheckedAt?: Date;
 }
 
@@ -177,6 +179,12 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                             tradingSymbol: order.trading_symbol || 'N/A',
                             is_tp1_hit: order.is_tp1_hit || false,
                             is_tp2_hit: order.is_tp2_hit || false,
+                            is_tp2_fail: order.is_tp2_fail || false,
+                            entryPrice:
+                                order.price !== null &&
+                                order.price !== undefined
+                                    ? Number(order.price)
+                                    : undefined,
                         });
                     }
                 });
@@ -243,10 +251,12 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     return;
                 }
 
-                // Fetch trading symbol and TP hit status from database
+                // Fetch trading symbol, TP hit status, entry price, and is_tp2_fail from database
                 let tradingSymbol = 'N/A';
                 let is_tp1_hit = false;
                 let is_tp2_hit = false;
+                let is_tp2_fail = false;
+                let entryPrice: number | undefined = undefined;
 
                 // Always load TP hit status from database first (database is source of truth)
                 // This ensures that when swing is deleted and re-added, we use the correct TP hit status
@@ -257,7 +267,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                             const { data } = await client
                                 .from('trade_orders')
                                 .select(
-                                    'trading_symbol, is_tp1_hit, is_tp2_hit',
+                                    'trading_symbol, is_tp1_hit, is_tp2_hit, is_tp2_fail, price',
                                 )
                                 .eq('order_id', event.orderId)
                                 .single();
@@ -269,6 +279,14 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                 // This ensures deleted and re-added swings get correct status
                                 is_tp1_hit = data.is_tp1_hit === true;
                                 is_tp2_hit = data.is_tp2_hit === true;
+                                is_tp2_fail = data.is_tp2_fail === true;
+                                // Load entry price for LIMIT order execution check
+                                if (
+                                    data.price !== null &&
+                                    data.price !== undefined
+                                ) {
+                                    entryPrice = Number(data.price);
+                                }
                             }
                         }
                     }
@@ -280,6 +298,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     if (existingSession) {
                         is_tp1_hit = existingSession.is_tp1_hit;
                         is_tp2_hit = existingSession.is_tp2_hit;
+                        is_tp2_fail = existingSession.is_tp2_fail;
+                        entryPrice = existingSession.entryPrice;
                     }
                 }
 
@@ -301,6 +321,8 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     tradingSymbol: tradingSymbol,
                     is_tp1_hit: is_tp1_hit,
                     is_tp2_hit: is_tp2_hit,
+                    is_tp2_fail: is_tp2_fail,
+                    entryPrice: entryPrice,
                 });
             } else {
                 // Remove session if no swing data
@@ -320,11 +342,13 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         // Database is the source of truth, so we trust the session values
         const is_tp1_hit = session.is_tp1_hit;
         const is_tp2_hit = session.is_tp2_hit;
+        const is_tp2_fail = session.is_tp2_fail;
 
         this.activeSessions.set(session.orderId, {
             ...session,
             is_tp1_hit: is_tp1_hit,
             is_tp2_hit: is_tp2_hit,
+            is_tp2_fail: is_tp2_fail,
             lastCheckedAt: new Date(),
         });
 
@@ -445,7 +469,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // Compare with spotExchangeSegment and spotSecurityId
             // Include sessions where:
             // 1. TP1 not hit yet (for Swing 1 comparison)
-            // 2. TP1 hit but TP2 not hit and S2 enabled (for Swing 2 comparison)
+            // 2. TP1 hit but TP2 not hit and TP2 not failed and S2 enabled (for Swing 2 comparison)
             const matchingSessions = Array.from(
                 this.activeSessions.values(),
             ).filter((session) => {
@@ -462,13 +486,15 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     return true;
                 }
 
-                // If TP1 hit, only include if S2 is enabled and TP2 not hit yet
+                // If TP1 hit, only include if S2 is enabled and TP2 not hit yet and TP2 not failed
+                // TP2 comparison runs only when: is_tp2_hit === false AND is_tp2_fail === false
                 if (
                     session.is_tp1_hit &&
                     session.is_s2 &&
                     session.s2_sp_data !== null &&
                     session.s2_sp_data !== undefined &&
-                    !session.is_tp2_hit
+                    !session.is_tp2_hit &&
+                    !session.is_tp2_fail
                 ) {
                     return true;
                 }
@@ -544,13 +570,50 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
             // Check TP2 (S2 swing) only if S2 is enabled and TP1 already hit
             // This comparison continues even after TP1 is hit
+            // TP2 comparison runs only when: is_tp2_hit === false AND is_tp2_fail === false
             if (
                 session.is_s2 &&
                 session.s2_sp_data !== null &&
                 session.s2_sp_data !== undefined &&
                 session.is_tp1_hit &&
-                !session.is_tp2_hit
+                !session.is_tp2_hit &&
+                !session.is_tp2_fail
             ) {
+                // FIRST: Check if order's own security price equals entry price
+                // This means the LIMIT order placed after TP1 has been executed
+                if (
+                    session.entryPrice !== null &&
+                    session.entryPrice !== undefined
+                ) {
+                    // Get order's own security live price
+                    const orderSecurityKey = `${session.exchangeSegment}:${session.securityId}`;
+                    const orderSecurityPrice =
+                        this.orderSecurityPrices.get(orderSecurityKey) || null;
+
+                    if (orderSecurityPrice !== null) {
+                        // Check if order's own security price matches entry price
+                        const isEntryPriceMatch = this.isPriceMatch(
+                            orderSecurityPrice,
+                            session.entryPrice,
+                            session.previousPrice,
+                        );
+
+                        if (isEntryPriceMatch) {
+                            // Entry price reached - LIMIT order executed
+                            await this.handleEntryPriceReached(
+                                session,
+                                orderSecurityPrice,
+                            );
+                            session.is_tp2_fail = true; // Stop TP2 comparison (set is_tp2_fail, not is_tp2_hit)
+                            this.logger.log(
+                                `COMPARISON STOPPED ENTRY PRICE: Order ${session.orderId} - Entry price reached (${orderSecurityPrice}), LIMIT order executed, TP2 comparison stopped`,
+                            );
+                            return; // Stop all comparisons
+                        }
+                    }
+                }
+
+                // SECOND: Check TP2 (S2 swing) price match
                 // Log price comparison for TP2 (continues after TP1 is hit)
                 this.logger.log(
                     `PRICE COMPARING TP2: Order ${session.orderId} | Spot Price: ${spotPrice} | Previous Price: ${session.previousPrice || 'N/A'} | S2 Swing: ${session.s2_sp_data}`,
@@ -1434,6 +1497,236 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
      * 5. Send notifications
      * 6. Stop all comparisons
      */
+    /**
+     * Handle entry price reached event
+     * This happens when the order's own security price equals entry price
+     * (meaning the LIMIT order placed after TP1 has been executed)
+     * Stops TP2 comparison and sends notification
+     */
+    private async handleEntryPriceReached(
+        session: ActiveOrderSession,
+        orderSecurityPrice: number,
+    ): Promise<void> {
+        try {
+            // Get current timestamp
+            const hitTimestamp = new Date();
+            const timestampStr = hitTimestamp.toISOString();
+
+            // Log entry price reached detection
+            const logMessage = `ENTRY PRICE REACHED ============ Order: ${session.orderId}, Order Security Price: ${orderSecurityPrice}, Entry Price: ${session.entryPrice}, Time: ${timestampStr}`;
+            this.logger.log(logMessage);
+
+            // Fetch order data from database
+            let orderData: {
+                user_id: string;
+                trading_symbol?: string;
+            } | null = null;
+
+            if (this.supabaseService.isDatabaseConnected()) {
+                const client = this.supabaseService.getClient();
+                if (client) {
+                    const { data, error } = await client
+                        .from('trade_orders')
+                        .select('user_id, trading_symbol')
+                        .eq('order_id', session.orderId)
+                        .single();
+
+                    if (error || !data) {
+                        this.logger.error(
+                            `Failed to fetch order data for ${session.orderId}: ${error?.message || 'Order not found'}`,
+                        );
+                        return;
+                    }
+
+                    orderData = data;
+                }
+            }
+
+            if (!orderData?.user_id) {
+                this.logger.error(
+                    `No user_id found for order ${session.orderId}, cannot send notification`,
+                );
+                return;
+            }
+
+            // ============================================
+            // STEP 1: Update database (set is_tp2_fail = true)
+            // ============================================
+            let orderDataForUpdate: any = null;
+            try {
+                if (this.supabaseService.isDatabaseConnected()) {
+                    const client = this.supabaseService.getClient();
+                    if (client) {
+                        // Update order - set is_tp2_fail = true to stop TP2 comparison
+                        const { data: updatedData, error: updateError } =
+                            await client
+                                .from('trade_orders')
+                                .update({
+                                    is_tp2_fail: true, // Stop TP2 comparison
+                                    updated_at: timestampStr,
+                                })
+                                .eq('order_id', session.orderId)
+                                .select()
+                                .single();
+
+                        if (updateError) {
+                            this.logger.error(
+                                `Failed to update order for entry price reached: ${updateError.message}`,
+                            );
+                        } else {
+                            orderDataForUpdate = updatedData;
+                            this.logger.log(
+                                `Order ${session.orderId} updated: is_tp2_fail set to true, TP2 comparison stopped`,
+                            );
+                        }
+                    }
+                }
+            } catch (dbError: any) {
+                this.logger.error(
+                    `Exception updating database for entry price reached: ${dbError.message}`,
+                );
+            }
+
+            // ============================================
+            // STEP 2: Emit WebSocket events
+            // ============================================
+            try {
+                const tradingSymbol = session.tradingSymbol || 'N/A';
+                const formattedMessage = `Entry price reached for ${tradingSymbol} at price ₹${orderSecurityPrice}. LIMIT order executed.`;
+
+                this.marketGateway.server.emit('entry-price-reached', {
+                    orderId: session.orderId,
+                    orderSecurityPrice: orderSecurityPrice,
+                    entryPrice: session.entryPrice,
+                    tradingSymbol: tradingSymbol,
+                    message: formattedMessage,
+                    timestamp: timestampStr,
+                });
+
+                this.logger.debug(
+                    `Emitted entry-price-reached event for order ${session.orderId}`,
+                );
+            } catch (emitError: any) {
+                this.logger.debug(
+                    `Failed to emit entry-price-reached event: ${emitError.message}`,
+                );
+            }
+
+            // Emit order_update event
+            try {
+                if (orderDataForUpdate) {
+                    const formattedOrder =
+                        this.formatOrderFromDatabase(orderDataForUpdate);
+                    this.marketGateway.server.emit('order_update', {
+                        type: 'order_update',
+                        orderId: session.orderId,
+                        order: formattedOrder,
+                        timestamp: timestampStr,
+                    });
+                    this.logger.debug(
+                        `Emitted order_update event for entry price reached on order ${session.orderId}`,
+                    );
+                }
+            } catch (orderUpdateError: any) {
+                this.logger.debug(
+                    `Failed to emit order_update event for entry price reached: ${orderUpdateError.message}`,
+                );
+            }
+
+            // ============================================
+            // STEP 3: Send notifications
+            // ============================================
+            try {
+                const tradingSymbol =
+                    orderData.trading_symbol || session.tradingSymbol || 'N/A';
+                const notificationMessage = `Entry price reached for ${tradingSymbol} at price ₹${orderSecurityPrice}. LIMIT order executed. TP2 comparison stopped.`;
+
+                // Save notification to database
+                await this.supabaseService.createNotification(
+                    orderData.user_id,
+                    {
+                        message: notificationMessage,
+                        type: 'success',
+                        title: 'Entry Price Reached',
+                        metadata: {
+                            source: 'entry_price_reached',
+                            order_id: session.orderId,
+                            trading_symbol: tradingSymbol,
+                            order_security_price: orderSecurityPrice,
+                            entry_price: session.entryPrice,
+                            timestamp: timestampStr,
+                        },
+                    },
+                );
+
+                this.logger.debug(
+                    `Notification saved to database for entry price reached on order ${session.orderId}`,
+                );
+
+                // Send Telegram notification
+                try {
+                    const telegramMessage =
+                        this.formatEntryPriceReachedTelegramMessage(
+                            session.orderId,
+                            tradingSymbol,
+                            orderSecurityPrice,
+                            session.entryPrice,
+                        );
+
+                    await this.telegramNotificationService.sendCustomNotification(
+                        orderData.user_id,
+                        'Entry Price Reached',
+                        telegramMessage,
+                    );
+
+                    this.logger.debug(
+                        `Telegram notification sent for entry price reached on order ${session.orderId} to user ${orderData.user_id}`,
+                    );
+                } catch (telegramError: any) {
+                    this.logger.debug(
+                        `Failed to send Telegram notification for entry price reached: ${telegramError.message}`,
+                    );
+                }
+            } catch (notificationError: any) {
+                this.logger.debug(
+                    `Failed to save notification to database for entry price reached: ${notificationError.message}`,
+                );
+            }
+
+            this.logger.log(
+                `Entry price reached processing completed for order ${session.orderId}. TP2 comparison stopped.`,
+            );
+        } catch (error: any) {
+            const errorMessage = error.message || 'Unknown unexpected error';
+            this.logger.error(
+                `Unexpected error in handleEntryPriceReached for order ${session.orderId}: ${errorMessage}`,
+                error,
+            );
+        }
+    }
+
+    /**
+     * Format Telegram message for entry price reached
+     */
+    private formatEntryPriceReachedTelegramMessage(
+        orderId: string,
+        tradingSymbol: string,
+        orderSecurityPrice: number,
+        entryPrice: number | undefined,
+    ): string {
+        let message = `✅ <b>Entry Price Reached</b>\n\n`;
+        message += `Order ID: ${orderId}\n`;
+        message += `Symbol: ${tradingSymbol}\n`;
+        message += `Order Security Price: ₹${orderSecurityPrice}\n`;
+        if (entryPrice !== null && entryPrice !== undefined) {
+            message += `Entry Price: ₹${entryPrice}\n`;
+        }
+        message += `\nLIMIT order executed. TP2 comparison stopped.\n`;
+        message += `\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+
+        return message;
+    }
+
     private async handleTP2Hit(
         session: ActiveOrderSession,
         spotPrice: number,
