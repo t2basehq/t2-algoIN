@@ -648,7 +648,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 !session.is_tp2_fail
             ) {
                 // FIRST: Check if order's own security price equals entry price
-                // This means the LIMIT order placed after TP1 has been executed
+                // This means the STOP_LOSS order placed after TP1 has been executed
                 if (
                     session.entryPrice !== null &&
                     session.entryPrice !== undefined
@@ -667,14 +667,14 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                         );
 
                         if (isEntryPriceMatch) {
-                            // Entry price reached - LIMIT order executed
+                            // Entry price reached - STOP_LOSS order executed
                             await this.handleEntryPriceReached(
                                 session,
                                 orderSecurityPrice,
                             );
                             session.is_tp2_fail = true; // Stop TP2 comparison (set is_tp2_fail, not is_tp2_hit)
                             this.logger.log(
-                                `COMPARISON STOPPED ENTRY PRICE: Order ${session.orderId} - Entry price reached (${orderSecurityPrice}), LIMIT order executed, TP2 comparison stopped`,
+                                `COMPARISON STOPPED ENTRY PRICE: Order ${session.orderId} - Entry price reached (${orderSecurityPrice}), STOP_LOSS order executed, TP2 comparison stopped`,
                             );
                             return; // Stop all comparisons
                         }
@@ -1072,9 +1072,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 }
 
                 // ============================================
-                // STEP 5: Place LIMIT SELL order if S2 swing exists
+                // STEP 5: Place STOP-LOSS-LIMIT SELL order if S2 swing exists
                 // ============================================
-                // Check if S2 swing exists and place LIMIT order at entry price
+                // Check if S2 swing exists and place STOP_LOSS order for remaining quantity
                 if (
                     session.s2_sp_data !== null &&
                     session.s2_sp_data !== undefined &&
@@ -1082,7 +1082,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 ) {
                     try {
                         this.logger.log(
-                            `S2 swing detected for order ${session.orderId}. Placing LIMIT SELL order at entry price for remaining quantity...`,
+                            `S2 swing detected for order ${session.orderId}. Placing STOP-LOSS-LIMIT SELL order for remaining quantity...`,
                         );
 
                         // Get TP1 sell quantity from order placement result
@@ -1121,17 +1121,21 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                     );
                                 }
 
-                                // Place LIMIT order for remaining quantity
-                                const limitOrderResult =
-                                    await this.ordersService.placeTP1LimitSellOrder(
+                                // Get LTP at TP1 moment (orderSecurityPrice is the current price of the order's security)
+                                const ltpAtTP1 = orderSecurityPrice !== null ? orderSecurityPrice : spotPrice;
+
+                                // Place STOP-LOSS order for remaining quantity
+                                const stopLossOrderResult =
+                                    await this.ordersService.placeTP1StopLossOrder(
                                         orderData.user_id,
                                         session.orderId,
                                         tp1SellQuantity,
+                                        ltpAtTP1,
                                     );
 
-                                if (limitOrderResult.success) {
+                                if (stopLossOrderResult.success) {
                                     this.logger.log(
-                                        `✅ TP1 LIMIT SELL order placed successfully for order ${session.orderId}. Order ID: ${limitOrderResult.orderId || 'N/A'}, Exchange Order ID: ${limitOrderResult.exchangeOrderId || 'N/A'}`,
+                                        `✅ TP1 STOP-LOSS SELL order placed successfully for order ${session.orderId}. Order ID: ${stopLossOrderResult.orderId || 'N/A'}, Exchange Order ID: ${stopLossOrderResult.exchangeOrderId || 'N/A'}`,
                                     );
 
                                     // Send success notification
@@ -1141,14 +1145,14 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                         orderData.trading_symbol ||
                                             session.tradingSymbol ||
                                             'N/A',
-                                        limitOrderResult.orderId || null,
-                                        limitOrderResult.exchangeOrderId ||
+                                        stopLossOrderResult.orderId || null,
+                                        stopLossOrderResult.exchangeOrderId ||
                                             null,
                                         orderDetails.quantity - tp1SellQuantity,
                                     );
                                 } else {
                                     this.logger.error(
-                                        `❌ Failed to place TP1 LIMIT SELL order for order ${session.orderId}: ${limitOrderResult.message}`,
+                                        `❌ Failed to place TP1 STOP-LOSS SELL order for order ${session.orderId}: ${stopLossOrderResult.message}`,
                                     );
 
                                     // Send failure notification
@@ -1158,16 +1162,16 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                         orderData.trading_symbol ||
                                             session.tradingSymbol ||
                                             'N/A',
-                                        limitOrderResult.message,
+                                        stopLossOrderResult.message,
                                     );
                                 }
                             }
                         }
-                    } catch (limitOrderError: any) {
-                        // Don't fail TP1 processing if LIMIT order placement fails
+                    } catch (stopLossOrderError: any) {
+                        // Don't fail TP1 processing if STOP-LOSS order placement fails
                         this.logger.error(
-                            `❌ Exception placing TP1 LIMIT SELL order for order ${session.orderId}: ${limitOrderError.message}`,
-                            limitOrderError,
+                            `❌ Exception placing TP1 STOP-LOSS SELL order for order ${session.orderId}: ${stopLossOrderError.message}`,
+                            stopLossOrderError,
                         );
                     }
                 }
@@ -1558,7 +1562,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     /**
      * Handle TP2 hit
      * Flow:
-     * 1. IMMEDIATELY cancel LIMIT order (placed after TP1)
+     * 1. IMMEDIATELY cancel STOP_LOSS order (placed after TP1)
      * 2. IMMEDIATELY place MARKET SELL order for remaining quantity
      * 3. If both succeed, update database (mark TP2 as hit)
      * 4. Emit WebSocket events
@@ -1568,7 +1572,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     /**
      * Handle entry price reached event
      * This happens when the order's own security price equals entry price
-     * (meaning the LIMIT order placed after TP1 has been executed)
+     * (meaning the STOP_LOSS order placed after TP1 has been executed)
      * Stops TP2 comparison and sends notification
      */
     private async handleEntryPriceReached(
@@ -1870,7 +1874,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             }
 
             // ============================================
-            // STEP 1: Find and cancel LIMIT order
+            // STEP 1: Find and cancel STOP_LOSS order
             // ============================================
             let limitOrderCancelSuccess = false;
             let limitOrderId: string | null = null;
@@ -1879,7 +1883,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 if (!this.ordersService) {
                     const errorMessage = 'OrdersService not available';
                     this.logger.error(
-                        `OrdersService not available - cannot cancel LIMIT order for order ${session.orderId}`,
+                        `OrdersService not available - cannot cancel STOP_LOSS order for order ${session.orderId}`,
                     );
                     await this.sendTP2FailureNotification(
                         orderData.user_id,
@@ -1895,9 +1899,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     return;
                 }
 
-                // Find LIMIT order ID
+                // Find STOP_LOSS order ID
                 this.logger.log(
-                    `🔍 Finding LIMIT order ID for order ${session.orderId}...`,
+                    `🔍 Finding STOP_LOSS order ID for order ${session.orderId}...`,
                 );
 
                 const findLimitOrderResult =
@@ -1913,9 +1917,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 ) {
                     const errorMessage =
                         findLimitOrderResult.message ||
-                        'LIMIT order ID not found';
+                        'STOP_LOSS order ID not found';
                     this.logger.error(
-                        `Failed to find LIMIT order ID: ${errorMessage}`,
+                        `Failed to find STOP_LOSS order ID: ${errorMessage}`,
                     );
                     await this.sendTP2FailureNotification(
                         orderData.user_id,
@@ -1932,10 +1936,10 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 }
 
                 limitOrderId = findLimitOrderResult.limitOrderId;
-                this.logger.log(`✅ Found LIMIT order ID: ${limitOrderId}`);
+                this.logger.log(`✅ Found STOP_LOSS order ID: ${limitOrderId}`);
 
-                // Cancel LIMIT order
-                this.logger.log(`🚫 Cancelling LIMIT order ${limitOrderId}...`);
+                // Cancel STOP_LOSS order
+                this.logger.log(`🚫 Cancelling STOP_LOSS order ${limitOrderId}...`);
 
                 const cancelResult = await this.ordersService.cancelOrder(
                     orderData.user_id,
@@ -1945,13 +1949,13 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 if (cancelResult.success) {
                     limitOrderCancelSuccess = true;
                     this.logger.log(
-                        `✅ LIMIT order ${limitOrderId} cancelled successfully`,
+                        `✅ STOP_LOSS order ${limitOrderId} cancelled successfully`,
                     );
                 } else {
                     const errorMessage =
                         cancelResult.message || 'Unknown error';
                     this.logger.error(
-                        `❌ Failed to cancel LIMIT order ${limitOrderId}: ${errorMessage}`,
+                        `❌ Failed to cancel STOP_LOSS order ${limitOrderId}: ${errorMessage}`,
                     );
                     await this.sendTP2FailureNotification(
                         orderData.user_id,
@@ -1969,7 +1973,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             } catch (cancelError: any) {
                 const errorMessage = cancelError.message || 'Unknown exception';
                 this.logger.error(
-                    `❌ Exception cancelling LIMIT order: ${errorMessage}`,
+                    `❌ Exception cancelling STOP_LOSS order: ${errorMessage}`,
                     cancelError,
                 );
                 await this.sendTP2FailureNotification(

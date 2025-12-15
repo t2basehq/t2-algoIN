@@ -1391,13 +1391,28 @@ export class OrdersService {
     }
 
     /**
-     * Place LIMIT SELL order after TP1 is hit if S2 swing exists
-     * This places a LIMIT order at entry price for remaining quantity
+     * Calculate stop limit price for STOP-LOSS-LIMIT order
+     * buffer = Math.max(entryPrice * 0.001, 0.05)
+     * limitPrice = parseFloat((entryPrice - buffer).toFixed(2))
      */
-    async placeTP1LimitSellOrder(
+    private calculateStopLimit(entryPrice: number): {
+        buffer: number;
+        limitPrice: number;
+    } {
+        const buffer = Math.max(entryPrice * 0.001, 0.05);
+        const limitPrice = parseFloat((entryPrice - buffer).toFixed(2));
+        return { buffer, limitPrice };
+    }
+
+    /**
+     * Place STOP-LOSS-LIMIT SELL order after TP1 is hit if S2 swing exists
+     * This places a STOP_LOSS order with triggerPrice at entry price and limitPrice below entry price
+     */
+    async placeTP1StopLossOrder(
         userId: string,
         orderId: string,
         tp1SellQuantity: number,
+        ltpAtTP1: number,
     ): Promise<{
         success: boolean;
         orderId?: string;
@@ -1405,7 +1420,7 @@ export class OrdersService {
         message: string;
     }> {
         logger.info(
-            `Placing TP1 LIMIT SELL order for remaining quantity after TP1 for order ${orderId} for user ${userId}`,
+            `Placing TP1 STOP-LOSS-LIMIT SELL order for remaining quantity after TP1 for order ${orderId} for user ${userId}`,
         );
 
         try {
@@ -1432,7 +1447,7 @@ export class OrdersService {
             const accessToken = profile.dhan_access_token;
             const dhanClientId = profile.dhan_client_id;
 
-            // 2. Get order details from database (including price for LIMIT order)
+            // 2. Get order details from database
             if (!this.supabaseService.isDatabaseConnected()) {
                 const errorMsg = 'Database not connected';
                 logger.error(errorMsg);
@@ -1562,33 +1577,82 @@ export class OrdersService {
                 };
             }
 
-            // 5. Prepare request body (LIMIT order at entry price)
+            // 5. Calculate stop limit price
+            const entryPrice = Number(orderData.price);
+            const { buffer, limitPrice } = this.calculateStopLimit(entryPrice);
+            const triggerPrice = entryPrice;
+
+            // 6. Validate Dhan's mandatory validations
+            // triggerPrice >= limitPrice
+            if (triggerPrice < limitPrice) {
+                const errorMsg = `Invalid stop-loss parameters: triggerPrice (${triggerPrice}) must be >= limitPrice (${limitPrice})`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // triggerPrice must be below LTP so the order does not fill instantly
+            if (triggerPrice >= ltpAtTP1) {
+                const errorMsg = `Invalid stop-loss parameters: triggerPrice (${triggerPrice}) must be below LTP (${ltpAtTP1}) to prevent instant execution`;
+                logger.error(errorMsg);
+                return {
+                    success: false,
+                    message: errorMsg,
+                };
+            }
+
+            // 7. Prepare request body (STOP_LOSS order)
             const requestBody = {
                 dhanClientId: dhanClientId,
                 transactionType: 'SELL',
                 exchangeSegment: orderData.exchange_segment,
-                productType: orderData.product_type || 'INTRADAY',
-                orderType: 'LIMIT',
-                validity: orderData.validity || 'DAY',
+                productType: 'INTRADAY',
+                orderType: 'STOP_LOSS',
+                validity: 'DAY',
                 securityId: String(orderData.securityid),
                 quantity: sellQuantity,
-                price: orderData.price, // Entry price for LIMIT order
+                triggerPrice: triggerPrice,
+                price: limitPrice,
                 afterMarketOrder: false,
             };
 
+            // 8. Log debugging information
             logger.info(
-                `Placing LIMIT SELL order after TP1 for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
+                `[TP1 STOP-LOSS Order Debug] Order ${orderId}:`,
+                JSON.stringify(
+                    {
+                        entryPrice,
+                        buffer,
+                        triggerPrice,
+                        limitPrice,
+                        ltpAtTP1,
+                        requestBody,
+                    },
+                    null,
+                    2,
+                ),
             );
 
-            // 6. Call Dhan API
-            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
-
-            // Log request body to console before API call
             console.log(
-                `[TP1 LIMIT SELL Order] Request Body for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
+                `[TP1 STOP-LOSS Order Debug] Order ${orderId}:`,
+                JSON.stringify(
+                    {
+                        entryPrice,
+                        buffer,
+                        triggerPrice,
+                        limitPrice,
+                        ltpAtTP1,
+                        requestBody,
+                    },
+                    null,
+                    2,
+                ),
             );
+
+            // 9. Call Dhan API
+            const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
 
             const response = await fetch(apiUrl, {
                 method: 'POST',
@@ -1600,16 +1664,10 @@ export class OrdersService {
                 body: JSON.stringify(requestBody),
             });
 
-            // Log request body to console after API call
-            console.log(
-                `[TP1 LIMIT SELL Order] Request Body sent for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
-            );
-
             if (!response.ok) {
                 const errorText = await response.text();
                 logger.error(
-                    `DhanHQ API error placing LIMIT SELL order: ${response.status} - ${errorText}`,
+                    `DhanHQ API error placing STOP-LOSS SELL order: ${response.status} - ${errorText}`,
                 );
                 return {
                     success: false,
@@ -1619,7 +1677,7 @@ export class OrdersService {
 
             const responseData: any = await response.json();
             logger.info(
-                `LIMIT SELL order placed successfully after TP1 for order ${orderId}:`,
+                `STOP-LOSS SELL order placed successfully after TP1 for order ${orderId}:`,
                 JSON.stringify(responseData, null, 2),
             );
 
@@ -1642,11 +1700,11 @@ export class OrdersService {
                 success: true,
                 orderId: placedOrderId,
                 exchangeOrderId: exchangeOrderId,
-                message: `LIMIT SELL order placed successfully. Quantity: ${sellQuantity}, Price: ${orderData.price}`,
+                message: `STOP-LOSS SELL order placed successfully. Quantity: ${sellQuantity}, TriggerPrice: ${triggerPrice}, LimitPrice: ${limitPrice}`,
             };
         } catch (error: any) {
             logger.error(
-                `Unexpected error placing TP1 LIMIT SELL order for order ${orderId}: ${error.message}`,
+                `Unexpected error placing TP1 STOP-LOSS SELL order for order ${orderId}: ${error.message}`,
                 error,
             );
             return {
@@ -1656,8 +1714,8 @@ export class OrdersService {
         }
     }
     /**
-     * Find LIMIT order ID that was placed after TP1
-     * Fetches from Dhan API and finds the most recent LIMIT SELL order
+     * Find STOP_LOSS order ID that was placed after TP1
+     * Fetches from Dhan API and finds the most recent STOP_LOSS SELL order
      */
     async findLimitOrderId(
         userId: string,
@@ -1669,7 +1727,7 @@ export class OrdersService {
         message: string;
     }> {
         logger.info(
-            `Finding LIMIT order ID for order ${originalOrderId} and security ${securityId}`,
+            `Finding STOP_LOSS order ID for order ${originalOrderId} and security ${securityId}`,
         );
 
         try {
@@ -1720,15 +1778,15 @@ export class OrdersService {
                 orders = ordersData.orders;
             }
 
-            // 3. Find LIMIT SELL order for this security
-            // Filter: SELL orders, LIMIT type, matching securityId, most recent
-            const limitOrders = orders
+            // 3. Find STOP_LOSS SELL order for this security
+            // Filter: SELL orders, STOP_LOSS type, matching securityId, most recent
+            const stopLossOrders = orders
                 .filter(
                     (order) =>
                         (order.transactionType === 'SELL' ||
                             order.transaction_type === 'SELL') &&
-                        (order.orderType === 'LIMIT' ||
-                            order.order_type === 'LIMIT') &&
+                        (order.orderType === 'STOP_LOSS' ||
+                            order.order_type === 'STOP_LOSS') &&
                         (String(order.securityId) === String(securityId) ||
                             String(order.security_id) === String(securityId) ||
                             String(order.securityid) === String(securityId)),
@@ -1754,8 +1812,8 @@ export class OrdersService {
                     return timeB - timeA; // Descending (newest first)
                 });
 
-            if (limitOrders.length === 0) {
-                const errorMsg = `No LIMIT SELL order found for security ${securityId}`;
+            if (stopLossOrders.length === 0) {
+                const errorMsg = `No STOP_LOSS SELL order found for security ${securityId}`;
                 logger.warn(errorMsg);
                 return {
                     success: false,
@@ -1763,17 +1821,17 @@ export class OrdersService {
                 };
             }
 
-            // Get the most recent LIMIT order
-            const limitOrder = limitOrders[0];
+            // Get the most recent STOP_LOSS order
+            const stopLossOrder = stopLossOrders[0];
             const limitOrderId =
-                limitOrder.orderId ||
-                limitOrder.order_id ||
-                limitOrder.exchangeOrderId ||
-                limitOrder.exchange_order_id ||
+                stopLossOrder.orderId ||
+                stopLossOrder.order_id ||
+                stopLossOrder.exchangeOrderId ||
+                stopLossOrder.exchange_order_id ||
                 null;
 
             if (!limitOrderId) {
-                const errorMsg = `LIMIT order found but no order ID available`;
+                const errorMsg = `STOP_LOSS order found but no order ID available`;
                 logger.error(errorMsg);
                 return {
                     success: false,
@@ -1782,22 +1840,22 @@ export class OrdersService {
             }
 
             logger.info(
-                `Found LIMIT order ID: ${limitOrderId} for security ${securityId}`,
+                `Found STOP_LOSS order ID: ${limitOrderId} for security ${securityId}`,
             );
 
             return {
                 success: true,
                 limitOrderId: limitOrderId,
-                message: `LIMIT order ID found: ${limitOrderId}`,
+                message: `STOP_LOSS order ID found: ${limitOrderId}`,
             };
         } catch (error: any) {
             logger.error(
-                `Unexpected error finding LIMIT order ID: ${error.message}`,
+                `Unexpected error finding STOP_LOSS order ID: ${error.message}`,
                 error,
             );
             return {
                 success: false,
-                message: `Failed to find LIMIT order: ${error.message}`,
+                message: `Failed to find STOP_LOSS order: ${error.message}`,
             };
         }
     }
