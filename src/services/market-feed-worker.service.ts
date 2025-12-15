@@ -127,6 +127,48 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
     /**
      * Load active sessions from database (orders with swings but not yet hit)
      */
+    /**
+     * Get current day start and end timestamps in IST (Indian Standard Time)
+     * Returns start of day (00:00:00) and end of day (23:59:59) in IST
+     */
+    private getCurrentDayIST(): { start: string; end: string } {
+        const now = new Date();
+        
+        // Convert to IST (UTC+5:30)
+        const istOffset = 5.5 * 60 * 60 * 1000; // IST offset in milliseconds
+        const istTime = new Date(now.getTime() + istOffset);
+        
+        // Get start of day in IST (00:00:00)
+        const startOfDay = new Date(istTime);
+        startOfDay.setUTCHours(0, 0, 0, 0);
+        const startIST = new Date(startOfDay.getTime() - istOffset);
+        
+        // Get end of day in IST (23:59:59.999)
+        const endOfDay = new Date(istTime);
+        endOfDay.setUTCHours(23, 59, 59, 999);
+        const endIST = new Date(endOfDay.getTime() - istOffset);
+        
+        return {
+            start: startIST.toISOString(),
+            end: endIST.toISOString(),
+        };
+    }
+
+    /**
+     * Check if an order is from the current day
+     * Uses order_entry_time if available, otherwise falls back to created_at
+     */
+    private isOrderFromCurrentDay(order: any, dayStart: string, dayEnd: string): boolean {
+        const orderDate = order.order_entry_time || order.created_at;
+        if (!orderDate) {
+            return false;
+        }
+        const orderDateObj = new Date(orderDate);
+        const startDate = new Date(dayStart);
+        const endDate = new Date(dayEnd);
+        return orderDateObj >= startDate && orderDateObj <= endDate;
+    }
+
     private async loadActiveSessionsFromDatabase(): Promise<void> {
         try {
             if (!this.supabaseService.isDatabaseConnected()) {
@@ -137,6 +179,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             if (!client) {
                 return;
             }
+
+            // Get current day start and end timestamps in IST
+            const { start: dayStart, end: dayEnd } = this.getCurrentDayIST();
 
             // Fetch orders with swings that haven't been hit yet
             // Orders with s1_sp_data or s2_sp_data, and where TP1/TP2 haven't been hit
@@ -154,7 +199,12 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             }
 
             if (data && data.length > 0) {
-                data.forEach((order: any) => {
+                // Filter orders to only include current day orders
+                const currentDayOrders = data.filter((order: any) =>
+                    this.isOrderFromCurrentDay(order, dayStart, dayEnd),
+                );
+
+                currentDayOrders.forEach((order: any) => {
                     if (
                         order.exchange_segment &&
                         order.securityid &&
@@ -260,18 +310,29 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
                 // Always load TP hit status from database first (database is source of truth)
                 // This ensures that when swing is deleted and re-added, we use the correct TP hit status
+                // Also check if order is from current day before adding to session
                 try {
                     if (this.supabaseService.isDatabaseConnected()) {
                         const client = this.supabaseService.getClient();
                         if (client) {
+                            // Get current day boundaries
+                            const { start: dayStart, end: dayEnd } = this.getCurrentDayIST();
+
                             const { data } = await client
                                 .from('trade_orders')
                                 .select(
-                                    'trading_symbol, is_tp1_hit, is_tp2_hit, is_tp2_fail, price',
+                                    'trading_symbol, is_tp1_hit, is_tp2_hit, is_tp2_fail, price, order_entry_time, created_at',
                                 )
                                 .eq('order_id', event.orderId)
                                 .single();
                             if (data) {
+                                // Check if order is from current day
+                                if (!this.isOrderFromCurrentDay(data, dayStart, dayEnd)) {
+                                    // Order is not from current day, remove session if exists and return
+                                    this.removeSession(event.orderId);
+                                    return;
+                                }
+
                                 if (data.trading_symbol) {
                                     tradingSymbol = data.trading_symbol;
                                 }
@@ -287,6 +348,10 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                 ) {
                                     entryPrice = Number(data.price);
                                 }
+                            } else {
+                                // Order not found, remove session if exists
+                                this.removeSession(event.orderId);
+                                return;
                             }
                         }
                     }
@@ -300,6 +365,9 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                         is_tp2_hit = existingSession.is_tp2_hit;
                         is_tp2_fail = existingSession.is_tp2_fail;
                         entryPrice = existingSession.entryPrice;
+                    } else {
+                        // No existing session and DB query failed, don't add session
+                        return;
                     }
                 }
 
