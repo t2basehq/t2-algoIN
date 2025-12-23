@@ -14,6 +14,7 @@ import { SupabaseService } from './supabase.service.js';
 import { SwingEventsService } from './swing-events.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
+import { roundToTick, getTickSize } from '../utils/tickSize.js';
 
 export interface OrdersSummary {
     totalOrders: number;
@@ -1393,15 +1394,23 @@ export class OrdersService {
     /**
      * Calculate stop limit price for STOP-LOSS-LIMIT order
      * buffer = Math.max(entryPrice * 0.001, 0.05)
-     * limitPrice = parseFloat((entryPrice - buffer).toFixed(2))
+     * limitPrice = entryPrice - buffer
+     * @param entryPrice Entry price
+     * @param exchangeSegment Exchange segment for tick size calculation
+     * @returns Buffer, raw limit price, and rounded limit price
      */
-    private calculateStopLimit(entryPrice: number): {
+    private calculateStopLimit(
+        entryPrice: number,
+        exchangeSegment: string,
+    ): {
         buffer: number;
-        limitPrice: number;
+        rawLimitPrice: number;
+        roundedLimitPrice: number;
     } {
         const buffer = Math.max(entryPrice * 0.001, 0.05);
-        const limitPrice = parseFloat((entryPrice - buffer).toFixed(2));
-        return { buffer, limitPrice };
+        const rawLimitPrice = entryPrice - buffer;
+        const roundedLimitPrice = roundToTick(rawLimitPrice, exchangeSegment);
+        return { buffer, rawLimitPrice, roundedLimitPrice };
     }
 
     /**
@@ -1579,13 +1588,39 @@ export class OrdersService {
 
             // 5. Calculate stop limit price
             const entryPrice = Number(orderData.price);
-            const { buffer, limitPrice } = this.calculateStopLimit(entryPrice);
-            const triggerPrice = entryPrice;
+            const tickSize = getTickSize(exchangeSegment);
 
-            // 6. Validate Dhan's mandatory validations
-            // triggerPrice >= limitPrice
-            if (triggerPrice < limitPrice) {
-                const errorMsg = `Invalid stop-loss parameters: triggerPrice (${triggerPrice}) must be >= limitPrice (${limitPrice})`;
+            // Calculate raw prices
+            const { buffer, rawLimitPrice, roundedLimitPrice } =
+                this.calculateStopLimit(entryPrice, exchangeSegment);
+            const rawTriggerPrice = entryPrice;
+
+            // Round prices to tick size
+            let triggerPrice = roundToTick(rawTriggerPrice, exchangeSegment);
+            let limitPrice = roundedLimitPrice;
+
+            // 6. Ensure SELL STOP_LOSS rules: triggerPrice > price, minimum 1 tick gap
+            // For SELL STOP_LOSS orders, triggerPrice must be greater than limitPrice
+            // and there must be at least 1 tick gap between them
+            if (triggerPrice <= limitPrice) {
+                // Ensure minimum 1 tick gap
+                limitPrice = triggerPrice - tickSize;
+                // Re-round to ensure tick compliance
+                limitPrice = roundToTick(limitPrice, exchangeSegment);
+            }
+
+            // Validate minimum 1 tick gap
+            const priceGap = triggerPrice - limitPrice;
+            if (priceGap < tickSize) {
+                // Adjust limitPrice to ensure minimum 1 tick gap
+                limitPrice = triggerPrice - tickSize;
+                limitPrice = roundToTick(limitPrice, exchangeSegment);
+            }
+
+            // 7. Validate Dhan's mandatory validations
+            // triggerPrice > limitPrice with minimum 1 tick gap (should always be true after above adjustments)
+            if (triggerPrice <= limitPrice) {
+                const errorMsg = `Invalid stop-loss parameters: triggerPrice (${triggerPrice}) must be > limitPrice (${limitPrice}) with minimum 1 tick gap`;
                 logger.error(errorMsg);
                 return {
                     success: false,
@@ -1603,7 +1638,48 @@ export class OrdersService {
                 };
             }
 
-            // 7. Prepare request body (STOP_LOSS order)
+            // 8. Log price calculation details before order placement
+            logger.info(
+                `[TP1 STOP-LOSS Price Calculation] Order ${orderId}:`,
+                JSON.stringify(
+                    {
+                        exchangeSegment,
+                        tickSize,
+                        entryPrice,
+                        buffer,
+                        rawTriggerPrice,
+                        roundedTriggerPrice: triggerPrice,
+                        rawLimitPrice,
+                        roundedLimitPrice: limitPrice,
+                        priceGap,
+                        ltpAtTP1,
+                    },
+                    null,
+                    2,
+                ),
+            );
+
+            console.log(
+                `[TP1 STOP-LOSS Price Calculation] Order ${orderId}:`,
+                JSON.stringify(
+                    {
+                        exchangeSegment,
+                        tickSize,
+                        entryPrice,
+                        buffer,
+                        rawTriggerPrice,
+                        roundedTriggerPrice: triggerPrice,
+                        rawLimitPrice,
+                        roundedLimitPrice: limitPrice,
+                        priceGap,
+                        ltpAtTP1,
+                    },
+                    null,
+                    2,
+                ),
+            );
+
+            // 9. Prepare request body (STOP_LOSS order) with tick-rounded prices
             const requestBody = {
                 dhanClientId: dhanClientId,
                 transactionType: 'SELL',
@@ -1618,40 +1694,18 @@ export class OrdersService {
                 afterMarketOrder: false,
             };
 
-            // 8. Log debugging information
+            // 10. Log final request body before API call
             logger.info(
-                `[TP1 STOP-LOSS Order Debug] Order ${orderId}:`,
-                JSON.stringify(
-                    {
-                        entryPrice,
-                        buffer,
-                        triggerPrice,
-                        limitPrice,
-                        ltpAtTP1,
-                        requestBody,
-                    },
-                    null,
-                    2,
-                ),
+                `[TP1 STOP-LOSS Order Request] Order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
             );
 
             console.log(
-                `[TP1 STOP-LOSS Order Debug] Order ${orderId}:`,
-                JSON.stringify(
-                    {
-                        entryPrice,
-                        buffer,
-                        triggerPrice,
-                        limitPrice,
-                        ltpAtTP1,
-                        requestBody,
-                    },
-                    null,
-                    2,
-                ),
+                `[TP1 STOP-LOSS Order Request] Order ${orderId}:`,
+                JSON.stringify(requestBody, null, 2),
             );
 
-            // 9. Call Dhan API
+            // 11. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
 
             const response = await fetch(apiUrl, {
