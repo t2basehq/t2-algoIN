@@ -1265,3 +1265,33 @@
     border-color: #4338ca;
 }
 
+/* ── Toast Notification ── */
+.det-toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-left: 4px solid #3fb950;
+    color: #e6edf3;
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    animation: slideInUp 0.3s ease-out;
+}
+
+.det-toast svg {
+    color: #3fb950;
+}
+
+@keyframes slideInUp {
+    from { transform: translateY(100%); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+}
+

@@ -8,7 +8,7 @@ interface ZoneRow {
 
 interface AddZoneModalProps {
     isOpen: boolean;
-    onClose: () => void;
+    onClose: (successMessage?: string) => void;
     instrumentName: string;
 }
 
@@ -19,6 +19,8 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
     const [supportZones, setSupportZones] = useState<ZoneRow[]>([
         { id: 's1', price: '', timeframe: '30m' }
     ]);
+    const [isLoading, setIsLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     if (!isOpen) return null;
 
@@ -38,6 +40,64 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
         setSupportZones(supportZones.filter(z => z.id !== id));
     };
 
+    const handleDeploy = async () => {
+        // Prepare the payload mapping from rows
+        const payloadZones = [];
+
+        // Map resistance zones (V-High)
+        resistanceZones.forEach(z => {
+            if (z.price) {
+                payloadZones.push({
+                    symbol_id: instrumentName,
+                    zone_timeframe: z.timeframe,
+                    v_zone_price: parseFloat(z.price),
+                    is_v_high: true,
+                    is_v_low: false,
+                });
+            }
+        });
+
+        // Map support zones (V-Low)
+        supportZones.forEach(z => {
+            if (z.price) {
+                payloadZones.push({
+                    symbol_id: instrumentName,
+                    zone_timeframe: z.timeframe,
+                    v_zone_price: parseFloat(z.price),
+                    is_v_high: false,
+                    is_v_low: true,
+                });
+            }
+        });
+
+        if (payloadZones.length === 0) {
+            setError('Please enter at least one valid price.');
+            return;
+        }
+
+        setIsLoading(true);
+        setError(null);
+
+        try {
+            const res = await fetch('/api/v1/zones/bulk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ zones: payloadZones }),
+            });
+
+            if (!res.ok) {
+                const data = await res.json();
+                throw new Error(data.message || 'Failed to save zones');
+            }
+
+            onClose('Zones deployed successfully!');
+        } catch (err: any) {
+            setError(err.message || 'An error occurred.');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const totalZones = resistanceZones.filter(z => z.price).length + supportZones.filter(z => z.price).length;
 
     return (
@@ -55,7 +115,7 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
                             <div className="det-modal-subtitle">INSTRUMENT: {instrumentName}</div>
                         </div>
                     </div>
-                    <button className="det-modal-close" onClick={onClose}>
+                    <button className="det-modal-close" onClick={() => onClose()}>
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </button>
                 </div>
@@ -163,22 +223,37 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
                         ))}
                     </div>
 
-                    {/* Alert Box */}
-                    <div className="det-modal-alert">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="det-modal-alert-icon"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                        <div className="det-modal-alert-text">
-                            System will track <strong>{Math.max(2, totalZones || 2)}</strong> unique price levels. Real-time proximity alerts will trigger when price is within 0.1% of any defined zone.
+                    {/* Error / Alert Box */}
+                    {error ? (
+                        <div className="det-modal-alert" style={{ borderColor: '#f85149', background: 'rgba(248,81,73,0.1)' }}>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f85149" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="det-modal-alert-icon"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                            <div className="det-modal-alert-text" style={{ color: '#f85149' }}>
+                                <strong>Error: </strong> {error}
+                            </div>
                         </div>
-                    </div>
+                    ) : (
+                        <div className="det-modal-alert">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="det-modal-alert-icon"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                            <div className="det-modal-alert-text">
+                                System will track <strong>{Math.max(2, totalZones || 2)}</strong> unique price levels. Real-time proximity alerts will trigger when price is within 0.1% of any defined zone.
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 <div className="det-modal-footer">
-                    <button className="det-modal-btn det-modal-btn-secondary" onClick={onClose}>
+                    <button className="det-modal-btn det-modal-btn-secondary" onClick={() => onClose()} disabled={isLoading}>
                         Discard
                     </button>
-                    <button className="det-modal-btn det-modal-btn-primary" onClick={onClose}>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
-                        Deploy Active Zones
+                    <button className="det-modal-btn det-modal-btn-primary" onClick={handleDeploy} disabled={isLoading}>
+                        {isLoading ? (
+                            <span>Deploying...</span>
+                        ) : (
+                            <>
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+                                Deploy Active Zones
+                            </>
+                        )}
                     </button>
                 </div>
             </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useMarketData } from '../../hooks/useMarketData';
@@ -10,6 +10,18 @@ import ConnectionBanner from '../../components/ConnectionBanner';
 import '../detail.css';
 import { INSTRUMENTS } from './data';
 import AddZoneModal from './AddZoneModal';
+
+export interface ZoneData {
+    id: string;
+    symbol_id: string;
+    zone_timeframe: string;
+    status: string;
+    v_zone_price: number;
+    is_v_high: boolean;
+    is_v_low: boolean;
+    touch_count: number;
+    created_at: string;
+}
 
 const STAGES = [
     { key: 'zone', label: 'Zone Formed', sub: '10:15 AM', icon: '⬛', num: 1 },
@@ -42,6 +54,9 @@ export default function ClientPage({
     const { connectionStatus } = useMarketData();
     const { isKilled } = useKillSwitch();
     const [isAddZoneOpen, setIsAddZoneOpen] = useState(false);
+    const [toastMsg, setToastMsg] = useState<string | null>(null);
+    const [zones, setZones] = useState<ZoneData[]>([]);
+    const [isLoadingZones, setIsLoadingZones] = useState(true);
 
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
@@ -78,6 +93,39 @@ export default function ClientPage({
             strategyParams: { qty: 100, riskPerTrade: 1000, maxLossDay: -5000, trailingSL: '0.5%' },
         };
     }
+
+    const symbolId = inst?.name || id.toUpperCase();
+
+    const fetchZones = async () => {
+        try {
+            setIsLoadingZones(true);
+            const res = await fetch(`/api/v1/zones/${symbolId}`);
+            if (res.ok) {
+                const data = await res.json();
+                setZones(data.data || []);
+            }
+        } catch (error) {
+            console.error('Failed to fetch zones:', error);
+        } finally {
+            setIsLoadingZones(false);
+        }
+    };
+
+    useEffect(() => {
+        if (symbolId) {
+            fetchZones();
+        }
+    }, [symbolId]);
+
+    // Calculate nearest zone logic
+    const nearestZone = React.useMemo(() => {
+        if (!zones.length || !inst.currentPrice) return null;
+        return zones.reduce((prev, curr) => {
+            const prevDist = Math.abs(prev.v_zone_price - inst.currentPrice);
+            const currDist = Math.abs(curr.v_zone_price - inst.currentPrice);
+            return currDist < prevDist ? curr : prev;
+        });
+    }, [zones, inst.currentPrice]);
 
     return (
         <>
@@ -194,63 +242,79 @@ export default function ClientPage({
                                 </div>
                                 
                                 <div className="det-az-cards">
-                                    {/* Card 1: Red */}
-                                    <div className="det-az-card az-card-red">
-                                        <div className="det-az-card-header">
-                                            <span className="det-az-card-title">BOF TRIGGERED ZONE</span>
-                                            <span className="det-az-badge badge-red">PROXIMITY</span>
-                                        </div>
-                                        <div className="det-az-card-body">
-                                            <div className="det-az-val">1,155.50</div>
-                                            <div className="det-az-card-footer">
-                                                <div className="det-az-dist">Dist: 13.0 pts</div>
-                                                <div className="det-az-limit-wrap">
-                                                    <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                                        <line x1="0" y1="8" x2="20" y2="8" stroke="#f85149" strokeOpacity="0.4" strokeWidth="2" />
-                                                        <line x1="20" y1="2" x2="20" y2="14" stroke="#f85149" strokeWidth="2" />
-                                                    </svg>
-                                                    <span className="det-az-limit-text">VH Limit</span>
+                                    {isLoadingZones ? (
+                                        <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {symbolId}...</div>
+                                    ) : zones.length === 0 ? (
+                                        <div style={{ padding: '20px', color: '#6e7681' }}>No active zones configured for {symbolId}.</div>
+                                    ) : (
+                                        zones.map((zone) => {
+                                            const isNearest = nearestZone?.id === zone.id;
+                                            const dist = inst.currentPrice ? Math.abs(inst.currentPrice - zone.v_zone_price).toFixed(1) : '...';
+                                            
+                                            let cardClass = '';
+                                            let label = '';
+                                            let limitText = '';
+                                            let strokeColor = '';
+                                            
+                                            if (zone.status === 'BROKEN') { 
+                                                cardClass = 'az-card-grey'; 
+                                                label = 'BROKEN ZONE';
+                                            } else if (zone.is_v_high) {
+                                                cardClass = 'az-card-red';
+                                                label = 'V-HIGH ZONE';
+                                                limitText = 'VH Limit';
+                                                strokeColor = '#f85149';
+                                            } else if (zone.is_v_low) {
+                                                cardClass = 'az-card-green';
+                                                label = 'V-LOW ZONE';
+                                                limitText = 'VL Limit';
+                                                strokeColor = '#3fb950';
+                                            }
+                                            
+                                            const badgeClass = cardClass.replace('az-card-', 'badge-');
+
+                                            return (
+                                                <div key={zone.id} className={`det-az-card ${cardClass}`}>
+                                                    <div className="det-az-card-header">
+                                                        <span className="det-az-card-title">{label} ({zone.zone_timeframe})</span>
+                                                        {isNearest && zone.status !== 'BROKEN' ? (
+                                                            <span className={`det-az-badge ${badgeClass}`}>NEAREST</span>
+                                                        ) : (
+                                                            <span className={`det-az-badge ${badgeClass}`}>{zone.status}</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="det-az-card-body">
+                                                        <div className={`det-az-val ${zone.status === 'BROKEN' ? 'text-strike' : ''}`}>
+                                                            {zone.v_zone_price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                        </div>
+                                                        <div className="det-az-card-footer">
+                                                            {zone.status === 'BROKEN' ? (
+                                                                <div className="det-az-cleared">Broken via price action</div>
+                                                            ) : (
+                                                                <>
+                                                                    <div className="det-az-dist">Dist: {dist} pts</div>
+                                                                    <div className="det-az-limit-wrap">
+                                                                        {zone.is_v_high ? (
+                                                                            <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                                                                <line x1="0" y1="8" x2="20" y2="8" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
+                                                                                <line x1="20" y1="2" x2="20" y2="14" stroke={strokeColor} strokeWidth="2" />
+                                                                            </svg>
+                                                                        ) : (
+                                                                            <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                                                                <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                                                                                <line x1="4" y1="14" x2="20" y2="14" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
+                                                                            </svg>
+                                                                        )}
+                                                                        <span className="det-az-limit-text">{limitText}</span>
+                                                                    </div>
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Card 2: Green */}
-                                    <div className="det-az-card az-card-green">
-                                        <div className="det-az-card-header">
-                                            <span className="det-az-card-title">V - LOW (ZONE)</span>
-                                            <span className="det-az-badge badge-green">PROXIMITY</span>
-                                        </div>
-                                        <div className="det-az-card-body">
-                                            <div className="det-az-val">1,135.00</div>
-                                            <div className="det-az-card-footer">
-                                                <div className="det-az-dist">Dist: 7.5 pts</div>
-                                                <div className="det-az-limit-wrap">
-                                                    <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                                        <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke="#3fb950" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                                                        <line x1="4" y1="14" x2="20" y2="14" stroke="#3fb950" strokeOpacity="0.4" strokeWidth="2" />
-                                                    </svg>
-                                                    <span className="det-az-limit-text">VL Limit</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Card 3: Grey */}
-                                    <div className="det-az-card az-card-grey">
-                                        <div className="det-az-card-header">
-                                            <span className="det-az-card-title">BOF TRIGGERED ZONE</span>
-                                            <span className="det-az-badge badge-grey">BROKEN</span>
-                                        </div>
-                                        <div className="det-az-card-body">
-                                            <div className="det-az-val text-strike">1,128.00</div>
-                                            <div className="det-az-card-footer">
-                                                <div className="det-az-cleared">Cleared at 09:45 AM</div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Card 4: Range (Purple) */}
+                                            );
+                                        })
+                                    )}
                                     <div className="det-az-card az-card-purple">
                                         <div className="det-az-card-header" style={{ justifyContent: 'center', marginBottom: '8px' }}>
                                             <span className="det-az-card-title">TODAY&apos;S RANGE</span>
@@ -447,9 +511,24 @@ export default function ClientPage({
             {inst && (
                 <AddZoneModal 
                     isOpen={isAddZoneOpen} 
-                    onClose={() => setIsAddZoneOpen(false)} 
+                    onClose={(msg) => {
+                        setIsAddZoneOpen(false);
+                        if (msg) {
+                            setToastMsg(msg);
+                            setTimeout(() => setToastMsg(null), 3500);
+                            fetchZones(); // Refresh zones after new ones are added
+                        }
+                    }} 
                     instrumentName={inst.name || id.toUpperCase()} 
                 />
+            )}
+            
+            {/* Minimal Success Toast */}
+            {toastMsg && (
+                <div className="det-toast">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    {toastMsg}
+                </div>
             )}
         </>
     );
