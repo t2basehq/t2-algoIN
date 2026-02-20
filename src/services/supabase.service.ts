@@ -12,6 +12,7 @@ import {
     UserSettings,
     Profile,
     Notification,
+    SymbolData,
 } from '../common/types/database.types.js';
 import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 
@@ -1505,6 +1506,48 @@ export class SupabaseService implements OnModuleInit {
                 error,
             );
             return 0;
+        }
+    }
+
+    /**
+     * Search symbols from the database
+     * Returns top 20 symbols matching the query, or top 20 active symbols if query is empty
+     */
+    async searchSymbols(query?: string): Promise<SymbolData[]> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
+            return [];
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            let supabaseQuery = clientToUse
+                .from('symbols')
+                .select('*');
+
+            if (query && query.trim() !== '') {
+                // Search by symbol name
+                supabaseQuery = supabaseQuery.ilike('symbol', `%${query.trim()}%`);
+            } else {
+                // If no query, prioritize those with automation enabled
+                supabaseQuery = supabaseQuery.order('automation_enabled', { ascending: false });
+            }
+
+            // Always order by symbol name alphabetically as secondary sort
+            supabaseQuery = supabaseQuery.order('symbol', { ascending: true }).limit(20);
+
+            const { data, error } = await supabaseQuery;
+
+            if (error) {
+                this.logger.error('Failed to search symbols:', error);
+                return [];
+            }
+
+            return (data || []) as SymbolData[];
+        } catch (error) {
+            this.logger.error('Error searching symbols:', error);
+            return [];
         }
     }
 }

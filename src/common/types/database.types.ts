@@ -65,3 +65,17 @@ export interface Notification {
   updated_at?: string;
 }
 
+export interface SymbolData {
+  id: string;
+  symbol: string;
+  exchange: string;
+  quantity: number | null;
+  is_indices: boolean;
+  slpercent: number | null;
+  security_id: string | null;
+  exchange_segment: string | null;
+  automation_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useMarketData } from '../hooks/useMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
@@ -25,97 +25,37 @@ const TOP_ZONE_BOF = [
     { name: 'WIPRO', exchange: 'NSE • EQ', price: '385.20', change: '-0.5%', status: null, statusType: 'down' },
 ];
 
-const BOF_INSTRUMENTS = [
-    {
-        id: 'nifty50',
-        abbr: 'NIF',
-        name: 'NIFTY 50',
-        exchange: 'NSE • INDEX',
-        price: '19,456.85',
-        change: '+0.8%',
-        changeType: 'up',
-        status: 'BOF Active',
-        statusType: 'active',
-        vhZone: '+0.2%',
-        vlZone: '-0.5%',
-        vhPrice: '19,500.00',
-        vlPrice: '19,350.00',
-        position: 85, // % along the VL→VH bar (near VH = higher)
-        action: 'View Chart →',
-    },
-    {
-        id: 'banknifty',
-        abbr: 'BNF',
-        name: 'BANKNIFTY',
-        exchange: 'NSE • INDEX',
-        price: '44,512.10',
-        change: '-0.2%',
-        changeType: 'down',
-        status: 'Near Zone',
-        statusType: 'near',
-        vhZone: '+0.3%',
-        vlZone: '-0.3%',
-        vhPrice: '44,650.00',
-        vlPrice: '44,380.00',
-        position: 52,
-        action: 'View Chart →',
-    },
-    {
-        id: 'reliance',
-        abbr: 'REL',
-        name: 'RELIANCE',
-        exchange: 'NSE • EQ',
-        price: '2,456.85',
-        change: '+1.2%',
-        changeType: 'up',
-        status: 'BOF Active',
-        statusType: 'active',
-        vhZone: '+0.9%',
-        vlZone: '-1.5%',
-        vhPrice: '2,480.00',
-        vlPrice: '2,420.00',
-        position: 78,
-        action: 'View Chart →',
-    },
-    {
-        id: 'infy',
-        abbr: 'INF',
-        name: 'INFY',
-        exchange: 'NSE • EQ',
-        price: '1,480.45',
-        change: '0.0%',
-        changeType: 'neutral',
-        status: 'Idle',
-        statusType: 'idle',
-        vhZone: '+2.7%',
-        vlZone: '-2.7%',
-        vhPrice: '1,520.00',
-        vlPrice: '1,440.00',
-        position: 50,
-        action: 'Details →',
-    },
-    {
-        id: 'hdfcbank',
-        abbr: 'HDF',
-        name: 'HDFCBANK',
-        exchange: 'NSE • EQ',
-        price: '1,602.30',
-        change: '+0.5%',
-        changeType: 'up',
-        status: 'Near Zone',
-        statusType: 'near',
-        vhZone: '+3.0%',
-        vlZone: '-0.5%',
-        vhPrice: '1,650.00',
-        vlPrice: '1,595.00',
-        position: 20,
-        action: 'View Chart →',
-    },
-];
+// Active instrument interface for cards
+interface ActiveInstrument {
+    id: string;
+    abbr: string;
+    name: string;
+    exchange: string;
+    price: string;
+    change: string;
+    changeType: 'up' | 'down' | 'neutral';
+    status: string;
+    statusType: 'active' | 'near' | 'idle';
+    vhZone: string;
+    vlZone: string;
+    vhPrice: string;
+    vlPrice: string;
+    position: number;
+    action: string;
+}
+
+// Database symbol interface
+interface SymbolResult {
+    id: string;
+    symbol: string;
+    exchange: string;
+    exchange_segment: string;
+    automation_enabled: boolean;
+}
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function InstrumentCard({ inst }: { inst: typeof BOF_INSTRUMENTS[0] }) {
+function InstrumentCard({ inst }: { inst: ActiveInstrument }) {
     const abbrColors: Record<string, string> = {
         NIF: '#D4A017',
         BNF: '#D4A017',
@@ -185,10 +125,83 @@ export default function AutomatePage() {
     const { isKilled } = useKillSwitch();
     const [activeEngine, setActiveEngine] = useState<'BOF' | 'EMA'>('BOF');
     const [searchQuery, setSearchQuery] = useState('');
+    const [searchResults, setSearchResults] = useState<SymbolResult[]>([]);
+    const [isSearching, setIsSearching] = useState(false);
+    const [showDropdown, setShowDropdown] = useState(false);
+    const [activeInstruments, setActiveInstruments] = useState<ActiveInstrument[]>([]);
 
-    const filteredInstruments = BOF_INSTRUMENTS.filter((inst) =>
-        inst.name.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    // Debounce search effect
+    useEffect(() => {
+        const fetchSymbols = async () => {
+            if (!searchQuery.trim() && !showDropdown) {
+                setSearchResults([]);
+                return;
+            }
+            
+            setIsSearching(true);
+            try {
+                // Determine API base url based on environment
+                const apiBaseUrl = typeof window !== 'undefined' && window.location.port === '3001'
+                    ? 'http://localhost:3000'
+                    : '';
+                    
+                const response = await fetch(`${apiBaseUrl}/api/v1/market/symbols?q=${encodeURIComponent(searchQuery)}`);
+                if (response.ok) {
+                    const resData = await response.json();
+                    if (resData.success) {
+                        setSearchResults(resData.data);
+                    }
+                }
+            } catch (error) {
+                console.error("Failed to search symbols:", error);
+            } finally {
+                setIsSearching(false);
+            }
+        };
+
+        const timerId = setTimeout(() => {
+            if (showDropdown) {
+                fetchSymbols();
+            }
+        }, 300); // 300ms debounce
+
+        return () => clearTimeout(timerId);
+    }, [searchQuery, showDropdown]);
+
+    const handleSelectInstrument = (symbol: SymbolResult) => {
+        // Prevent duplicates
+        if (activeInstruments.some((inst) => inst.id === symbol.id)) {
+            setShowDropdown(false);
+            setSearchQuery('');
+            return;
+        }
+
+        // Generate an abbreviation (first 3 letters usually)
+        const abbr = symbol.symbol.substring(0, 3).toUpperCase();
+        
+        // Add mock data for the card visualization until real-time data is implemented
+        const newActiveInst: ActiveInstrument = {
+            id: symbol.id,
+            abbr: abbr,
+            name: symbol.symbol,
+            exchange: `${symbol.exchange} • ${symbol.exchange_segment || 'EQ'}`,
+            price: '...',
+            change: '-',
+            changeType: 'neutral',
+            status: symbol.automation_enabled ? 'Active' : 'Idle',
+            statusType: symbol.automation_enabled ? 'active' : 'idle',
+            vhZone: '+1.0%',
+            vlZone: '-1.0%',
+            vhPrice: '...',
+            vlPrice: '...',
+            position: 50,
+            action: 'Configure →',
+        };
+
+        setActiveInstruments((prev) => [newActiveInst, ...prev]);
+        setShowDropdown(false);
+        setSearchQuery('');
+    };
 
     return (
         <>
@@ -282,7 +295,7 @@ export default function AutomatePage() {
                             </div>
 
                             {/* Search */}
-                            <div className="auto-search-wrap">
+                            <div className="auto-search-wrap" style={{ position: 'relative' }}>
                                 <svg className="auto-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                     <circle cx="11" cy="11" r="8" />
                                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -292,20 +305,92 @@ export default function AutomatePage() {
                                     type="text"
                                     placeholder="Search instrument (e.g. RELIANCE)..."
                                     value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onChange={(e) => {
+                                        setSearchQuery(e.target.value);
+                                        setShowDropdown(true);
+                                    }}
+                                    onFocus={() => setShowDropdown(true)}
+                                    // Delay hiding dropdown so clicks register
+                                    onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
                                 />
                                 <kbd className="auto-search-kbd">⌘K</kbd>
+
+                                {/* Search Dropdown */}
+                                {showDropdown && (
+                                    <div className="auto-search-dropdown" style={{
+                                        position: 'absolute',
+                                        top: '100%',
+                                        left: 0,
+                                        right: 0,
+                                        marginTop: '8px',
+                                        background: 'rgba(20, 20, 22, 0.95)',
+                                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                                        borderRadius: '12px',
+                                        padding: '8px',
+                                        zIndex: 100,
+                                        backdropFilter: 'blur(12px)',
+                                        maxHeight: '300px',
+                                        overflowY: 'auto',
+                                        boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                                    }}>
+                                        {isSearching ? (
+                                            <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
+                                                Searching...
+                                            </div>
+                                        ) : searchResults.length > 0 ? (
+                                            searchResults.map(result => (
+                                                <div 
+                                                    key={result.id}
+                                                    onClick={() => handleSelectInstrument(result)}
+                                                    style={{
+                                                        padding: '10px 12px',
+                                                        borderRadius: '8px',
+                                                        cursor: 'pointer',
+                                                        display: 'flex',
+                                                        justifyContent: 'space-between',
+                                                        alignItems: 'center',
+                                                        transition: 'background 0.2s',
+                                                    }}
+                                                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                                                >
+                                                    <div>
+                                                        <div style={{ fontWeight: 500, color: 'white' }}>{result.symbol}</div>
+                                                        <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', marginTop: '2px' }}>
+                                                            {result.exchange} • {result.exchange_segment}
+                                                        </div>
+                                                    </div>
+                                                    {result.automation_enabled && (
+                                                        <span style={{ 
+                                                            fontSize: '10px', 
+                                                            padding: '2px 6px', 
+                                                            borderRadius: '4px', 
+                                                            background: 'rgba(79, 70, 229, 0.2)', 
+                                                            color: '#818cf8' 
+                                                        }}>
+                                                            Automated
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            ))
+                                        ) : (
+                                            <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
+                                                {searchQuery ? 'No instruments found' : 'Type to search instruments'}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
 
                         {/* Instrument Cards Grid */}
                         <div className="auto-grid">
-                            {filteredInstruments.length === 0 ? (
+                            {activeInstruments.length === 0 ? (
                                 <div className="auto-empty">
-                                    <p>No instruments match &ldquo;{searchQuery}&rdquo;</p>
+                                    <p>Search and select an instrument to add it to Automation.</p>
                                 </div>
                             ) : (
-                                filteredInstruments.map((inst) => (
+                                activeInstruments.map((inst) => (
                                     <InstrumentCard key={inst.id} inst={inst} />
                                 ))
                             )}
