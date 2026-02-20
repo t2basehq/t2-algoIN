@@ -352,7 +352,9 @@
     flex-direction: column;
     gap: 14px;
     transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
-    cursor: default;
+    cursor: pointer;
+    text-decoration: none;
+    color: inherit;
 }
 
 .auto-card:hover {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useMarketData } from '../hooks/useMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
@@ -124,7 +125,7 @@ function InstrumentCard({ inst }: { inst: typeof BOF_INSTRUMENTS[0] }) {
     };
 
     return (
-        <div className="auto-card">
+        <Link href={`/automate/${inst.id}`} className="auto-card" style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="auto-card-header">
                 <div className="auto-card-title-row">
                     <div
@@ -171,9 +172,9 @@ function InstrumentCard({ inst }: { inst: typeof BOF_INSTRUMENTS[0] }) {
 
             <div className="auto-card-footer">
                 <span className="auto-last-check">Last check: Just now</span>
-                <button className="auto-action-link">{inst.action}</button>
+                <span className="auto-action-link">{inst.action}</span>
             </div>
-        </div>
+        </Link>
     );
 }
 
