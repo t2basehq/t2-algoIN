@@ -127,16 +127,21 @@ export default function ClientPage({
         }
     }, [symbolId]);
 
-    // Calculate single nearest V-HIGH and V-LOW zones
-    const { nearestVHigh, nearestVLow } = React.useMemo(() => {
-        if (!zones.length || !inst.currentPrice) return { nearestVHigh: null, nearestVLow: null };
+    // Calculate single nearest V-HIGH and V-LOW zones, and check for BOF
+    const { nearestVHigh, nearestVLow, bofZone } = React.useMemo(() => {
+        if (!zones.length || !inst?.currentPrice) return { nearestVHigh: null, nearestVLow: null, bofZone: null };
         
         let vHigh: ZoneData | null = null;
         let vLow: ZoneData | null = null;
+        let bof: ZoneData | null = null;
         let minVHighDist = Infinity;
         let minVLowDist = Infinity;
 
         zones.forEach(zone => {
+            if (zone.status === 'BOF_TRIGGERED' || zone.status === 'BOF_SIGNAL') {
+                if (!bof) bof = zone; // Just grab the first active BOF zone
+            }
+
             if (zone.status === 'BROKEN') return;
 
             const dist = Math.abs(zone.v_zone_price - inst.currentPrice!);
@@ -149,8 +154,8 @@ export default function ClientPage({
             }
         });
 
-        return { nearestVHigh: vHigh, nearestVLow: vLow };
-    }, [zones, inst.currentPrice]);
+        return { nearestVHigh: vHigh, nearestVLow: vLow, bofZone: bof };
+    }, [zones, inst]);
 
     const renderTargetZoneCard = (zone: ZoneData | null, type: 'V-HIGH' | 'V-LOW') => {
         if (!zone) {
@@ -179,8 +184,8 @@ export default function ClientPage({
         return (
             <div key={zone.id} className={`det-az-card ${cardClass}`} style={{ cursor: 'pointer' }} onClick={() => { setViewZonesType(type); setIsViewZonesOpen(true); }}>
                 <div className="det-az-card-header">
-                    <span className="det-az-card-title">{type} ZONE ({zone.zone_timeframe})</span>
-                    <span className={`det-az-badge ${badgeClass}`}>NEAREST</span>
+                    <span className="det-az-card-title">{type === 'V-HIGH' ? 'V - HIGH' : 'V - LOW'} ({zone.zone_timeframe})</span>
+                    <span className={`det-az-badge ${badgeClass}`}>PROXIMITY</span>
                 </div>
                 <div className="det-az-card-body">
                     <div className="det-az-val">
@@ -189,19 +194,75 @@ export default function ClientPage({
                     <div className="det-az-card-footer">
                         <div className="det-az-dist">Dist: {dist} pts</div>
                         <div className="det-az-limit-wrap">
-                            {type === 'V-HIGH' ? (
-                                <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                    <line x1="0" y1="8" x2="20" y2="8" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
-                                    <line x1="20" y1="2" x2="20" y2="14" stroke={strokeColor} strokeWidth="2" />
-                                </svg>
-                            ) : (
-                                <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                    <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                                    <line x1="4" y1="14" x2="20" y2="14" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
-                                </svg>
-                            )}
+                            <div className="det-az-limit-art">
+                                {type === 'V-HIGH' ? (
+                                    <div style={{ width: 2, height: 12, borderRadius: 1, background: `linear-gradient(to bottom, ${strokeColor}, transparent)` }}></div>
+                                ) : (
+                                    <svg width="18" height="12" viewBox="0 0 18 12" fill="none">
+                                        <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                        <line x1="2" y1="11" x2="16" y2="11" stroke={strokeColor} strokeOpacity="0.3" strokeWidth="1.5" strokeLinecap="round" />
+                                    </svg>
+                                )}
+                            </div>
                             <span className="det-az-limit-text">{limitText}</span>
                         </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const renderBofZoneCard = (zone: ZoneData | null) => {
+        if (!zone) {
+            return (
+                <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'default' }}>
+                    <div className="det-az-card-header">
+                        <span className="det-az-card-title">BOF STATUS</span>
+                        <span className="det-az-badge badge-grey">IDLE</span>
+                    </div>
+                    <div className="det-az-card-body">
+                        <div className="det-az-val" style={{ color: '#8b949e', fontSize: 16, marginTop: '5px' }}>No Active BOF</div>
+                        <div className="det-az-card-footer">
+                            <div className="det-az-dist">Market is stable</div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const isTriggered = zone.status === 'BOF_TRIGGERED';
+        const badgeClass = isTriggered ? (zone.is_v_high ? 'badge-red' : 'badge-green') : 'badge-grey';
+        const cardClass = isTriggered ? (zone.is_v_high ? 'az-card-red' : 'az-card-green') : 'az-card-grey';
+        const dist = inst?.currentPrice ? Math.abs(inst.currentPrice - zone.v_zone_price).toFixed(1) : '...';
+        const strokeColor = zone.is_v_high ? '#f85149' : '#3fb950';
+
+        return (
+            <div key={zone.id} className={`det-az-card ${cardClass}`} style={{ cursor: 'pointer' }} onClick={() => { setViewZonesType(zone.is_v_high ? 'V-HIGH' : 'V-LOW'); setIsViewZonesOpen(true); }}>
+                <div className="det-az-card-header">
+                    <span className="det-az-card-title">BOF TRIGGERED ZONE</span>
+                    <span className={`det-az-badge ${badgeClass}`}>{isTriggered ? 'PROXIMITY' : 'BROKEN'}</span>
+                </div>
+                <div className="det-az-card-body">
+                    <div className={`det-az-val ${!isTriggered ? 'text-strike' : ''}`}>
+                        {zone.v_zone_price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                    <div className="det-az-card-footer">
+                        <div className="det-az-dist">{isTriggered ? `Dist: ${dist} pts` : `Cleared Zone`}</div>
+                        {isTriggered && (
+                            <div className="det-az-limit-wrap">
+                                <div className="det-az-limit-art">
+                                    {zone.is_v_high ? (
+                                        <div style={{ width: 2, height: 12, borderRadius: 1, background: `linear-gradient(to bottom, ${strokeColor}, transparent)` }}></div>
+                                    ) : (
+                                        <svg width="18" height="12" viewBox="0 0 18 12" fill="none">
+                                            <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                            <line x1="2" y1="11" x2="16" y2="11" stroke={strokeColor} strokeOpacity="0.3" strokeWidth="1.5" strokeLinecap="round" />
+                                        </svg>
+                                    )}
+                                </div>
+                                <span className="det-az-limit-text">{zone.is_v_high ? 'VH Limit' : 'VL Limit'}</span>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -329,6 +390,7 @@ export default function ClientPage({
                                         <>
                                             {renderTargetZoneCard(nearestVHigh, 'V-HIGH')}
                                             {renderTargetZoneCard(nearestVLow, 'V-LOW')}
+                                            {renderBofZoneCard(bofZone)}
                                         </>
                                     )}
                                     <div className="det-az-card az-card-purple">

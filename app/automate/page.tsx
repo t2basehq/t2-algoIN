@@ -11,6 +11,7 @@ import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
+import { ZoneData } from './[id]/ClientPage'; // Import interface
 import './automate.css';
 
 // ─── Static mock data ────────────────────────────────────────────────────────
@@ -89,10 +90,14 @@ function InstrumentCard({
     inst,
     marketData,
     isLive,
+    zones = [],
+    onRemove,
 }: {
     inst: ActiveInstrument;
     marketData?: MarketData | null;
     isLive?: boolean;
+    zones?: ZoneData[];
+    onRemove?: (id: string) => void;
 }) {
     const abbrColors: Record<string, string> = {
         NIF: '#D4A017',
@@ -103,12 +108,73 @@ function InstrumentCard({
     };
 
     const hasLivePrice = marketData?.data?.lastTradedPrice != null;
+    const currentPrice = hasLivePrice ? marketData!.data.lastTradedPrice : parseFloat(inst.price.replace(/,/g, '') || '0');
+    
+    // Calculate single nearest V-HIGH and V-LOW zones
+    const { nearestVHigh, nearestVLow } = useMemo(() => {
+        if (!zones.length || !currentPrice || isNaN(currentPrice)) return { nearestVHigh: null, nearestVLow: null };
+        
+        let vHigh: ZoneData | null = null;
+        let vLow: ZoneData | null = null;
+        let minVHighDist = Infinity;
+        let minVLowDist = Infinity;
+
+        zones.forEach(zone => {
+            if (zone.status === 'BROKEN') return;
+
+            const dist = Math.abs(zone.v_zone_price - currentPrice);
+            if (zone.is_v_high && dist < minVHighDist) {
+                minVHighDist = dist;
+                vHigh = zone;
+            } else if (zone.is_v_low && dist < minVLowDist) {
+                minVLowDist = dist;
+                vLow = zone;
+            }
+        });
+
+        return { nearestVHigh: vHigh, nearestVLow: vLow };
+    }, [zones, currentPrice]);
+
     const displayPrice = hasLivePrice
         ? formatLtp(marketData!.data.lastTradedPrice)
         : (isLive ? '—' : inst.price);
     const displayChange = hasLivePrice
         ? getChangeFromMarketData(marketData!.data)
         : { change: inst.change, changeType: inst.changeType };
+
+    // Format calculated zones or fallback to placeholders
+    const vhPriceRaw = nearestVHigh?.v_zone_price;
+    const vlPriceRaw = nearestVLow?.v_zone_price;
+    
+    const vhPriceStr = vhPriceRaw ? formatLtp(vhPriceRaw) : '—';
+    const vlPriceStr = vlPriceRaw ? formatLtp(vlPriceRaw) : '—';
+
+    // Calculate percentage distance for the track bar
+    const vhPctNum = vhPriceRaw && currentPrice ? ((vhPriceRaw - currentPrice) / currentPrice) * 100 : 0;
+    const vlPctNum = vlPriceRaw && currentPrice ? ((currentPrice - vlPriceRaw) / currentPrice) * 100 : 0;
+    
+    const vhZoneStr = vhPriceRaw ? `+${Math.abs(vhPctNum).toFixed(2)}%` : '—';
+    const vlZoneStr = vlPriceRaw ? `-${Math.abs(vlPctNum).toFixed(2)}%` : '—';
+
+    // Calculate the position of the slider (0 to 100%)
+    let position = 50; // Default middle
+    if (vhPriceRaw && vlPriceRaw && currentPrice) {
+        const range = vhPriceRaw - vlPriceRaw;
+        // Prevent div by zero if range is 0
+        if (range > 0) {
+            // How far is price from VL (as a percentage of the total VH-VL range)
+            position = ((currentPrice - vlPriceRaw) / range) * 100;
+            // Clamp between 0 and 100
+            position = Math.max(0, Math.min(100, position));
+        }
+    } else if (vhPriceRaw && currentPrice) {
+        // Only high zone exists - arbitrary scale where approaching high pushes dot to right
+        position = Math.max(0, 100 - (Math.abs(vhPctNum) * 20)); 
+    } else if (vlPriceRaw && currentPrice) {
+        // Only low zone exists - approach low pushes dot left
+        position = Math.min(100, (Math.abs(vlPctNum) * 20));
+    }
+
 
     const queryParams = new URLSearchParams({
         name: inst.name,
@@ -118,14 +184,27 @@ function InstrumentCard({
         statusType: inst.statusType,
         change: displayChange.change,
         changeType: displayChange.changeType,
-        vhZone: inst.vhZone,
-        vlZone: inst.vlZone,
-        vhPrice: inst.vhPrice,
-        vlPrice: inst.vlPrice,
+        vhZone: vhZoneStr,
+        vlZone: vlZoneStr,
+        vhPrice: vhPriceStr,
+        vlPrice: vlPriceStr,
     }).toString();
 
     return (
         <Link href={`/automate/${inst.id}?${queryParams}`} className="auto-card" style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {onRemove && (
+                <button 
+                    className="auto-card-remove" 
+                    onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onRemove(inst.id);
+                    }}
+                    title="Remove Instrument"
+                >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            )}
             <div className="auto-card-header">
                 <div className="auto-card-title-row">
                     <div
@@ -170,19 +249,19 @@ function InstrumentCard({
 
             {/* Zone bar */}
             <div className="auto-zone-bar-section">
-                <div className="auto-zone-labels">
-                    <span className="auto-zone-label zone-vh">VH ZONE <span className="zone-pct">{inst.vhZone}</span></span>
-                    <span className="auto-zone-label zone-vl"><span className="zone-pct">{inst.vlZone}</span> VL Zone</span>
+                <div className="auto-zone-labels" style={{ opacity: nearestVHigh || nearestVLow ? 1 : 0.4 }}>
+                    <span className="auto-zone-label zone-vh">VH ZONE <span className="zone-pct">{vhZoneStr}</span></span>
+                    <span className="auto-zone-label zone-vl"><span className="zone-pct">{vlZoneStr}</span> VL Zone</span>
                 </div>
                 <div className="auto-zone-track">
                     <div
                         className={`auto-zone-indicator zone-indicator-${inst.statusType}`}
-                        style={{ left: `${inst.position}%` }}
+                        style={{ left: nearestVHigh || nearestVLow ? `${position}%` : '50%', opacity: nearestVHigh || nearestVLow ? 1 : 0 }}
                     />
                 </div>
-                <div className="auto-zone-price-labels">
-                    <span className="auto-vh-price">{inst.vhPrice}<br /><span className="auto-zone-tag">VH</span></span>
-                    <span className="auto-vl-price">{inst.vlPrice}<br /><span className="auto-zone-tag">VL</span></span>
+                <div className="auto-zone-price-labels" style={{ opacity: nearestVHigh || nearestVLow ? 1 : 0.4 }}>
+                    <span className="auto-vh-price">{vhPriceStr}<br /><span className="auto-zone-tag">VH</span></span>
+                    <span className="auto-vl-price">{vlPriceStr}<br /><span className="auto-zone-tag">VL</span></span>
                 </div>
             </div>
 
@@ -259,6 +338,44 @@ export default function AutomatePage() {
             return () => clearTimeout(timer);
         }
     }, [isMarketDataConnected, instrumentsForMarketData.length, subscribeMarketData]);
+
+    // Fetch active zones for all configured instruments
+    const [allZones, setAllZones] = useState<Record<string, ZoneData[]>>({});
+    
+    useEffect(() => {
+        const fetchAllZones = async () => {
+            const newZones: Record<string, ZoneData[]> = {};
+            await Promise.all(
+                activeInstruments.map(async (inst) => {
+                    try {
+                        const symbolId = inst.name || inst.id.toUpperCase();
+                        const res = await fetch(`/api/v1/zones/${encodeURIComponent(symbolId)}`, {
+                            cache: 'no-store',
+                            headers: {
+                                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                                'Pragma': 'no-cache',
+                                'Expires': '0'
+                            }
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            newZones[inst.id] = data.data || [];
+                        }
+                    } catch (error) {
+                        console.error(`Failed to fetch zones for ${inst.name}:`, error);
+                    }
+                })
+            );
+            setAllZones(newZones);
+        };
+
+        if (activeInstruments.length > 0) {
+            fetchAllZones();
+            // Optional: poll every 10 seconds to keep live dashboard synced with manual zone changes
+            const interval = setInterval(fetchAllZones, 10000);
+            return () => clearInterval(interval);
+        }
+    }, [activeInstruments]);
 
     // Debounce search effect
     useEffect(() => {
@@ -350,6 +467,10 @@ export default function AutomatePage() {
         setActiveInstruments((prev) => [newActiveInst, ...prev]);
         setShowDropdown(false);
         setSearchQuery('');
+    };
+
+    const handleRemoveInstrument = (id: string) => {
+        setActiveInstruments((prev) => prev.filter((inst) => inst.id !== id));
     };
 
     return (
@@ -553,6 +674,8 @@ export default function AutomatePage() {
                                             inst={inst}
                                             marketData={marketData ?? undefined}
                                             isLive={!!instrumentKey}
+                                            zones={allZones[inst.id] || []}
+                                            onRemove={handleRemoveInstrument}
                                         />
                                     );
                                 })

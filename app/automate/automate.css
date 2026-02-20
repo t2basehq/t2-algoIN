@@ -330,8 +330,8 @@
 /* Instrument Grid */
 .auto-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 20px;
 }
 
 .auto-empty {
@@ -344,10 +344,11 @@
 
 /* ── Instrument Card ── */
 .auto-card {
+    position: relative;
     background: #161b22;
     border: 1px solid #21262d;
     border-radius: 14px;
-    padding: 18px 20px;
+    padding: 20px 22px;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -359,8 +360,41 @@
 
 .auto-card:hover {
     border-color: #30363d;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
     transform: translateY(-2px);
+}
+
+/* Remove Button */
+.auto-card-remove {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #f85149;
+    color: #fff;
+    border: 2px solid #0d1117;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transform: scale(0.85);
+    transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    z-index: 10;
+    box-shadow: 0 4px 12px rgba(248, 81, 73, 0.4);
+    padding: 0;
+}
+
+.auto-card:hover .auto-card-remove {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.auto-card-remove:hover {
+    background: #ff6a62;
+    transform: scale(1.1);
 }
 
 /* Card header */
