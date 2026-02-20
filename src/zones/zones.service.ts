@@ -50,11 +50,14 @@ export class ZonesService {
     async getZonesBySymbol(symbolId: string) {
         try {
             const client = this.supabaseService.getClient();
+            // Decode URI component to handle names with spaces (e.g. 'NIFTY%2050' → 'NIFTY 50')
+            const decodedSymbolId = decodeURIComponent(symbolId);
+            this.logger.debug(`Fetching zones for symbol: '${decodedSymbolId}'`);
 
             const { data, error } = await client
                 .from('v_zones')
                 .select('*')
-                .eq('symbol_id', symbolId)
+                .eq('symbol_id', decodedSymbolId)
                 .order('v_zone_price', { ascending: false });
 
             if (error) {

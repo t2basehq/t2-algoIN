@@ -102,7 +102,14 @@ export default function ClientPage({
     const fetchZones = async () => {
         try {
             setIsLoadingZones(true);
-            const res = await fetch(`/api/v1/zones/${symbolId}`);
+            const res = await fetch(`/api/v1/zones/${encodeURIComponent(symbolId)}`, {
+                cache: 'no-store', // Bypass Next.js cache
+                headers: {
+                    'Cache-Control': 'no-cache, no-store, must-revalidate',
+                    'Pragma': 'no-cache',
+                    'Expires': '0'
+                }
+            });
             if (res.ok) {
                 const data = await res.json();
                 setZones(data.data || []);

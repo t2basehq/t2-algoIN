@@ -2,6 +2,7 @@ import { Controller, Post, Get, Delete, Body, Param, HttpCode, HttpStatus } from
 import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiParam } from '@nestjs/swagger';
 import { ZonesService } from './zones.service.js';
 import { CreateBulkZonesDto } from './dto/zones.dto.js';
+import { SkipCache } from '../common/decorators/cache.decorator.js';
 
 @ApiTags('Zones')
 @Controller('api/v1/zones')
@@ -20,6 +21,7 @@ export class ZonesController {
     }
 
     @Get(':symbolId')
+    @SkipCache() // Always fetch live data - zones change when user adds/deletes them
     @ApiOperation({ summary: 'Get all active zones for a specific symbol' })
     @ApiParam({ name: 'symbolId', description: 'The trading symbol (e.g., RELIANCE)' })
     @ApiResponse({ status: 200, description: 'List of active zones for the symbol.' })
@@ -29,6 +31,7 @@ export class ZonesController {
     }
 
     @Delete(':id')
+    @SkipCache() // Mutations must never be served from cache
     @ApiOperation({ summary: 'Delete a specific active zone by ID' })
     @ApiParam({ name: 'id', description: 'The UUID of the zone to delete' })
     @ApiResponse({ status: 200, description: 'Zone deleted successfully.' })
