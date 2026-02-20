@@ -120,25 +120,86 @@ export default function ClientPage({
         }
     }, [symbolId]);
 
-    // Calculate nearest zone logic
-    const nearestZone = React.useMemo(() => {
-        if (!zones.length || !inst.currentPrice) return null;
-        return zones.reduce((prev, curr) => {
-            const prevDist = Math.abs(prev.v_zone_price - inst.currentPrice);
-            const currDist = Math.abs(curr.v_zone_price - inst.currentPrice);
-            return currDist < prevDist ? curr : prev;
+    // Calculate single nearest V-HIGH and V-LOW zones
+    const { nearestVHigh, nearestVLow } = React.useMemo(() => {
+        if (!zones.length || !inst.currentPrice) return { nearestVHigh: null, nearestVLow: null };
+        
+        let vHigh: ZoneData | null = null;
+        let vLow: ZoneData | null = null;
+        let minVHighDist = Infinity;
+        let minVLowDist = Infinity;
+
+        zones.forEach(zone => {
+            if (zone.status === 'BROKEN') return;
+
+            const dist = Math.abs(zone.v_zone_price - inst.currentPrice!);
+            if (zone.is_v_high && dist < minVHighDist) {
+                minVHighDist = dist;
+                vHigh = zone;
+            } else if (zone.is_v_low && dist < minVLowDist) {
+                minVLowDist = dist;
+                vLow = zone;
+            }
         });
+
+        return { nearestVHigh: vHigh, nearestVLow: vLow };
     }, [zones, inst.currentPrice]);
 
-    // Calculate visible zones (closest 3)
-    const visibleZones = React.useMemo(() => {
-        if (!zones.length || !inst.currentPrice) return zones;
-        return [...zones].sort((a, b) => {
-            const distA = Math.abs(a.v_zone_price - inst.currentPrice!);
-            const distB = Math.abs(b.v_zone_price - inst.currentPrice!);
-            return distA - distB;
-        }).slice(0, 3);
-    }, [zones, inst.currentPrice]);
+    const renderTargetZoneCard = (zone: ZoneData | null, type: 'V-HIGH' | 'V-LOW') => {
+        if (!zone) {
+            return (
+                <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'pointer' }} onClick={() => { setViewZonesType(type); setIsViewZonesOpen(true); }}>
+                    <div className="det-az-card-header">
+                        <span className="det-az-card-title">{type} ZONE</span>
+                        <span className="det-az-badge badge-grey">UNCONFIGURED</span>
+                    </div>
+                    <div className="det-az-card-body">
+                        <div className="det-az-val" style={{ color: '#8b949e' }}>--</div>
+                        <div className="det-az-card-footer">
+                            <div className="det-az-dist">No Active Zone</div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const dist = inst?.currentPrice ? Math.abs(inst.currentPrice - zone.v_zone_price).toFixed(1) : '...';
+        const cardClass = type === 'V-HIGH' ? 'az-card-red' : 'az-card-green';
+        const strokeColor = type === 'V-HIGH' ? '#f85149' : '#3fb950';
+        const limitText = type === 'V-HIGH' ? 'VH Limit' : 'VL Limit';
+        const badgeClass = type === 'V-HIGH' ? 'badge-red' : 'badge-green';
+
+        return (
+            <div key={zone.id} className={`det-az-card ${cardClass}`} style={{ cursor: 'pointer' }} onClick={() => { setViewZonesType(type); setIsViewZonesOpen(true); }}>
+                <div className="det-az-card-header">
+                    <span className="det-az-card-title">{type} ZONE ({zone.zone_timeframe})</span>
+                    <span className={`det-az-badge ${badgeClass}`}>NEAREST</span>
+                </div>
+                <div className="det-az-card-body">
+                    <div className="det-az-val">
+                        {zone.v_zone_price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                    <div className="det-az-card-footer">
+                        <div className="det-az-dist">Dist: {dist} pts</div>
+                        <div className="det-az-limit-wrap">
+                            {type === 'V-HIGH' ? (
+                                <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                    <line x1="0" y1="8" x2="20" y2="8" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
+                                    <line x1="20" y1="2" x2="20" y2="14" stroke={strokeColor} strokeWidth="2" />
+                                </svg>
+                            ) : (
+                                <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                    <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                                    <line x1="4" y1="14" x2="20" y2="14" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
+                                </svg>
+                            )}
+                            <span className="det-az-limit-text">{limitText}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
 
     return (
         <>
@@ -257,108 +318,11 @@ export default function ClientPage({
                                 <div className="det-az-cards">
                                     {isLoadingZones ? (
                                         <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {symbolId}...</div>
-                                    ) : zones.length === 0 ? (
-                                        <>
-                                            <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'pointer' }} onClick={() => { setViewZonesType('V-HIGH'); setIsViewZonesOpen(true); }}>
-                                                <div className="det-az-card-header">
-                                                    <span className="det-az-card-title">V-HIGH ZONE</span>
-                                                    <span className="det-az-badge badge-grey">UNCONFIGURED</span>
-                                                </div>
-                                                <div className="det-az-card-body">
-                                                    <div className="det-az-val" style={{ color: '#8b949e' }}>--</div>
-                                                    <div className="det-az-card-footer">
-                                                        <div className="det-az-dist">No Active Zone</div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'pointer' }} onClick={() => { setViewZonesType('V-LOW'); setIsViewZonesOpen(true); }}>
-                                                <div className="det-az-card-header">
-                                                    <span className="det-az-card-title">V-LOW ZONE</span>
-                                                    <span className="det-az-badge badge-grey">UNCONFIGURED</span>
-                                                </div>
-                                                <div className="det-az-card-body">
-                                                    <div className="det-az-val" style={{ color: '#8b949e' }}>--</div>
-                                                    <div className="det-az-card-footer">
-                                                        <div className="det-az-dist">No Active Zone</div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </>
                                     ) : (
-                                        visibleZones.map((zone) => {
-                                            const isNearest = nearestZone?.id === zone.id;
-                                            const dist = inst.currentPrice ? Math.abs(inst.currentPrice - zone.v_zone_price).toFixed(1) : '...';
-                                            
-                                            let cardClass = '';
-                                            let label = '';
-                                            let limitText = '';
-                                            let strokeColor = '';
-                                            
-                                            if (zone.status === 'BROKEN') { 
-                                                cardClass = 'az-card-grey'; 
-                                                label = 'BROKEN ZONE';
-                                            } else if (zone.is_v_high) {
-                                                cardClass = 'az-card-red';
-                                                label = 'V-HIGH ZONE';
-                                                limitText = 'VH Limit';
-                                                strokeColor = '#f85149';
-                                            } else if (zone.is_v_low) {
-                                                cardClass = 'az-card-green';
-                                                label = 'V-LOW ZONE';
-                                                limitText = 'VL Limit';
-                                                strokeColor = '#3fb950';
-                                            }
-                                            
-                                            const badgeClass = cardClass.replace('az-card-', 'badge-');
-
-                                            return (
-                                                <div key={zone.id} className={`det-az-card ${cardClass}`}
-                                                     style={{ cursor: zone.status !== 'BROKEN' ? 'pointer' : 'default' }}
-                                                     onClick={() => {
-                                                         if (zone.status !== 'BROKEN') {
-                                                             setViewZonesType(zone.is_v_high ? 'V-HIGH' : 'V-LOW');
-                                                             setIsViewZonesOpen(true);
-                                                         }
-                                                     }}>
-                                                    <div className="det-az-card-header">
-                                                        <span className="det-az-card-title">{label} ({zone.zone_timeframe})</span>
-                                                        {isNearest && zone.status !== 'BROKEN' ? (
-                                                            <span className={`det-az-badge ${badgeClass}`}>NEAREST</span>
-                                                        ) : (
-                                                            <span className={`det-az-badge ${badgeClass}`}>{zone.status}</span>
-                                                        )}
-                                                    </div>
-                                                    <div className="det-az-card-body">
-                                                        <div className={`det-az-val ${zone.status === 'BROKEN' ? 'text-strike' : ''}`}>
-                                                            {zone.v_zone_price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                        </div>
-                                                        <div className="det-az-card-footer">
-                                                            {zone.status === 'BROKEN' ? (
-                                                                <div className="det-az-cleared">Broken via price action</div>
-                                                            ) : (
-                                                                <>
-                                                                    <div className="det-az-dist">Dist: {dist} pts</div>
-                                                                    <div className="det-az-limit-wrap">
-                                                                        {zone.is_v_high ? (
-                                                                            <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                                                                <line x1="0" y1="8" x2="20" y2="8" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
-                                                                                <line x1="20" y1="2" x2="20" y2="14" stroke={strokeColor} strokeWidth="2" />
-                                                                            </svg>
-                                                                        ) : (
-                                                                            <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
-                                                                                <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                                                                                <line x1="4" y1="14" x2="20" y2="14" stroke={strokeColor} strokeOpacity="0.4" strokeWidth="2" />
-                                                                            </svg>
-                                                                        )}
-                                                                        <span className="det-az-limit-text">{limitText}</span>
-                                                                    </div>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })
+                                        <>
+                                            {renderTargetZoneCard(nearestVHigh, 'V-HIGH')}
+                                            {renderTargetZoneCard(nearestVLow, 'V-LOW')}
+                                        </>
                                     )}
                                     <div className="det-az-card az-card-purple">
                                         <div className="det-az-card-header" style={{ justifyContent: 'center', marginBottom: '8px' }}>
