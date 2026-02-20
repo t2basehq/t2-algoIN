@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Tick } from '../price/price-provider.interface.js';
 import { EngineState, BofConfig } from './engine.types.js';
 
@@ -9,7 +10,10 @@ export class BofEngine {
     private breakoutLevel: number | null = null;
     private isBullish: boolean = false;
 
-    constructor(private readonly config: BofConfig) {
+    constructor(
+        private readonly config: BofConfig,
+        private readonly eventEmitter?: EventEmitter2 // Optional since it's instantiated manually sometimes
+    ) {
         this.initialize();
     }
 
@@ -48,7 +52,17 @@ export class BofEngine {
 
         if (breakoutTriggered) {
             this.state = EngineState.BREAKOUT_DETECTED;
-            this.logger.log(`[BREAKOUT DETECTED] ${tick.symbolId} | ${tick.price}`);
+            const logMsg = `[BREAKOUT DETECTED] ${tick.symbolId} | ${tick.price}`;
+            this.logger.log(logMsg);
+            
+            if (this.eventEmitter) {
+                this.eventEmitter.emit('breakout.detected', {
+                    symbolId: tick.symbolId,
+                    price: tick.price,
+                    timestamp: tick.timestamp,
+                    message: logMsg
+                });
+            }
         }
     }
 

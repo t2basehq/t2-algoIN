@@ -1,6 +1,9 @@
-import { Controller, Post, Body, Logger, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Body, Logger, BadRequestException, Sse, MessageEvent, Param } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { IsString, IsArray, IsNumber, IsOptional, IsNotEmpty } from 'class-validator';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Observable, fromEvent } from 'rxjs';
+import { filter, map } from 'rxjs/operators';
 import { MockPriceService } from './mock-price.service.js';
 
 export class StartMockTestDto {
@@ -22,7 +25,10 @@ export class StartMockTestDto {
 export class MockPriceController {
     private readonly logger = new Logger(MockPriceController.name);
 
-    constructor(private readonly mockPriceService: MockPriceService) {}
+    constructor(
+        private readonly mockPriceService: MockPriceService,
+        private readonly eventEmitter: EventEmitter2
+    ) {}
 
     @Post('start-test')
     @ApiOperation({ summary: 'Start a controlled mock price scenario for a specific database symbol_id' })
@@ -43,5 +49,44 @@ export class MockPriceController {
             success: true,
             message: `Started mock price stream for ${body.symbol_id} with ${body.scenario.length} ticks`,
         };
+    }
+
+    @Sse('stream/:symbolId')
+    @ApiOperation({ summary: 'Stream mock price ticks and events for a symbol via SSE' })
+    streamPrices(@Param('symbolId') symbolId: string): Observable<MessageEvent> {
+        // Create an observable for multiple events (ticks and breakouts)
+        const ticks$ = fromEvent(this.eventEmitter, 'price.tick').pipe(
+            filter((event: any) => event.symbolId === symbolId),
+            map((tick: any) => ({
+                data: {
+                    type: 'price.tick',
+                    price: tick.price,
+                    timestamp: tick.timestamp
+                }
+            } as MessageEvent))
+        );
+
+        const breakouts$ = fromEvent(this.eventEmitter, 'breakout.detected').pipe(
+            filter((event: any) => event.symbolId === symbolId),
+            map((event: any) => ({
+                data: {
+                    type: 'breakout.detected',
+                    price: event.price,
+                    message: event.message,
+                    timestamp: event.timestamp
+                }
+            } as MessageEvent))
+        );
+
+        // Merge both streams together
+        return new Observable<MessageEvent>(subscriber => {
+            const subscription1 = ticks$.subscribe(subscriber);
+            const subscription2 = breakouts$.subscribe(subscriber);
+            
+            return () => {
+                subscription1.unsubscribe();
+                subscription2.unsubscribe();
+            };
+        });
     }
 }

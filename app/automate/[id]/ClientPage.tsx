@@ -60,6 +60,8 @@ export default function ClientPage({
     const [isLoadingZones, setIsLoadingZones] = useState(true);
     const [isViewZonesOpen, setIsViewZonesOpen] = useState(false);
     const [viewZonesType, setViewZonesType] = useState<'V-HIGH' | 'V-LOW' | null>(null);
+    const [isMocking, setIsMocking] = useState(false);
+    const [liveMockPrice, setLiveMockPrice] = useState<number | null>(null);
 
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
@@ -128,6 +130,41 @@ export default function ClientPage({
         }
     }, [trueSymbolId]);
 
+    // Setup SSE listener for live mock prices
+    useEffect(() => {
+        if (!trueSymbolId) return;
+
+        const eventSource = new EventSource(`/api/v1/mock-price/stream/${encodeURIComponent(trueSymbolId)}`);
+        
+        eventSource.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                
+                if (data.type === 'price.tick' && data.price) {
+                    setLiveMockPrice(data.price);
+                    setIsMocking(true);
+                } else if (data.type === 'breakout.detected') {
+                    // Instructed format: [BREAKOUT DETECTED] e8c6e7ff... | 25000
+                    setToastMsg(`[BREAKOUT DETECTED] ${trueSymbolId} | ${data.price}`);
+                    setTimeout(() => setToastMsg(null), 8000); // Give user enough time to read it
+                }
+            } catch (err) {
+                console.error('Error parsing SSE data:', err);
+            }
+        };
+
+        eventSource.onerror = (error) => {
+            // Close connection on error to avoid infinite connection attempts if server is down
+            console.error('SSE Error:', error);
+            eventSource.close();
+            setIsMocking(false);
+        };
+
+        return () => {
+            eventSource.close();
+        };
+    }, [trueSymbolId]);
+
     // Calculate single nearest V-HIGH and V-LOW zones, and check for BOF
     const { nearestVHigh, nearestVLow, bofZone } = React.useMemo(() => {
         if (!zones.length || !inst?.currentPrice) return { nearestVHigh: null, nearestVLow: null, bofZone: null };
@@ -157,6 +194,65 @@ export default function ClientPage({
 
         return { nearestVHigh: vHigh, nearestVLow: vLow, bofZone: bof };
     }, [zones, inst]);
+
+    const startMockScenario = async () => {
+        if (!nearestVHigh) {
+            setToastMsg('No V-HIGH zone configured to mock against.');
+            setTimeout(() => setToastMsg(null), 3500);
+            return;
+        }
+
+        setIsMocking(true);
+        setLiveMockPrice(null);
+
+        try {
+            const targetP = nearestVHigh.v_zone_price;
+            const scenario: number[] = [];
+            
+            // As per instructions: "if the v-high is 25600 , lets take some time to reach there, so add tick from 25571 , 25580.25590,25590, then lot of minor ticks atleast 10 of them to reach there"
+            scenario.push(targetP - 29);
+            scenario.push(targetP - 20);
+            scenario.push(targetP - 10);
+            scenario.push(targetP - 10);
+            
+            // 10 minor ticks to approach zone securely
+            for(let i=1; i<=10; i++) {
+                scenario.push(targetP - 10 + i);
+            }
+            
+            // Add post breakout ticks to confirm it is processed
+            scenario.push(targetP + 1);
+            scenario.push(targetP + 2);
+            scenario.push(targetP + 3);
+            scenario.push(targetP + 4);
+
+            const res = await fetch('/api/v1/mock-price/start-test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    symbol_id: trueSymbolId,
+                    scenario: scenario,
+                    intervalMs: 1000
+                })
+            });
+
+            if (res.ok) {
+                setToastMsg('Mock scenario started!');
+                // Auto reset isMocking after scenario length exactly
+                setTimeout(() => {
+                    setIsMocking(false);
+                    setLiveMockPrice(null);
+                }, scenario.length * 1000 + 1000); // intervalMs is 1000 + 1s buffer
+            } else {
+                setToastMsg('Failed to start mock scenario');
+                setIsMocking(false);
+            }
+            setTimeout(() => setToastMsg(null), 3500);
+        } catch (error) {
+            console.error('Error starting mock:', error);
+            setIsMocking(false);
+        }
+    };
 
     const renderTargetZoneCard = (zone: ZoneData | null, type: 'V-HIGH' | 'V-LOW') => {
         if (!zone) {
@@ -374,10 +470,28 @@ export default function ClientPage({
                                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
                                         </div>
                                         <h2 className="det-az-title">Active Zones</h2>
-                                        <button className="det-az-add-btn" onClick={() => setIsAddZoneOpen(true)}>
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> 
-                                            Add Zone
-                                        </button>
+                                        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                                            {liveMockPrice && (
+                                                <div style={{ padding: '6px 12px', background: 'rgba(248,81,73,0.15)', color: '#f85149', borderRadius: '6px', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#f85149', boxShadow: '0 0 6px #f85149', animation: 'pulse 2s infinite' }}></div>
+                                                    LIVE MOCK: ₹{liveMockPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                </div>
+                                            )}
+                                            <button 
+                                                className="det-az-add-btn" 
+                                                style={{ background: isMocking ? '#58a6ff' : '#1f6feb', opacity: !nearestVHigh ? 0.5 : 1 }}
+                                                onClick={startMockScenario}
+                                                disabled={isMocking || !nearestVHigh}
+                                                title={!nearestVHigh ? "Requires V-HIGH Zone to Mock" : ""}
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> 
+                                                {isMocking ? 'Mock Running...' : 'Start Mock'}
+                                            </button>
+                                            <button className="det-az-add-btn" onClick={() => setIsAddZoneOpen(true)}>
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> 
+                                                Add Zone
+                                            </button>
+                                        </div>
                                     </div>
                                     <div className="det-az-updated">
                                         Updated: 10:42:15 AM

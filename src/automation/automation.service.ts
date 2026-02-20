@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { OnEvent, EventEmitter2 } from '@nestjs/event-emitter';
 import { SupabaseService } from '../services/supabase.service.js';
 import { ZonesService } from '../zones/zones.service.js';
 import { BofEngine } from '../engine/bof.engine.js';
@@ -12,7 +12,8 @@ export class AutomationService implements OnModuleInit {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly zonesService: ZonesService
+        private readonly zonesService: ZonesService,
+        private readonly eventEmitter: EventEmitter2
     ) {}
 
     async onModuleInit() {
@@ -66,7 +67,7 @@ export class AutomationService implements OnModuleInit {
                                 config.zoneHigh = priceLevel; 
                             }
 
-                            const engine = new BofEngine(config);
+                            const engine = new BofEngine(config, this.eventEmitter);
                             engines.push(engine);
                         } catch (e) {
                             this.logger.error(`Failed to initialize engine for ${symbolId} zone ${zone.id}:`, e);
