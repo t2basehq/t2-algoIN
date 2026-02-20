@@ -97,12 +97,13 @@ export default function ClientPage({
         };
     }
 
-    const symbolId = inst?.name || id.toUpperCase();
+    const trueSymbolId = inst?.id || id;
+    const instrumentDisplayName = inst?.name || id.toUpperCase();
 
     const fetchZones = async () => {
         try {
             setIsLoadingZones(true);
-            const res = await fetch(`/api/v1/zones/${encodeURIComponent(symbolId)}`, {
+            const res = await fetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}`, {
                 cache: 'no-store', // Bypass Next.js cache
                 headers: {
                     'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -122,10 +123,10 @@ export default function ClientPage({
     };
 
     useEffect(() => {
-        if (symbolId) {
+        if (trueSymbolId) {
             fetchZones();
         }
-    }, [symbolId]);
+    }, [trueSymbolId]);
 
     // Calculate single nearest V-HIGH and V-LOW zones, and check for BOF
     const { nearestVHigh, nearestVLow, bofZone } = React.useMemo(() => {
@@ -385,7 +386,7 @@ export default function ClientPage({
                                 
                                 <div className="det-az-cards">
                                     {isLoadingZones ? (
-                                        <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {symbolId}...</div>
+                                        <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {instrumentDisplayName}...</div>
                                     ) : (
                                         <>
                                             {renderTargetZoneCard(nearestVHigh, 'V-HIGH')}
@@ -601,7 +602,8 @@ export default function ClientPage({
                             fetchZones(); // Refresh zones after new ones are added
                         }
                     }} 
-                    instrumentName={inst.name || id.toUpperCase()} 
+                    instrumentName={instrumentDisplayName}
+                    symbolId={trueSymbolId}
                 />
             )}
             

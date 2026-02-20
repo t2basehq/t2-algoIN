@@ -16,20 +16,18 @@ export class BofEngine {
     private initialize() {
         if (this.config.zoneHigh) {
             this.isBullish = true;
-            const buffer = this.config.zoneHigh * this.config.bufferPercent;
-            this.breakoutLevel = this.config.zoneHigh + buffer;
-            this.logger.log(`Initialized Bullish BOF Engine: ZoneHigh=${this.config.zoneHigh}, buffer=${buffer}, BreakoutLevel=${this.breakoutLevel}`);
+            this.breakoutLevel = this.config.zoneHigh;
+            this.logger.log(`Initialized Bullish BOF Engine: ZoneHigh=${this.config.zoneHigh}, BreakoutLevel=${this.breakoutLevel}`);
         } else if (this.config.zoneLow) {
             this.isBullish = false;
-            const buffer = this.config.zoneLow * this.config.bufferPercent;
-            this.breakoutLevel = this.config.zoneLow - buffer;
-            this.logger.log(`Initialized Bearish BOF Engine: ZoneLow=${this.config.zoneLow}, buffer=${buffer}, BreakoutLevel=${this.breakoutLevel}`);
+            this.breakoutLevel = this.config.zoneLow;
+            this.logger.log(`Initialized Bearish BOF Engine: ZoneLow=${this.config.zoneLow}, BreakoutLevel=${this.breakoutLevel}`);
         } else {
             throw new Error('BOF Engine requires either zoneHigh or zoneLow');
         }
     }
 
-    processTick(tick: Tick) {
+    processTick(tick: { symbolId: string, price: number, timestamp: number }) {
         if (this.state !== EngineState.IDLE) {
             // Already detected breakout, do not reset automatically (Phase 1 constraint)
             return;
@@ -37,18 +35,23 @@ export class BofEngine {
 
         if (this.breakoutLevel === null) return;
 
+        // Requirement: log on each tick: [MOCK TICK] SYMBOL | PRICE
+        this.logger.log(`[MOCK TICK] ${tick.symbolId} | ${tick.price}`);
+
+        let breakoutTriggered = false;
+
         if (this.isBullish) {
-            if (tick.price >= this.breakoutLevel) {
-                this.state = EngineState.BREAKOUT_DETECTED;
-                this.logger.log(`[BREAKOUT DETECTED] at price ${tick.price} (BreakoutLevel: ${this.breakoutLevel})`);
-            }
+            if (tick.price >= this.breakoutLevel) breakoutTriggered = true;
         } else {
-            if (tick.price <= this.breakoutLevel) {
-                this.state = EngineState.BREAKOUT_DETECTED;
-                this.logger.log(`[BREAKOUT DETECTED] at price ${tick.price} (BreakoutLevel: ${this.breakoutLevel})`);
-            }
+            if (tick.price <= this.breakoutLevel) breakoutTriggered = true;
+        }
+
+        if (breakoutTriggered) {
+            this.state = EngineState.BREAKOUT_DETECTED;
+            this.logger.log(`[BREAKOUT DETECTED] ${tick.symbolId} | ${tick.price}`);
         }
     }
+
 
     getState(): EngineState {
         return this.state;

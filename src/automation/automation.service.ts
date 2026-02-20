@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { PriceFeedService } from '../price/price-feed.service.js';
+import { OnEvent } from '@nestjs/event-emitter';
 import { SupabaseService } from '../services/supabase.service.js';
 import { ZonesService } from '../zones/zones.service.js';
 import { BofEngine } from '../engine/bof.engine.js';
@@ -11,7 +11,6 @@ export class AutomationService implements OnModuleInit {
     private activeEngines: Map<string, BofEngine[]> = new Map();
 
     constructor(
-        private readonly priceFeedService: PriceFeedService,
         private readonly supabaseService: SupabaseService,
         private readonly zonesService: ZonesService
     ) {}
@@ -76,19 +75,25 @@ export class AutomationService implements OnModuleInit {
 
                     if (engines.length > 0) {
                         this.activeEngines.set(symbolId, engines);
-
-                        // Attach price handler forwarding to BofEngines
-                        this.priceFeedService.subscribe(symbolId, (tick) => {
-                            const symbolEngines = this.activeEngines.get(tick.symbolId) || [];
-                            for (const engine of symbolEngines) {
-                                engine.processTick(tick);
-                            }
-                        });
                     }
                 }
             }
         } catch (error) {
             this.logger.error('Error during automation initialization:', error);
+        }
+    }
+
+    @OnEvent('price.tick')
+    handlePriceTick(tick: { symbolId: string, price: number, timestamp: number }) {
+        const symbolEngines = this.activeEngines.get(tick.symbolId) || [];
+        
+        if (symbolEngines.length === 0) {
+            this.logger.debug(`[IGNORED MOCK TICK] ${tick.symbolId} | ${tick.price} (No active zones found in DB for this symbol)`);
+            return;
+        }
+
+        for (const engine of symbolEngines) {
+            engine.processTick(tick);
         }
     }
 }
