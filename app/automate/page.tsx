@@ -64,8 +64,22 @@ function InstrumentCard({ inst }: { inst: ActiveInstrument }) {
         HDF: '#4F46E5',
     };
 
+    const queryParams = new URLSearchParams({
+        name: inst.name,
+        exchange: inst.exchange,
+        price: inst.price,
+        status: inst.status,
+        statusType: inst.statusType,
+        change: inst.change,
+        changeType: inst.changeType,
+        vhZone: inst.vhZone,
+        vlZone: inst.vlZone,
+        vhPrice: inst.vhPrice,
+        vlPrice: inst.vlPrice,
+    }).toString();
+
     return (
-        <Link href={`/automate/${inst.id}`} className="auto-card" style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <Link href={`/automate/${inst.id}?${queryParams}`} className="auto-card" style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="auto-card-header">
                 <div className="auto-card-title-row">
                     <div
@@ -129,6 +143,27 @@ export default function AutomatePage() {
     const [isSearching, setIsSearching] = useState(false);
     const [showDropdown, setShowDropdown] = useState(false);
     const [activeInstruments, setActiveInstruments] = useState<ActiveInstrument[]>([]);
+    const [isMounted, setIsMounted] = useState(false);
+
+    // Load active instruments from localStorage on mount
+    useEffect(() => {
+        const stored = localStorage.getItem('automate_activeInstruments');
+        if (stored) {
+            try {
+                setActiveInstruments(JSON.parse(stored));
+            } catch (e) {
+                console.error("Failed to parse active instruments", e);
+            }
+        }
+        setIsMounted(true);
+    }, []);
+
+    // Save active instruments to localStorage whenever they change
+    useEffect(() => {
+        if (isMounted) {
+            localStorage.setItem('automate_activeInstruments', JSON.stringify(activeInstruments));
+        }
+    }, [activeInstruments, isMounted]);
 
     // Debounce search effect
     useEffect(() => {
@@ -385,7 +420,7 @@ export default function AutomatePage() {
 
                         {/* Instrument Cards Grid */}
                         <div className="auto-grid">
-                            {activeInstruments.length === 0 ? (
+                            {!isMounted ? null : activeInstruments.length === 0 ? (
                                 <div className="auto-empty">
                                     <p>Search and select an instrument to add it to Automation.</p>
                                 </div>
