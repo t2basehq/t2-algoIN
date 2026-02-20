@@ -1,4 +1,5 @@
 // This is now just a Server Component to allow generateStaticParams with output:export
+import { Suspense } from 'react';
 import { INSTRUMENTS } from './data';
 import ClientPage from './ClientPage';
 
@@ -13,5 +14,9 @@ export default function InstrumentDetailPage({
 }: {
     params: { id: string };
 }) {
-    return <ClientPage params={params} />;
+    return (
+        <Suspense fallback={<div>Loading...</div>}>
+            <ClientPage params={params} />
+        </Suspense>
+    );
 }
