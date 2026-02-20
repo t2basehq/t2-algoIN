@@ -4,7 +4,7 @@ import { ZoneData } from './ClientPage';
 interface ViewZonesModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onDeleteSuccess: (msg: string) => void;
+    onDeleteSuccess: (msg: string, deletedZoneId: string) => void;
     instrumentName: string;
     type: 'V-HIGH' | 'V-LOW' | null;
     zones: ZoneData[];
@@ -31,7 +31,7 @@ export default function ViewZonesModal({ isOpen, onClose, onDeleteSuccess, instr
                 method: 'DELETE',
             });
             if (res.ok) {
-                onDeleteSuccess(`Successfully deleted ${type} zone.`);
+                onDeleteSuccess(`Successfully deleted ${type} zone.`, zoneId);
                 // The parent component should refetch which will update `zones` prop
             } else {
                 const data = await res.json();

@@ -572,11 +572,17 @@ export default function ClientPage({
                 <ViewZonesModal
                     isOpen={isViewZonesOpen}
                     onClose={() => setIsViewZonesOpen(false)}
-                    onDeleteSuccess={(msg) => {
+                    onDeleteSuccess={(msg, deletedZoneId) => {
                         if (msg) {
                             setToastMsg(msg);
                             setTimeout(() => setToastMsg(null), 3500);
-                            fetchZones(); // Refresh zones so the deleted one disappears immediately
+                            
+                            // Optimistically remove the zone from the local state immediately
+                            if (deletedZoneId) {
+                                setZones(prev => prev.filter(z => z.id !== deletedZoneId));
+                            }
+                            
+                            fetchZones(); // Refresh from server in the background
                         }
                     }}
                     instrumentName={inst.name || id.toUpperCase()}
