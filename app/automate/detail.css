@@ -527,10 +527,13 @@
 /* Lifecycle row: steps + connectors */
 .det-lifecycle-row {
     display: flex;
-    align-items: stretch;
+    align-items: flex-start; /* Changed from stretch to allow numbers to overflow top */
+    justify-content: space-between; /* Spread across full width */
     gap: 0;
     overflow-x: auto;
-    padding-bottom: 4px;
+    padding-top: 16px; /* Space for the absolute number badges */
+    padding-bottom: 8px;
+    width: 100%;
 }
 
 .det-lc-step-wrap {
@@ -538,6 +541,7 @@
     align-items: center;
     gap: 0;
     flex-shrink: 0;
+    position: relative; /* Anchor for absolute elements if needed */
 }
 
 .det-lc-step {
@@ -572,34 +576,36 @@
 }
 
 .lc-pending {
-    background: #161b22;
-    border-color: #21262d;
-    opacity: 0.6;
+    background: #111419;
+    border-color: #1c212b;
+    opacity: 0.3; /* Markedly dull when no zone is formed */
 }
 
 /* Stage number badge */
 .det-lc-num {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     position: absolute;
-    top: -11px;
+    top: -12px;
     left: 50%;
     transform: translateX(-50%);
+    box-shadow: 0 0 0 2px #161b22; /* Add a stroke to separate it from the border */
+    z-index: 2; /* Ensure it stays visible above the borders */
 }
 
 .num-done { background: #3fb950; color: #0d1117; }
 .num-active { background: #4F46E5; color: #fff; }
-.num-pending { background: #30363d; color: #6e7681; }
+.num-pending { background: #21262d; color: #484f58; opacity: 0.7; }
 
 .det-lc-icon {
-    font-size: 20px;
-    margin-top: 8px;
+    font-size: 18px;
+    margin-bottom: 2px;
 }
 
 .det-lc-label {
@@ -615,13 +621,21 @@
 
 /* Connector arrow */
 .det-lc-connector {
-    width: 32px;
     height: 2px;
-    flex-shrink: 0;
+    width: 24px; /* Reduced width to fit everything on screen */
+    background: #30363d;
+    position: relative;
+    top: 2px; /* Adjust connector to visually align with stepped icons */
 }
 
-.conn-done { background: #3fb950; }
-.conn-pending { background: #21262d; }
+.conn-done {
+    background: #3fb950;
+}
+
+.conn-pending {
+    background: #21262d;
+    opacity: 0.3;
+}
 
 /* Signal box */
 .det-signal-box {

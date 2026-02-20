@@ -419,8 +419,12 @@ export default function ClientPage({
                                 </h2>
                                 <div className="det-lifecycle-row">
                                     {STAGES.map((stage, i) => {
-                                        const activeIdx = getActiveStage(inst.lifecycle);
-                                        const isSignal = stage.key === 'signal' && inst.lifecycle === 'signal';
+                                        // If no BOF Zone is triggered, everything remains pending (-1)
+                                        const isBofTriggered = bofZone?.status === 'BOF_TRIGGERED';
+                                        const rawActiveIdx = getActiveStage(inst.lifecycle);
+                                        const activeIdx = isBofTriggered ? rawActiveIdx : -1;
+                                        
+                                        const isSignal = isBofTriggered && stage.key === 'signal' && inst.lifecycle === 'signal';
 
                                         return (
                                             <div key={stage.key} className="det-lc-step-wrap">
