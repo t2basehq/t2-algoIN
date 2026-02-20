@@ -1,8 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useMarketData } from '../hooks/useMarketData';
+import {
+    useMarketDataForOrders,
+    InstrumentConfig,
+} from '../hooks/useMarketDataForOrders';
+import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
@@ -42,20 +47,53 @@ interface ActiveInstrument {
     vlPrice: string;
     position: number;
     action: string;
+    /** For WebSocket subscribe and live LTP lookup */
+    securityId?: number;
+    exchangeSegment?: string;
 }
 
-// Database symbol interface
+// Database symbol interface (matches API /api/v1/market/symbols)
+// API may return snake_case (Supabase) or camelCase (serializer)
 interface SymbolResult {
     id: string;
     symbol: string;
     exchange: string;
-    exchange_segment: string;
+    exchange_segment?: string | null;
+    exchangeSegment?: string | null;
+    security_id?: string | number | null;
+    securityId?: string | number | null;
     automation_enabled: boolean;
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function formatLtp(price: number): string {
+    return price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function getChangeFromMarketData(data: MarketData['data']): { change: string; changeType: 'up' | 'down' | 'neutral' } {
+    const ltp = data?.lastTradedPrice;
+    const prev = data?.dayClose ?? data?.dayOpen;
+    if (ltp == null || prev == null || prev === 0) {
+        return { change: '–', changeType: 'neutral' };
+    }
+    const pct = ((ltp - prev) / prev) * 100;
+    const changeType: 'up' | 'down' | 'neutral' = pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral';
+    const sign = pct > 0 ? '+' : '';
+    return { change: `${sign}${pct.toFixed(2)}%`, changeType };
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function InstrumentCard({ inst }: { inst: ActiveInstrument }) {
+function InstrumentCard({
+    inst,
+    marketData,
+    isLive,
+}: {
+    inst: ActiveInstrument;
+    marketData?: MarketData | null;
+    isLive?: boolean;
+}) {
     const abbrColors: Record<string, string> = {
         NIF: '#D4A017',
         BNF: '#D4A017',
@@ -64,14 +102,22 @@ function InstrumentCard({ inst }: { inst: ActiveInstrument }) {
         HDF: '#4F46E5',
     };
 
+    const hasLivePrice = marketData?.data?.lastTradedPrice != null;
+    const displayPrice = hasLivePrice
+        ? formatLtp(marketData!.data.lastTradedPrice)
+        : (isLive ? '—' : inst.price);
+    const displayChange = hasLivePrice
+        ? getChangeFromMarketData(marketData!.data)
+        : { change: inst.change, changeType: inst.changeType };
+
     const queryParams = new URLSearchParams({
         name: inst.name,
         exchange: inst.exchange,
-        price: inst.price,
+        price: displayPrice,
         status: inst.status,
         statusType: inst.statusType,
-        change: inst.change,
-        changeType: inst.changeType,
+        change: displayChange.change,
+        changeType: displayChange.changeType,
         vhZone: inst.vhZone,
         vlZone: inst.vlZone,
         vhPrice: inst.vhPrice,
@@ -98,12 +144,28 @@ function InstrumentCard({ inst }: { inst: ActiveInstrument }) {
                 </span>
             </div>
 
-            <div className="auto-card-price-row">
-                <span className="auto-price">{inst.price}</span>
-                <span className={`auto-change auto-change-${inst.changeType}`}>
-                    {inst.changeType === 'up' ? '↑' : inst.changeType === 'down' ? '↓' : '–'}{' '}
-                    {inst.change}
-                </span>
+            <div className="auto-card-ltp-section">
+                <div className="auto-card-ltp-label-row">
+                    <span className="auto-card-ltp-label">LTP</span>
+                    {isLive && (
+                        <span
+                            className={`auto-live-badge ${hasLivePrice ? 'auto-live-badge-on' : 'auto-live-badge-connecting'}`}
+                            title={hasLivePrice ? 'Live' : 'Connecting…'}
+                        >
+                            <span className="auto-live-dot" aria-hidden />
+                            {hasLivePrice ? 'Live' : 'Connecting…'}
+                        </span>
+                    )}
+                </div>
+                <div className="auto-card-price-row">
+                    <span className={`auto-price ${hasLivePrice ? 'auto-price-live' : ''}`}>
+                        {displayPrice}
+                    </span>
+                    <span className={`auto-change auto-change-${displayChange.changeType}`}>
+                        {displayChange.changeType === 'up' ? '↑' : displayChange.changeType === 'down' ? '↓' : '–'}{' '}
+                        {displayChange.change}
+                    </span>
+                </div>
             </div>
 
             {/* Zone bar */}
@@ -165,6 +227,39 @@ export default function AutomatePage() {
         }
     }, [activeInstruments, isMounted]);
 
+    // Instrument configs for WebSocket market data (same as trade page)
+    const instrumentsForMarketData = useMemo((): InstrumentConfig[] => {
+        return activeInstruments
+            .filter(
+                (inst): inst is ActiveInstrument & { securityId: number; exchangeSegment: string } =>
+                    inst.securityId != null &&
+                    inst.securityId > 0 &&
+                    !!inst.exchangeSegment,
+            )
+            .map((inst) => ({
+                exchangeSegment: inst.exchangeSegment!,
+                securityId: inst.securityId!,
+            }));
+    }, [activeInstruments]);
+
+    const {
+        marketDataMap,
+        isConnected: isMarketDataConnected,
+        subscribe: subscribeMarketData,
+    } = useMarketDataForOrders({
+        instruments: instrumentsForMarketData,
+        autoConnect: true,
+        autoSubscribe: true,
+        requestCode: 15, // Ticker
+    });
+
+    useEffect(() => {
+        if (isMarketDataConnected && instrumentsForMarketData.length > 0) {
+            const timer = setTimeout(() => subscribeMarketData(), 100);
+            return () => clearTimeout(timer);
+        }
+    }, [isMarketDataConnected, instrumentsForMarketData.length, subscribeMarketData]);
+
     // Debounce search effect
     useEffect(() => {
         const fetchSymbols = async () => {
@@ -213,24 +308,43 @@ export default function AutomatePage() {
 
         // Generate an abbreviation (first 3 letters usually)
         const abbr = symbol.symbol.substring(0, 3).toUpperCase();
-        
-        // Add mock data for the card visualization until real-time data is implemented
+
+        // Normalize exchange segment for WebSocket (backend uses MCX_COM not MCX_COMM)
+        const rawSegment = symbol.exchange_segment ?? symbol.exchangeSegment ?? '';
+        const exchangeSegment =
+            rawSegment === 'MCX_COMM' || rawSegment === 'MCX_COM'
+                ? 'MCX_COM'
+                : rawSegment || 'NSE_EQ';
+        const rawSecurityId = symbol.security_id ?? symbol.securityId ?? (symbol as any).securityid;
+        const securityId =
+            rawSecurityId != null && rawSecurityId !== ''
+                ? parseInt(String(rawSecurityId), 10)
+                : undefined;
+        const hasMarketData = !!(
+            exchangeSegment &&
+            securityId != null &&
+            !isNaN(securityId) &&
+            securityId > 0
+        );
+
         const newActiveInst: ActiveInstrument = {
             id: symbol.id,
             abbr: abbr,
             name: symbol.symbol,
             exchange: `${symbol.exchange} • ${symbol.exchange_segment || 'EQ'}`,
-            price: '...',
-            change: '-',
+            price: hasMarketData ? '…' : '…',
+            change: '–',
             changeType: 'neutral',
             status: symbol.automation_enabled ? 'Active' : 'Idle',
             statusType: symbol.automation_enabled ? 'active' : 'idle',
             vhZone: '+1.0%',
             vlZone: '-1.0%',
-            vhPrice: '...',
-            vlPrice: '...',
+            vhPrice: '…',
+            vlPrice: '…',
             position: 50,
             action: 'Configure →',
+            securityId: hasMarketData ? securityId : undefined,
+            exchangeSegment: hasMarketData ? exchangeSegment : undefined,
         };
 
         setActiveInstruments((prev) => [newActiveInst, ...prev]);
@@ -425,9 +539,23 @@ export default function AutomatePage() {
                                     <p>Search and select an instrument to add it to Automation.</p>
                                 </div>
                             ) : (
-                                activeInstruments.map((inst) => (
-                                    <InstrumentCard key={inst.id} inst={inst} />
-                                ))
+                                activeInstruments.map((inst) => {
+                                    const instrumentKey =
+                                        inst.exchangeSegment && inst.securityId != null
+                                            ? `${inst.exchangeSegment}:${inst.securityId}`
+                                            : null;
+                                    const marketData = instrumentKey
+                                        ? marketDataMap.get(instrumentKey)
+                                        : null;
+                                    return (
+                                        <InstrumentCard
+                                            key={inst.id}
+                                            inst={inst}
+                                            marketData={marketData ?? undefined}
+                                            isLive={!!instrumentKey}
+                                        />
+                                    );
+                                })
                             )}
                         </div>
                     </main>

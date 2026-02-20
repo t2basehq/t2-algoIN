@@ -431,6 +431,67 @@
     border: 1px solid rgba(110, 118, 129, 0.3);
 }
 
+/* LTP section (same pattern as trade page Live Price) */
+.auto-card-ltp-section {
+    background: #0a0e27;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 2px;
+}
+
+.auto-card-ltp-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.auto-card-ltp-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.auto-live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.auto-live-badge-on {
+    color: #3b82f6;
+}
+
+.auto-live-badge-connecting {
+    color: #64748b;
+}
+
+.auto-live-badge .auto-live-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+}
+
+.auto-live-badge-on .auto-live-dot {
+    animation: auto-pulse-live 1.5s ease-in-out infinite;
+}
+
+@keyframes auto-pulse-live {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
 /* Price row */
 .auto-card-price-row {
     display: flex;
@@ -443,6 +504,11 @@
     font-weight: 700;
     color: #e6edf3;
     letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.auto-price-live {
+    color: #e6edf3;
 }
 
 .auto-change {
