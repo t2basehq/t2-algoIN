@@ -28,7 +28,7 @@
     "strictPropertyInitialization": false,
     "baseUrl": ".",
     "incremental": true,
-    "jsx": "react-jsx",
+    "jsx": "preserve",
     "paths": {
       "@/*": [
         "./app/*"
