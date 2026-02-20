@@ -10,6 +10,7 @@ import ConnectionBanner from '../../components/ConnectionBanner';
 import '../detail.css';
 import { INSTRUMENTS } from './data';
 import AddZoneModal from './AddZoneModal';
+import ViewZonesModal from './ViewZonesModal';
 
 export interface ZoneData {
     id: string;
@@ -57,6 +58,8 @@ export default function ClientPage({
     const [toastMsg, setToastMsg] = useState<string | null>(null);
     const [zones, setZones] = useState<ZoneData[]>([]);
     const [isLoadingZones, setIsLoadingZones] = useState(true);
+    const [isViewZonesOpen, setIsViewZonesOpen] = useState(false);
+    const [viewZonesType, setViewZonesType] = useState<'V-HIGH' | 'V-LOW' | null>(null);
 
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
@@ -125,6 +128,16 @@ export default function ClientPage({
             const currDist = Math.abs(curr.v_zone_price - inst.currentPrice);
             return currDist < prevDist ? curr : prev;
         });
+    }, [zones, inst.currentPrice]);
+
+    // Calculate visible zones (closest 3)
+    const visibleZones = React.useMemo(() => {
+        if (!zones.length || !inst.currentPrice) return zones;
+        return [...zones].sort((a, b) => {
+            const distA = Math.abs(a.v_zone_price - inst.currentPrice!);
+            const distB = Math.abs(b.v_zone_price - inst.currentPrice!);
+            return distA - distB;
+        }).slice(0, 3);
     }, [zones, inst.currentPrice]);
 
     return (
@@ -245,9 +258,34 @@ export default function ClientPage({
                                     {isLoadingZones ? (
                                         <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {symbolId}...</div>
                                     ) : zones.length === 0 ? (
-                                        <div style={{ padding: '20px', color: '#6e7681' }}>No active zones configured for {symbolId}.</div>
+                                        <>
+                                            <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'pointer' }} onClick={() => { setViewZonesType('V-HIGH'); setIsViewZonesOpen(true); }}>
+                                                <div className="det-az-card-header">
+                                                    <span className="det-az-card-title">V-HIGH ZONE</span>
+                                                    <span className="det-az-badge badge-grey">UNCONFIGURED</span>
+                                                </div>
+                                                <div className="det-az-card-body">
+                                                    <div className="det-az-val" style={{ color: '#8b949e' }}>--</div>
+                                                    <div className="det-az-card-footer">
+                                                        <div className="det-az-dist">No Active Zone</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="det-az-card az-card-grey" style={{ opacity: 0.6, borderStyle: 'dashed', cursor: 'pointer' }} onClick={() => { setViewZonesType('V-LOW'); setIsViewZonesOpen(true); }}>
+                                                <div className="det-az-card-header">
+                                                    <span className="det-az-card-title">V-LOW ZONE</span>
+                                                    <span className="det-az-badge badge-grey">UNCONFIGURED</span>
+                                                </div>
+                                                <div className="det-az-card-body">
+                                                    <div className="det-az-val" style={{ color: '#8b949e' }}>--</div>
+                                                    <div className="det-az-card-footer">
+                                                        <div className="det-az-dist">No Active Zone</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </>
                                     ) : (
-                                        zones.map((zone) => {
+                                        visibleZones.map((zone) => {
                                             const isNearest = nearestZone?.id === zone.id;
                                             const dist = inst.currentPrice ? Math.abs(inst.currentPrice - zone.v_zone_price).toFixed(1) : '...';
                                             
@@ -274,7 +312,14 @@ export default function ClientPage({
                                             const badgeClass = cardClass.replace('az-card-', 'badge-');
 
                                             return (
-                                                <div key={zone.id} className={`det-az-card ${cardClass}`}>
+                                                <div key={zone.id} className={`det-az-card ${cardClass}`}
+                                                     style={{ cursor: zone.status !== 'BROKEN' ? 'pointer' : 'default' }}
+                                                     onClick={() => {
+                                                         if (zone.status !== 'BROKEN') {
+                                                             setViewZonesType(zone.is_v_high ? 'V-HIGH' : 'V-LOW');
+                                                             setIsViewZonesOpen(true);
+                                                         }
+                                                     }}>
                                                     <div className="det-az-card-header">
                                                         <span className="det-az-card-title">{label} ({zone.zone_timeframe})</span>
                                                         {isNearest && zone.status !== 'BROKEN' ? (
@@ -523,6 +568,24 @@ export default function ClientPage({
                 />
             )}
             
+            {inst && (
+                <ViewZonesModal
+                    isOpen={isViewZonesOpen}
+                    onClose={() => setIsViewZonesOpen(false)}
+                    onDeleteSuccess={(msg) => {
+                        if (msg) {
+                            setToastMsg(msg);
+                            setTimeout(() => setToastMsg(null), 3500);
+                            fetchZones(); // Refresh zones so the deleted one disappears immediately
+                        }
+                    }}
+                    instrumentName={inst.name || id.toUpperCase()}
+                    type={viewZonesType}
+                    zones={zones}
+                    currentPrice={inst.currentPrice}
+                />
+            )}
+
             {/* Minimal Success Toast */}
             {toastMsg && (
                 <div className="det-toast">

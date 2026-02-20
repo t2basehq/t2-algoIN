@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Param, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Get, Delete, Body, Param, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiParam } from '@nestjs/swagger';
 import { ZonesService } from './zones.service.js';
 import { CreateBulkZonesDto } from './dto/zones.dto.js';
@@ -26,5 +26,15 @@ export class ZonesController {
     @ApiResponse({ status: 500, description: 'Internal server error.' })
     async getZonesBySymbol(@Param('symbolId') symbolId: string) {
         return this.zonesService.getZonesBySymbol(symbolId);
+    }
+
+    @Delete(':id')
+    @ApiOperation({ summary: 'Delete a specific active zone by ID' })
+    @ApiParam({ name: 'id', description: 'The UUID of the zone to delete' })
+    @ApiResponse({ status: 200, description: 'Zone deleted successfully.' })
+    @ApiResponse({ status: 404, description: 'Zone not found.' })
+    @ApiResponse({ status: 500, description: 'Internal server error.' })
+    async deleteZone(@Param('id') id: string) {
+        return this.zonesService.deleteZone(id);
     }
 }

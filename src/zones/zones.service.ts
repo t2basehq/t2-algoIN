@@ -72,4 +72,38 @@ export class ZonesService {
             throw new InternalServerErrorException('An error occurred while fetching zones');
         }
     }
+
+    /**
+     * Delete a specific active zone by ID
+     * @param id The UUID of the zone
+     */
+    async deleteZone(id: string) {
+        try {
+            const client = this.supabaseService.getClient();
+
+            const { data, error } = await client
+                .from('v_zones')
+                .delete()
+                .eq('id', id)
+                .select();
+
+            if (error) {
+                this.logger.error(`Failed to delete zone ${id}: ${error.message}`);
+                throw new InternalServerErrorException('Failed to delete zone');
+            }
+
+            if (!data || data.length === 0) {
+                throw new InternalServerErrorException('Zone not found');
+            }
+
+            return {
+                success: true,
+                message: 'Zone deleted successfully'
+            };
+        } catch (error) {
+            const err = error as Error;
+            this.logger.error(`Error deleting zone ${id}: ${err.message}`);
+            throw new InternalServerErrorException(err.message || 'An error occurred while deleting the zone');
+        }
+    }
 }
