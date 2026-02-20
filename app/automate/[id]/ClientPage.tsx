@@ -1,5 +1,6 @@
 'use client';
 
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useMarketData } from '../../hooks/useMarketData';
@@ -8,6 +9,7 @@ import Header from '../../components/Header';
 import ConnectionBanner from '../../components/ConnectionBanner';
 import '../detail.css';
 import { INSTRUMENTS } from './data';
+import AddZoneModal from './AddZoneModal';
 
 const STAGES = [
     { key: 'zone', label: 'Zone Formed', sub: '10:15 AM', icon: '⬛', num: 1 },
@@ -39,6 +41,7 @@ export default function ClientPage({
     const searchParams = useSearchParams();
     const { connectionStatus } = useMarketData();
     const { isKilled } = useKillSwitch();
+    const [isAddZoneOpen, setIsAddZoneOpen] = useState(false);
 
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
@@ -171,6 +174,100 @@ export default function ClientPage({
 
                         {/* ── Main Content ── */}
                         <main className="det-main">
+
+                            {/* Active Zones */}
+                            <section className="det-active-zones-section">
+                                <div className="det-az-header">
+                                    <div className="det-az-title-wrap">
+                                        <div className="det-az-icon">
+                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+                                        </div>
+                                        <h2 className="det-az-title">Active Zones</h2>
+                                        <button className="det-az-add-btn" onClick={() => setIsAddZoneOpen(true)}>
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> 
+                                            Add Zone
+                                        </button>
+                                    </div>
+                                    <div className="det-az-updated">
+                                        Updated: 10:42:15 AM
+                                    </div>
+                                </div>
+                                
+                                <div className="det-az-cards">
+                                    {/* Card 1: Red */}
+                                    <div className="det-az-card az-card-red">
+                                        <div className="det-az-card-header">
+                                            <span className="det-az-card-title">BOF TRIGGERED ZONE</span>
+                                            <span className="det-az-badge badge-red">PROXIMITY</span>
+                                        </div>
+                                        <div className="det-az-card-body">
+                                            <div className="det-az-val">1,155.50</div>
+                                            <div className="det-az-card-footer">
+                                                <div className="det-az-dist">Dist: 13.0 pts</div>
+                                                <div className="det-az-limit-wrap">
+                                                    <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                                        <line x1="0" y1="8" x2="20" y2="8" stroke="#f85149" strokeOpacity="0.4" strokeWidth="2" />
+                                                        <line x1="20" y1="2" x2="20" y2="14" stroke="#f85149" strokeWidth="2" />
+                                                    </svg>
+                                                    <span className="det-az-limit-text">VH Limit</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Card 2: Green */}
+                                    <div className="det-az-card az-card-green">
+                                        <div className="det-az-card-header">
+                                            <span className="det-az-card-title">V - LOW (ZONE)</span>
+                                            <span className="det-az-badge badge-green">PROXIMITY</span>
+                                        </div>
+                                        <div className="det-az-card-body">
+                                            <div className="det-az-val">1,135.00</div>
+                                            <div className="det-az-card-footer">
+                                                <div className="det-az-dist">Dist: 7.5 pts</div>
+                                                <div className="det-az-limit-wrap">
+                                                    <svg width="24" height="16" viewBox="0 0 24 16" fill="none">
+                                                        <path d="M12 2L12 10M12 10L9 7M12 10L15 7" stroke="#3fb950" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                                                        <line x1="4" y1="14" x2="20" y2="14" stroke="#3fb950" strokeOpacity="0.4" strokeWidth="2" />
+                                                    </svg>
+                                                    <span className="det-az-limit-text">VL Limit</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Card 3: Grey */}
+                                    <div className="det-az-card az-card-grey">
+                                        <div className="det-az-card-header">
+                                            <span className="det-az-card-title">BOF TRIGGERED ZONE</span>
+                                            <span className="det-az-badge badge-grey">BROKEN</span>
+                                        </div>
+                                        <div className="det-az-card-body">
+                                            <div className="det-az-val text-strike">1,128.00</div>
+                                            <div className="det-az-card-footer">
+                                                <div className="det-az-cleared">Cleared at 09:45 AM</div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Card 4: Range (Purple) */}
+                                    <div className="det-az-card az-card-purple">
+                                        <div className="det-az-card-header" style={{ justifyContent: 'center', marginBottom: '8px' }}>
+                                            <span className="det-az-card-title">TODAY&apos;S RANGE</span>
+                                        </div>
+                                        <div className="det-az-card-body" style={{ display: 'flex', flexDirection: 'column', flex: 1, justifyContent: 'center' }}>
+                                            <div className="det-az-range-track">
+                                                <div className="det-az-range-fill" style={{ width: '40%', left: '25%' }}></div>
+                                                <div className="det-az-range-thumb" style={{ left: '65%' }}></div>
+                                            </div>
+                                            <div className="det-az-range-labels">
+                                                <span>L: 1130.2</span>
+                                                <span>H: 1162.8</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
 
                             {/* Strategy Lifecycle */}
                             <section className="det-lifecycle-section">
@@ -347,6 +444,13 @@ export default function ClientPage({
                     </div>
                 )}
             </div>
+            {inst && (
+                <AddZoneModal 
+                    isOpen={isAddZoneOpen} 
+                    onClose={() => setIsAddZoneOpen(false)} 
+                    instrumentName={inst.name || id.toUpperCase()} 
+                />
+            )}
         </>
     );
 }
