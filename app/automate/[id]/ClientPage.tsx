@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { io } from 'socket.io-client';
 import { useMarketData } from '../../hooks/useMarketData';
 import { useKillSwitch } from '../../contexts/KillSwitchContext';
 import Header from '../../components/Header';
@@ -62,6 +63,12 @@ export default function ClientPage({
     const [viewZonesType, setViewZonesType] = useState<'V-HIGH' | 'V-LOW' | null>(null);
     const [isMocking, setIsMocking] = useState(false);
     const [liveMockPrice, setLiveMockPrice] = useState<number | null>(null);
+    const [liveLifecycle, setLiveLifecycle] = useState<{
+        stage: string;
+        timestamp: string;
+        direction?: string;
+        price?: number;
+    } | null>(null);
 
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
@@ -163,6 +170,50 @@ export default function ClientPage({
         return () => {
             eventSource.close();
         };
+    }, [trueSymbolId]);
+
+    // Setup Automation Lifecycle WebSocket
+    useEffect(() => {
+        if (!trueSymbolId) return;
+
+        // Connect to Automation Lifecycle Websocket (Port 3000 for backend)
+        const backendUrl = process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : window.location.origin;
+        const socket = io(backendUrl + '/automation', {
+            path: '/socket.io',
+            transports: ['websocket', 'polling']
+        });
+
+        socket.on('connect', () => {
+            console.log(`[Lifecycle WS] Connected to automation namespace. ID: ${socket.id}`);
+            socket.emit('subscribe_symbol', { symbol_id: trueSymbolId }, (res: any) => {
+                console.log(`[Lifecycle WS] Subscribe response for ${trueSymbolId}:`, res);
+            });
+        });
+
+        socket.on('lifecycle_update', (payload) => {
+            console.log(`[Lifecycle WS] Received real-time update 🔥:`, payload);
+            setToastMsg(`[LIFECYCLE] ${payload.stage} updated on ${payload.symbol_id}`);
+            setTimeout(() => setToastMsg(null), 5000);
+            
+            setLiveLifecycle({
+                stage: payload.stage,
+                timestamp: payload.timestamp,
+                direction: payload.direction,
+                price: payload.price || payload.zone
+            });
+
+            // Re-fetch zones to organically refresh the UI
+            fetchZones();
+        });
+
+        socket.on('disconnect', () => {
+            console.log(`[Lifecycle WS] Disconnected.`);
+        });
+
+        return () => {
+            socket.disconnect();
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [trueSymbolId]);
 
     // Calculate single nearest V-HIGH and V-LOW zones, and check for BOF
@@ -530,16 +581,48 @@ export default function ClientPage({
                             <section className="det-lifecycle-section">
                                 <h2 className="det-section-title">
                                     <span className="det-section-icon">⬛</span>
-                                    Strategy Lifecycle: <span className="det-lifecycle-type">LONG</span>
+                                    Strategy Lifecycle: <span className="det-lifecycle-type">
+                                        {liveLifecycle?.direction || (nearestVHigh && !nearestVLow ? 'SHORT' : (nearestVLow && !nearestVHigh ? 'LONG' : (bofZone?.is_v_high ? 'SHORT' : (nearestVHigh ? 'SHORT' : 'LONG'))))}
+                                    </span>
                                 </h2>
                                 <div className="det-lifecycle-row">
                                     {STAGES.map((stage, i) => {
-                                        // If no BOF Zone is triggered, everything remains pending (-1)
-                                        const isBofTriggered = bofZone?.status === 'BOF_TRIGGERED';
-                                        const rawActiveIdx = getActiveStage(inst.lifecycle);
-                                        const activeIdx = isBofTriggered ? rawActiveIdx : -1;
+                                        let activeIdx = -1;
+                                        if (liveLifecycle) {
+                                            switch (liveLifecycle.stage) {
+                                                case 'ZONE_FORMED': activeIdx = 0; break;
+                                                case 'PRICE_APPROACH': activeIdx = 1; break;
+                                                case 'BREAKOUT_DETECTED': activeIdx = 2; break;
+                                                case 'BOF_CONFIRMED': activeIdx = 3; break;
+                                                case 'ORDER_PLACED': activeIdx = 4; break;
+                                                case 'TP_HIT':
+                                                case 'SL_HIT':
+                                                case 'TRADE_CLOSED': activeIdx = 5; break;
+                                                default: activeIdx = -1;
+                                            }
+                                        } else {
+                                            if (bofZone?.status === 'BOF_TRIGGERED' || bofZone?.status === 'BOF_SIGNAL') activeIdx = 2; // Breakout
+                                            else if (nearestVHigh || nearestVLow) activeIdx = 0; // Zone Formed
+                                        }
                                         
-                                        const isSignal = isBofTriggered && stage.key === 'signal' && inst.lifecycle === 'signal';
+                                        const isSignal = activeIdx >= 3 && stage.key === 'signal';
+                                        
+                                        // Update dynamic times from liveLifecycle if it matches exactly
+                                        let displaySub = stage.sub;
+                                        let dynamicLabel = stage.label;
+
+                                        if (liveLifecycle && i === activeIdx) {
+                                            const d = new Date(liveLifecycle.timestamp);
+                                            displaySub = isNaN(d.getTime()) ? displaySub : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                                        }
+
+                                        // Explicitly display the Zone number if Zone Formed is active
+                                        if (stage.key === 'zone' && (i === activeIdx || i < activeIdx)) {
+                                            const activeZonePrice = liveLifecycle?.price || (bofZone ? bofZone.v_zone_price : (nearestVHigh || nearestVLow)?.v_zone_price);
+                                            if (activeZonePrice) {
+                                                dynamicLabel = `Zone: ${activeZonePrice.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
+                                            }
+                                        }
 
                                         return (
                                             <div key={stage.key} className="det-lc-step-wrap">
@@ -573,13 +656,13 @@ export default function ClientPage({
                                                     ) : (
                                                         <>
                                                             <div className="det-lc-icon">{stage.icon}</div>
-                                                            <div className="det-lc-label">{stage.label}</div>
-                                                            {stage.sub && <div className="det-lc-sub">{stage.sub}</div>}
+                                                            <div className="det-lc-label">{dynamicLabel}</div>
+                                                            <div className="det-lc-sub">{displaySub}</div>
                                                         </>
                                                     )}
                                                 </div>
                                                 {i < STAGES.length - 1 && (
-                                                    <div className={`det-lc-connector ${i < activeIdx ? 'conn-done' : 'conn-pending'}`} />
+                                                    <div className={`det-lc-connector ${i < activeIdx ? 'conn-done' : (i === activeIdx ? 'conn-active' : 'conn-pending')}`} />
                                                 )}
                                             </div>
                                         );

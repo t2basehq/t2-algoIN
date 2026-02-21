@@ -5,9 +5,10 @@ import { MockPriceProvider } from '../price/mock-price.provider.js';
 import { DhanPriceProvider } from '../price/dhan-price.provider.js';
 import { DatabaseModule } from '../database/database.module.js';
 import { ZonesModule } from '../zones/zones.module.js';
+import { AutomationWebsocketModule } from './websocket/automation-websocket.module.js';
 
 @Module({
-    imports: [DatabaseModule, ZonesModule],
+    imports: [DatabaseModule, ZonesModule, AutomationWebsocketModule],
     providers: [
         MockPriceProvider,
         DhanPriceProvider,

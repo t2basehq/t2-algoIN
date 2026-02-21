@@ -566,6 +566,9 @@
 .lc-active {
     background: rgba(79,70,229,0.1);
     border-color: #4F46E5;
+    transform: translateY(-4px);
+    box-shadow: 0 6px 16px rgba(79,70,229,0.15);
+    z-index: 2;
 }
 
 .lc-signal {
@@ -630,6 +633,21 @@
 
 .conn-done {
     background: #3fb950;
+}
+
+.conn-active {
+    background: #4F46E5;
+}
+.conn-active::after {
+    content: '';
+    position: absolute;
+    right: -2px;
+    top: -3px;
+    width: 0;
+    height: 0;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    border-left: 6px solid #4F46E5;
 }
 
 .conn-pending {

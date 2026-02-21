@@ -1,12 +1,16 @@
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
 import { CreateBulkZonesDto, CreateZoneDto } from './dto/zones.dto.js';
+import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
 
 @Injectable()
 export class ZonesService {
     private readonly logger = new Logger(ZonesService.name);
 
-    constructor(private readonly supabaseService: SupabaseService) {}
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly lifecycleEmitter: LifecycleEmitterService
+    ) {}
 
     /**
      * Bulk insert multiple zones into the v_zones table
@@ -79,6 +83,17 @@ export class ZonesService {
                             meta: { zone_price: zone.v_zone_price, source: 'UI_ADD' }
                         }]);
                         this.logger.log(`Spawned Strategy Instance [${strategyInstance.id}] for Zone ${zone.id}`);
+
+                        // 3. Emit real-time WebSocket event
+                        this.lifecycleEmitter.emitLifecycleEvent(zone.symbol_id, {
+                            strategyId: strategyInstance.id,
+                            symbol_id: zone.symbol_id,
+                            stage: 'ZONE_FORMED',
+                            direction: direction,
+                            zone: zone.v_zone_price,
+                            timestamp: new Date().toISOString(),
+                            metadata: { source: 'UI_ADD' }
+                        });
                     }
                 } catch (strategyHookErr) {
                     this.logger.error(`Failed to inject strategy logic for zone ${zone.id}`, strategyHookErr);
