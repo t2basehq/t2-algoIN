@@ -157,6 +157,52 @@ export class ZonesService {
     }
 
     /**
+     * Get all strategy instances and their full event timeline for a specific symbol
+     * @param symbolId The symbol identifier
+     */
+    async getStrategiesBySymbol(symbolId: string) {
+        try {
+            const client = this.supabaseService.getClient();
+            const decodedSymbolId = decodeURIComponent(symbolId);
+            this.logger.debug(`Fetching strategies for symbol: '${decodedSymbolId}'`);
+
+            const { data, error } = await client
+                .from('strategy_instances')
+                .select(`
+                    *,
+                    strategy_events ( * )
+                `)
+                .eq('symbol_id', decodedSymbolId)
+                // Order instances by creation time descending (newest zones first)
+                .order('created_at', { ascending: false });
+
+            if (error) {
+                this.logger.error(`Failed to fetch strategies for ${symbolId}: ${error.message}`);
+                throw new InternalServerErrorException('Failed to fetch strategies');
+            }
+
+            // Order nested events by creation time ascending (sequential timeline)
+            const sortedData = data?.map(strategy => {
+                if (strategy.strategy_events && Array.isArray(strategy.strategy_events)) {
+                    strategy.strategy_events.sort((a, b) => 
+                        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+                    );
+                }
+                return strategy;
+            });
+
+            return {
+                success: true,
+                data: sortedData || []
+            };
+        } catch (error) {
+            const err = error as Error;
+            this.logger.error(`Error fetching strategies for ${symbolId}: ${err.message}`);
+            throw new InternalServerErrorException('An error occurred while fetching strategies');
+        }
+    }
+
+    /**
      * Delete a specific active zone by ID
      * @param id The UUID of the zone
      */

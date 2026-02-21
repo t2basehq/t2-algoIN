@@ -71,6 +71,11 @@ export default function ClientPage({
         price?: number;
     } | null>(null);
 
+    // Strategy Logs State
+    const [activeLogTab, setActiveLogTab] = useState<'TRADE_LOG' | 'LIFECYCLE'>('TRADE_LOG');
+    const [strategyLogs, setStrategyLogs] = useState<any[]>([]);
+    const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+
     // Try to get from static list first, otherwise construct from search params
     let inst = INSTRUMENTS[id];
 
@@ -132,9 +137,30 @@ export default function ClientPage({
         }
     };
 
+    const fetchStrategyLogs = async () => {
+        try {
+            setIsLoadingLogs(true);
+            const res = await fetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}/strategies`, {
+                cache: 'no-store',
+                headers: {
+                    'Cache-Control': 'no-cache, no-store, must-revalidate'
+                }
+            });
+            if (res.ok) {
+                const data = await res.json();
+                setStrategyLogs(data.data || []);
+            }
+        } catch (error) {
+            console.error('Failed to fetch strategy logs:', error);
+        } finally {
+            setIsLoadingLogs(false);
+        }
+    };
+
     useEffect(() => {
         if (trueSymbolId) {
             fetchZones();
+            fetchStrategyLogs(); // Load historical events
         }
     }, [trueSymbolId]);
 
@@ -204,6 +230,8 @@ export default function ClientPage({
                 direction: payload.direction || prev?.direction,
                 price: payload.price || payload.zone || prev?.price
             }));
+            // Auto-refresh timeline table on new event
+            fetchStrategyLogs();
 
             // Re-fetch zones to organically refresh the UI
             fetchZones();
@@ -646,62 +674,127 @@ export default function ClientPage({
                                     tgt: inst.tgtPrice
                                 }}
                             />
-
-                            {/* Bottom 2-col: Trade Log + P&L */}
+                            {/* Logs & Tracking Panels */}
                             <div className="det-bottom-row">
-                                {/* Trade Log */}
                                 <section className="det-tradelog-section">
                                     <div className="det-tl-header">
-                                        <h3 className="det-tl-title">Today&apos;s Trade Log</h3>
-                                        <div className="det-tl-actions">
-                                            <button className="det-tl-icon-btn" title="Filter">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
-                                            </button>
-                                            <button className="det-tl-icon-btn" title="Export">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-                                            </button>
+                                        <div className="det-log-tabs" style={{ display: 'flex', gap: '20px', alignItems: 'center', borderBottom: '1px solid #30363d', width: '100%', marginBottom: '16px' }}>
+                                            <h3 
+                                                className="det-tl-title" 
+                                                style={{ cursor: 'pointer', paddingBottom: '8px', borderBottom: activeLogTab === 'LIFECYCLE' ? '2px solid #2dd4bf' : '2px solid transparent', color: activeLogTab === 'LIFECYCLE' ? '#c9d1d9' : '#8b949e', transition: 'all 0.2s', margin: 0 }}
+                                                onClick={() => setActiveLogTab('LIFECYCLE')}
+                                            >
+                                                Strategy Lifecycle Logs
+                                            </h3>
+                                            <h3 
+                                                className="det-tl-title" 
+                                                style={{ cursor: 'pointer', paddingBottom: '8px', borderBottom: activeLogTab === 'TRADE_LOG' ? '2px solid #2dd4bf' : '2px solid transparent', color: activeLogTab === 'TRADE_LOG' ? '#c9d1d9' : '#8b949e', transition: 'all 0.2s', margin: 0 }}
+                                                onClick={() => setActiveLogTab('TRADE_LOG')}
+                                            >
+                                                Today&apos;s Trade Log
+                                            </h3>
                                         </div>
                                     </div>
 
-                                    {inst.trades.length === 0 ? (
-                                        <div className="det-tl-empty">No trades today.</div>
-                                    ) : (
-                                        <table className="det-tl-table">
-                                            <thead>
-                                                <tr>
-                                                    <th>TIME</th>
-                                                    <th>SIGNAL</th>
-                                                    <th>TYPE</th>
-                                                    <th>ENTRY</th>
-                                                    <th>EXIT</th>
-                                                    <th>STATUS</th>
-                                                    <th>P&amp;L</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {inst.trades.map((t, i) => (
-                                                    <tr key={i} className={`tl-row-${t.status}`}>
-                                                        <td className="tl-time">{t.time}</td>
-                                                        <td>
-                                                            <span className={`tl-signal-badge tl-signal-${t.signal.toLowerCase()}`}>
-                                                                {t.signal}
-                                                            </span>
-                                                        </td>
-                                                        <td className="tl-type">{t.type}</td>
-                                                        <td className="tl-entry">{t.entry}</td>
-                                                        <td className="tl-exit">{t.exit}</td>
-                                                        <td>
-                                                            {t.status === 'completed' && <span className="tl-status-icon tl-ok">✓</span>}
-                                                            {t.status === 'stopped' && <span className="tl-status-icon tl-err">✗</span>}
-                                                            {t.status === 'pending' && <span className="tl-status-icon tl-wait">⏳</span>}
-                                                        </td>
-                                                        <td className={`tl-pnl ${t.pnl > 0 ? 'pnl-positive' : t.pnl < 0 ? 'pnl-negative' : 'pnl-zero'}`}>
-                                                            {t.pnl === 0 ? '0.00' : (t.pnl > 0 ? '+' : '') + t.pnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                        </td>
-                                                    </tr>
+                                    {activeLogTab === 'LIFECYCLE' ? (
+                                        isLoadingLogs ? (
+                                            <div className="det-tl-empty">Loading strategy events...</div>
+                                        ) : !strategyLogs || strategyLogs.length === 0 ? (
+                                            <div className="det-tl-empty">No lifecycle events recorded for this symbol yet.</div>
+                                        ) : (
+                                            <div className="det-sl-container" style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '400px', overflowY: 'auto', paddingRight: '8px' }}>
+                                                {strategyLogs.map((strategy) => (
+                                                    <div key={strategy.id} className="det-sl-group" style={{ background: '#161b22', border: '1px solid #30363d', borderRadius: '8px', overflow: 'hidden' }}>
+                                                        <div className="det-sl-group-header" style={{ padding: '10px 16px', background: '#0d1117', borderBottom: '1px solid #30363d', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                            <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                                                                <span className={`det-az-badge ${strategy.zone_type === 'HIGH' ? 'badge-red' : 'badge-green'}`} style={{ fontSize: '11px', padding: '2px 6px' }}>
+                                                                    {strategy.zone_type === 'HIGH' ? 'V-HIGH ZONE' : 'V-LOW ZONE'}
+                                                                </span>
+                                                                <span style={{ fontSize: '14px', fontWeight: 600, color: '#c9d1d9' }}>₹{Number(strategy.zone_price).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                                            </div>
+                                                            <span className="tl-status-icon tl-wait" style={{ fontSize: '12px' }}>{new Date(strategy.created_at).toLocaleTimeString()}</span>
+                                                        </div>
+                                                        <table className="det-tl-table" style={{ margin: 0, border: 'none' }}>
+                                                            <thead style={{ background: 'transparent' }}>
+                                                                <tr>
+                                                                    <th style={{ paddingLeft: '16px', width: '25%' }}>TIME</th>
+                                                                    <th style={{ width: '40%' }}>LIFECYCLE STAGE</th>
+                                                                    <th style={{ paddingRight: '16px', width: '35%', textAlign: 'right' }}>STAGE PRICE</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {(!strategy.strategy_events || strategy.strategy_events.length === 0) ? (
+                                                                    <tr>
+                                                                        <td colSpan={3} style={{ textAlign: 'center', padding: '16px', color: '#8b949e', fontStyle: 'italic' }}>Waiting for events...</td>
+                                                                    </tr>
+                                                                ) : (
+                                                                    strategy.strategy_events.map((evt: any) => (
+                                                                        <tr key={evt.id} style={{ borderBottom: '1px solid rgba(48,54,61,0.5)' }}>
+                                                                            <td className="tl-time" style={{ paddingLeft: '16px' }}>{new Date(evt.created_at).toLocaleTimeString([], { hour12: true, hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
+                                                                            <td>
+                                                                                <span style={{ 
+                                                                                    color: evt.stage === 'PRICE_APPROACHING' ? '#d2a8ff' : 
+                                                                                           evt.stage === 'BREAKOUT_DETECTED' ? '#79c0ff' : 
+                                                                                           evt.stage === 'ZONE_FORMED' ? '#c9d1d9' : '#3fb950',
+                                                                                    fontWeight: 600,
+                                                                                    fontSize: '13px'
+                                                                                }}>
+                                                                                    {evt.stage.replace('_', ' ')}
+                                                                                </span>
+                                                                            </td>
+                                                                            <td className="tl-entry" style={{ paddingRight: '16px', textAlign: 'right', fontFamily: 'monospace' }}>
+                                                                                ₹{evt.meta?.price ? Number(evt.meta.price).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                            </td>
+                                                                        </tr>
+                                                                    ))
+                                                                )}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
                                                 ))}
-                                            </tbody>
-                                        </table>
+                                            </div>
+                                        )
+                                    ) : (
+                                        inst.trades.length === 0 ? (
+                                            <div className="det-tl-empty">No trades today.</div>
+                                        ) : (
+                                            <table className="det-tl-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>TIME</th>
+                                                        <th>SIGNAL</th>
+                                                        <th>TYPE</th>
+                                                        <th>ENTRY</th>
+                                                        <th>EXIT</th>
+                                                        <th>STATUS</th>
+                                                        <th>P&amp;L</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {inst.trades.map((t, i) => (
+                                                        <tr key={i} className={`tl-row-${t.status}`}>
+                                                            <td className="tl-time">{t.time}</td>
+                                                            <td>
+                                                                <span className={`tl-signal-badge tl-signal-${t.signal.toLowerCase()}`}>
+                                                                    {t.signal}
+                                                                </span>
+                                                            </td>
+                                                            <td className="tl-type">{t.type}</td>
+                                                            <td className="tl-entry">{t.entry}</td>
+                                                            <td className="tl-exit">{t.exit}</td>
+                                                            <td>
+                                                                {t.status === 'completed' && <span className="tl-status-icon tl-ok">✓</span>}
+                                                                {t.status === 'stopped' && <span className="tl-status-icon tl-err">✗</span>}
+                                                                {t.status === 'pending' && <span className="tl-status-icon tl-wait">⏳</span>}
+                                                            </td>
+                                                            <td className={`tl-pnl ${t.pnl > 0 ? 'pnl-positive' : t.pnl < 0 ? 'pnl-negative' : 'pnl-zero'}`}>
+                                                                {t.pnl === 0 ? '0.00' : (t.pnl > 0 ? '+' : '') + t.pnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        )
                                     )}
                                 </section>
 

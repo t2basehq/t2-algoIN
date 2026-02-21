@@ -30,6 +30,16 @@ export class ZonesController {
         return this.zonesService.getZonesBySymbol(symbolId);
     }
 
+    @Get(':symbolId/strategies')
+    @SkipCache()
+    @ApiOperation({ summary: 'Get all strategy instances and their nested lifecycle events for a specific symbol' })
+    @ApiParam({ name: 'symbolId', description: 'The trading symbol (e.g., RELIANCE)' })
+    @ApiResponse({ status: 200, description: 'List of strategies and events for the symbol.' })
+    @ApiResponse({ status: 500, description: 'Internal server error.' })
+    async getStrategiesBySymbol(@Param('symbolId') symbolId: string) {
+        return this.zonesService.getStrategiesBySymbol(symbolId);
+    }
+
     @Delete(':id')
     @SkipCache() // Mutations must never be served from cache
     @ApiOperation({ summary: 'Delete a specific active zone by ID' })
