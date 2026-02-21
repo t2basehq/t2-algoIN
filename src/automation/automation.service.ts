@@ -97,4 +97,49 @@ export class AutomationService implements OnModuleInit {
             engine.processTick(tick);
         }
     }
+
+    @OnEvent('zone.created')
+    async handleZoneCreated(payload: { symbolId: string, zone: any }) {
+        const { symbolId, zone } = payload;
+        this.logger.log(`Received hot-load event for new zone ${zone.id} on symbol ${symbolId}`);
+        
+        try {
+            // Fetch symbol buffer directly
+            const client = this.supabaseService.getClient();
+            const { data: sym } = await client
+                .from('symbols')
+                .select('bo_buffer_percent')
+                .eq('symbol_id', symbolId)
+                .single();
+
+            const storedBuffer = Number(sym?.bo_buffer_percent);
+            const bufferPercent = !isNaN(storedBuffer) && storedBuffer > 0 ? storedBuffer : 0.001;
+
+            const priceLevel = Number(zone.v_zone_price);
+            if (isNaN(priceLevel)) return;
+
+            const config: BofConfig = {
+                bufferPercent: bufferPercent
+            };
+
+            const isSupply = zone.type?.toLowerCase() === 'supply';
+            if (isSupply) {
+                config.zoneLow = priceLevel; 
+            } else {
+                config.zoneHigh = priceLevel; 
+            }
+
+            const engine = new BofEngine(config, this.eventEmitter);
+            
+            // Push to active map
+            if (!this.activeEngines.has(symbolId)) {
+                this.activeEngines.set(symbolId, []);
+            }
+            this.activeEngines.get(symbolId)!.push(engine);
+
+            this.logger.log(`Hot-loaded BOF Engine for ${symbolId} on new zone addition. Current engines for symbol: ${this.activeEngines.get(symbolId)!.length}`);
+        } catch (e) {
+            this.logger.error(`Failed to hot-load engine for ${symbolId} new zone ${zone.id}:`, e);
+        }
+    }
 }

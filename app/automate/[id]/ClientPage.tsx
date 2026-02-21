@@ -141,8 +141,8 @@ export default function ClientPage({
     // Setup SSE listener for live mock prices
     useEffect(() => {
         if (!trueSymbolId) return;
-
-        const eventSource = new EventSource(`/api/v1/mock-price/stream/${encodeURIComponent(trueSymbolId)}`);
+        const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
+        const eventSource = new EventSource(`${backendUrl}/api/v1/mock-price/stream/${encodeURIComponent(trueSymbolId)}`);
         
         eventSource.onmessage = (event) => {
             try {
@@ -278,7 +278,8 @@ export default function ClientPage({
             scenario.push(targetP + 3);
             scenario.push(targetP + 4);
 
-            const res = await fetch('/api/v1/mock-price/start-test', {
+            const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
+            const res = await fetch(`${backendUrl}/api/v1/mock-price/start-test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -604,6 +605,12 @@ export default function ClientPage({
                                 }
                                 direction={liveLifecycle?.direction || (nearestVHigh && !nearestVLow ? 'SHORT' : (nearestVLow && !nearestVHigh ? 'LONG' : (bofZone?.is_v_high ? 'SHORT' : (nearestVHigh ? 'SHORT' : 'LONG'))))}
                                 zonePrice={liveLifecycle?.price || (bofZone ? bofZone.v_zone_price : (nearestVHigh || nearestVLow)?.v_zone_price)}
+                                watchedZone={
+                                    bofZone ? (bofZone.is_v_high ? 'V-HIGH BOF' : 'V-LOW BOF') : 
+                                    (nearestVHigh && nearestVLow ? 'V-HIGH / V-LOW' : 
+                                    (nearestVHigh ? 'V-HIGH' : 
+                                    (nearestVLow ? 'V-LOW' : undefined)))
+                                }
                                 stageTimes={
                                     liveLifecycle ? {
                                         [( () => {

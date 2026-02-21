@@ -12,6 +12,7 @@ export interface StrategyLifecycleProps {
         sl: number;
         tgt: number;
     } | null;
+    watchedZone?: string;
 }
 
 const BASE_STAGES = [
@@ -23,7 +24,7 @@ const BASE_STAGES = [
     { key: 'exit', num: 6, label: 'Exit', sub: 'Pending', icon: '🏁' }
 ];
 
-export default function StrategyLifecycle({ activeStep, direction = 'LONG', zonePrice, stageTimes = {}, signal }: StrategyLifecycleProps) {
+export default function StrategyLifecycle({ activeStep, direction = 'LONG', zonePrice, watchedZone, stageTimes = {}, signal }: StrategyLifecycleProps) {
     // Determine the theme glow based on direction (LONG = Green, SHORT = Red)
     // The mockup uses neon #00ffc8 effectively for LONG, but explicitly requests GREEN dots and #10b981 for TAKE TRADE.
     // Let's use #10b981 for LONG and #ef4444 for SHORT.
@@ -40,8 +41,14 @@ export default function StrategyLifecycle({ activeStep, direction = 'LONG', zone
     const safeActiveIdx = activeStep >= 0 ? activeStep : -1;
 
     // Dynamic step heading logic
-    const getHeadingText = (step: number, dir: string, price: number | null | undefined) => {
-        const zoneStr = price ? ` (${price.toLocaleString('en-IN', { maximumFractionDigits: 1 })})` : '';
+    const getHeadingText = (step: number, dir: string, price: number | null | undefined, zoneType: string | undefined) => {
+        let zoneStr = price ? ` (${price.toLocaleString('en-IN', { maximumFractionDigits: 1 })})` : '';
+        if (zoneType && price) {
+            zoneStr = ` (${zoneType} @ ${price.toLocaleString('en-IN', { maximumFractionDigits: 1 })})`;
+        } else if (zoneType) {
+            zoneStr = ` (${zoneType})`;
+        }
+        
         switch (step) {
             case 0: return `Waiting for Price to Approach Zone${zoneStr}`;
             case 1: return `Price Approaching - Waiting for Breakout${zoneStr}`;
@@ -58,7 +65,7 @@ export default function StrategyLifecycle({ activeStep, direction = 'LONG', zone
             {/* Header matches styling requested outside the flex container */}
             <h2 style={{ fontSize: '17px', fontWeight: 700, color: '#e6edf3', margin: '0', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '16px' }}>⬛</span> 
-                Strategy Lifecycle: <span style={{ color: themeColor, marginLeft: '4px' }}>{getHeadingText(safeActiveIdx, direction, zonePrice)}</span>
+                Strategy Lifecycle: <span style={{ color: themeColor, marginLeft: '4px' }}>{getHeadingText(safeActiveIdx, direction, zonePrice, watchedZone)}</span>
             </h2>
 
             {/* Horizontal Flex Container */}

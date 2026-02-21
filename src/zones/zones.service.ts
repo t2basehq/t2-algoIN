@@ -2,6 +2,7 @@ import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common
 import { SupabaseService } from '../services/supabase.service.js';
 import { CreateBulkZonesDto, CreateZoneDto } from './dto/zones.dto.js';
 import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 @Injectable()
 export class ZonesService {
@@ -9,7 +10,8 @@ export class ZonesService {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly lifecycleEmitter: LifecycleEmitterService
+        private readonly lifecycleEmitter: LifecycleEmitterService,
+        private readonly eventEmitter: EventEmitter2
     ) {}
 
     /**
@@ -93,6 +95,12 @@ export class ZonesService {
                             zone: zone.v_zone_price,
                             timestamp: new Date().toISOString(),
                             metadata: { source: 'UI_ADD' }
+                        });
+                        
+                        // 4. Emit internal event to hot-load AutomationService engines
+                        this.eventEmitter.emit('zone.created', {
+                            symbolId: zone.symbol_id,
+                            zone: zone
                         });
                     }
                 } catch (strategyHookErr) {
