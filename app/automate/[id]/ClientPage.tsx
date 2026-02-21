@@ -8,6 +8,7 @@ import { useMarketData } from '../../hooks/useMarketData';
 import { useKillSwitch } from '../../contexts/KillSwitchContext';
 import Header from '../../components/Header';
 import ConnectionBanner from '../../components/ConnectionBanner';
+import StrategyLifecycle from '../../components/StrategyLifecycle';
 import '../detail.css';
 import { INSTRUMENTS } from './data';
 import AddZoneModal from './AddZoneModal';
@@ -577,16 +578,10 @@ export default function ClientPage({
                                 </div>
                             </section>
 
-                            {/* Strategy Lifecycle */}
-                            <section className="det-lifecycle-section">
-                                <h2 className="det-section-title">
-                                    <span className="det-section-icon">⬛</span>
-                                    Strategy Lifecycle: <span className="det-lifecycle-type">
-                                        {liveLifecycle?.direction || (nearestVHigh && !nearestVLow ? 'SHORT' : (nearestVLow && !nearestVHigh ? 'LONG' : (bofZone?.is_v_high ? 'SHORT' : (nearestVHigh ? 'SHORT' : 'LONG'))))}
-                                    </span>
-                                </h2>
-                                <div className="det-lifecycle-row">
-                                    {STAGES.map((stage, i) => {
+                            {/* Animated Framer-Motion Strategy Lifecycle */}
+                            <StrategyLifecycle 
+                                activeStep={
+                                    (() => {
                                         let activeIdx = -1;
                                         if (liveLifecycle) {
                                             switch (liveLifecycle.stage) {
@@ -601,74 +596,37 @@ export default function ClientPage({
                                                 default: activeIdx = -1;
                                             }
                                         } else {
-                                            if (bofZone?.status === 'BOF_TRIGGERED' || bofZone?.status === 'BOF_SIGNAL') activeIdx = 2; // Breakout
-                                            else if (nearestVHigh || nearestVLow) activeIdx = 0; // Zone Formed
+                                            if (bofZone?.status === 'BOF_TRIGGERED' || bofZone?.status === 'BOF_SIGNAL') activeIdx = 2;
+                                            else if (nearestVHigh || nearestVLow) activeIdx = 0;
                                         }
-                                        
-                                        const isSignal = activeIdx >= 3 && stage.key === 'signal';
-                                        
-                                        // Update dynamic times from liveLifecycle if it matches exactly
-                                        let displaySub = stage.sub;
-                                        let dynamicLabel = stage.label;
-
-                                        if (liveLifecycle && i === activeIdx) {
-                                            const d = new Date(liveLifecycle.timestamp);
-                                            displaySub = isNaN(d.getTime()) ? displaySub : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                        }
-
-                                        // Explicitly display the Zone number if Zone Formed is active
-                                        if (stage.key === 'zone' && (i === activeIdx || i < activeIdx)) {
-                                            const activeZonePrice = liveLifecycle?.price || (bofZone ? bofZone.v_zone_price : (nearestVHigh || nearestVLow)?.v_zone_price);
-                                            if (activeZonePrice) {
-                                                dynamicLabel = `Zone: ${activeZonePrice.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
+                                        return activeIdx;
+                                    })()
+                                }
+                                direction={liveLifecycle?.direction || (nearestVHigh && !nearestVLow ? 'SHORT' : (nearestVLow && !nearestVHigh ? 'LONG' : (bofZone?.is_v_high ? 'SHORT' : (nearestVHigh ? 'SHORT' : 'LONG'))))}
+                                zonePrice={liveLifecycle?.price || (bofZone ? bofZone.v_zone_price : (nearestVHigh || nearestVLow)?.v_zone_price)}
+                                stageTimes={
+                                    liveLifecycle ? {
+                                        [( () => {
+                                            switch (liveLifecycle.stage) {
+                                                case 'ZONE_FORMED': return 0;
+                                                case 'PRICE_APPROACH': return 1;
+                                                case 'BREAKOUT_DETECTED': return 2;
+                                                case 'BOF_CONFIRMED': return 3;
+                                                case 'ORDER_PLACED': return 4;
+                                                case 'TP_HIT':
+                                                case 'SL_HIT':
+                                                case 'TRADE_CLOSED': return 5;
+                                                default: return -1;
                                             }
-                                        }
-
-                                        return (
-                                            <div key={stage.key} className="det-lc-step-wrap">
-                                                <div className={`det-lc-step ${i < activeIdx ? 'lc-done' : (i === activeIdx || isSignal) ? 'lc-active' : 'lc-pending'} ${isSignal ? 'lc-signal' : ''}`}>
-                                                    <div className={`det-lc-num ${i < activeIdx ? 'num-done' : (i === activeIdx || isSignal) ? 'num-active' : 'num-pending'}`}>
-                                                        {stage.num}
-                                                    </div>
-
-                                                    {isSignal ? (
-                                                        <div className="det-signal-box">
-                                                            <div className="det-signal-title">
-                                                                <span className="det-signal-dot" />
-                                                                SIGNAL GENERATED
-                                                            </div>
-                                                            <div className="det-signal-prices">
-                                                                <div className="det-sig-col">
-                                                                    <div className="det-sig-label">ENTRY</div>
-                                                                    <div className="det-sig-val">{inst.entryPrice}</div>
-                                                                </div>
-                                                                <div className="det-sig-col">
-                                                                    <div className="det-sig-label">SL</div>
-                                                                    <div className="det-sig-val sl">{inst.slPrice}</div>
-                                                                </div>
-                                                                <div className="det-sig-col">
-                                                                    <div className="det-sig-label">TGT</div>
-                                                                    <div className="det-sig-val tgt">{inst.tgtPrice}</div>
-                                                                </div>
-                                                            </div>
-                                                            <button className="det-order-btn">Order placed in DHAN</button>
-                                                        </div>
-                                                    ) : (
-                                                        <>
-                                                            <div className="det-lc-icon">{stage.icon}</div>
-                                                            <div className="det-lc-label">{dynamicLabel}</div>
-                                                            <div className="det-lc-sub">{displaySub}</div>
-                                                        </>
-                                                    )}
-                                                </div>
-                                                {i < STAGES.length - 1 && (
-                                                    <div className={`det-lc-connector ${i < activeIdx ? 'conn-done' : (i === activeIdx ? 'conn-active' : 'conn-pending')}`} />
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </section>
+                                        })()]: isNaN(new Date(liveLifecycle.timestamp).getTime()) ? '' : new Date(liveLifecycle.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                    } : {}
+                                }
+                                signal={{
+                                    entry: inst.entryPrice,
+                                    sl: inst.slPrice,
+                                    tgt: inst.tgtPrice
+                                }}
+                            />
 
                             {/* Bottom 2-col: Trade Log + P&L */}
                             <div className="det-bottom-row">
