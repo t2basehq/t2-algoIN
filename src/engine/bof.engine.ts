@@ -32,8 +32,8 @@ export class BofEngine {
     }
 
     processTick(tick: { symbolId: string, price: number, timestamp: number }) {
-        if (this.state !== EngineState.IDLE) {
-            // Already detected breakout, do not reset automatically (Phase 1 constraint)
+        if (this.state === EngineState.BREAKOUT_DETECTED) {
+            // Already detected breakout, do not reset automatically
             return;
         }
 
@@ -41,6 +41,28 @@ export class BofEngine {
 
         // Requirement: log on each tick: [MOCK TICK] SYMBOL | PRICE
         this.logger.log(`[MOCK TICK] ${tick.symbolId} | ${tick.price}`);
+
+        // Logic for PRE-BREAKOUT approach warning
+        if (this.state === EngineState.IDLE) {
+            const distance = Math.abs(tick.price - this.breakoutLevel);
+            const approachThreshold = this.config.approachDistance ?? 3;
+            
+            if (distance <= approachThreshold) {
+                this.state = EngineState.PRICE_APPROACHING;
+                const logMsg = `[PRICE APPROACHING] ${tick.symbolId} | Price: ${tick.price} | Target: ${this.breakoutLevel}`;
+                this.logger.log(logMsg);
+                
+                if (this.eventEmitter) {
+                    this.eventEmitter.emit('price.approaching', {
+                        strategyId: this.config.strategyId,
+                        symbolId: tick.symbolId,
+                        price: tick.price,
+                        target: this.breakoutLevel,
+                        timestamp: tick.timestamp
+                    });
+                }
+            }
+        }
 
         let breakoutTriggered = false;
 
@@ -57,10 +79,11 @@ export class BofEngine {
             
             if (this.eventEmitter) {
                 this.eventEmitter.emit('breakout.detected', {
+                    strategyId: this.config.strategyId,
                     symbolId: tick.symbolId,
                     price: tick.price,
-                    timestamp: tick.timestamp,
-                    message: logMsg
+                    message: logMsg,
+                    timestamp: tick.timestamp
                 });
             }
         }

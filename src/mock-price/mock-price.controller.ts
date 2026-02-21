@@ -11,6 +11,10 @@ export class StartMockTestDto {
     @IsNotEmpty()
     symbol_id: string;
 
+    @IsString()
+    @IsOptional()
+    strategy_id?: string;
+
     @IsArray()
     @IsNumber({}, { each: true })
     scenario: number[];
@@ -48,6 +52,22 @@ export class MockPriceController {
         return {
             success: true,
             message: `Started mock price stream for ${body.symbol_id} with ${body.scenario.length} ticks`,
+        };
+    }
+
+    @Post('reset-test')
+    @ApiOperation({ summary: 'Clear DB events and reset strategy to ZONE_FORMED for the given symbol to allow replaying a mock test' })
+    resetTest(@Body() body: { symbol_id: string, strategy_id?: string }) {
+        this.logger.log(`Received reset-test call for symbol_id: ${body.symbol_id} ${body.strategy_id ? 'with strategy_id' : ''}`);
+        
+        this.eventEmitter.emit('mock.reset', {
+            symbolId: body.symbol_id,
+            strategyId: body.strategy_id
+        });
+
+        return {
+            success: true,
+            message: `Fired mock reset hook for ${body.symbol_id}`,
         };
     }
 

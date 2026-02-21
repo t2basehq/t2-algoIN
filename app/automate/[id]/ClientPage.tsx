@@ -155,6 +155,9 @@ export default function ClientPage({
                     // Instructed format: [BREAKOUT DETECTED] e8c6e7ff... | 25000
                     setToastMsg(`[BREAKOUT DETECTED] ${trueSymbolId} | ${data.price}`);
                     setTimeout(() => setToastMsg(null), 8000); // Give user enough time to read it
+                    
+                    setIsMocking(false);
+                    setLiveMockPrice(null);
                 }
             } catch (err) {
                 console.error('Error parsing SSE data:', err);
@@ -195,13 +198,12 @@ export default function ClientPage({
             console.log(`[Lifecycle WS] Received real-time update 🔥:`, payload);
             setToastMsg(`[LIFECYCLE] ${payload.stage} updated on ${payload.symbol_id}`);
             setTimeout(() => setToastMsg(null), 5000);
-            
-            setLiveLifecycle({
+            setLiveLifecycle(prev => ({
                 stage: payload.stage,
                 timestamp: payload.timestamp,
-                direction: payload.direction,
-                price: payload.price || payload.zone
-            });
+                direction: payload.direction || prev?.direction,
+                price: payload.price || payload.zone || prev?.price
+            }));
 
             // Re-fetch zones to organically refresh the UI
             fetchZones();
@@ -254,10 +256,19 @@ export default function ClientPage({
             return;
         }
 
-        setIsMocking(true);
-        setLiveMockPrice(null);
-
         try {
+            const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
+            
+            // 1. Reset the DB Strategy Tracking States so the Mock starts completely fresh
+            setToastMsg('Resetting mock strategy trackers...');
+            await fetch(`${backendUrl}/api/v1/mock-price/reset-test`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol_id: trueSymbolId })
+            });
+
+            setIsMocking(true);
+            setLiveMockPrice(null);
             const targetP = nearestVHigh.v_zone_price;
             const scenario: number[] = [];
             
@@ -278,7 +289,8 @@ export default function ClientPage({
             scenario.push(targetP + 3);
             scenario.push(targetP + 4);
 
-            const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
+            // Remove duplicate backendUrl definition
+
             const res = await fetch(`${backendUrl}/api/v1/mock-price/start-test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -587,7 +599,7 @@ export default function ClientPage({
                                         if (liveLifecycle) {
                                             switch (liveLifecycle.stage) {
                                                 case 'ZONE_FORMED': activeIdx = 0; break;
-                                                case 'PRICE_APPROACH': activeIdx = 1; break;
+                                                case 'PRICE_APPROACHING': activeIdx = 1; break;
                                                 case 'BREAKOUT_DETECTED': activeIdx = 2; break;
                                                 case 'BOF_CONFIRMED': activeIdx = 3; break;
                                                 case 'ORDER_PLACED': activeIdx = 4; break;
@@ -616,7 +628,7 @@ export default function ClientPage({
                                         [( () => {
                                             switch (liveLifecycle.stage) {
                                                 case 'ZONE_FORMED': return 0;
-                                                case 'PRICE_APPROACH': return 1;
+                                                case 'PRICE_APPROACHING': return 1;
                                                 case 'BREAKOUT_DETECTED': return 2;
                                                 case 'BOF_CONFIRMED': return 3;
                                                 case 'ORDER_PLACED': return 4;

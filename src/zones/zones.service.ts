@@ -179,6 +179,11 @@ export class ZonesService {
                 throw new InternalServerErrorException('Zone not found');
             }
 
+            // Fire an event to tear down any active BOF Engines in memory for this symbol
+            this.eventEmitter.emit('zone.deleted', {
+                symbolId: data[0].symbol_id
+            });
+
             return {
                 success: true,
                 message: 'Zone deleted successfully'
