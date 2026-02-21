@@ -29,7 +29,64 @@ export class ZonesService {
                 throw new InternalServerErrorException('Failed to save zones to database');
             }
 
-            this.logger.log(`Successfully inserted ${data.length} zones.`);
+            this.logger.log(`Successfully inserted ${data.length} zones. Spawning Strategy Instances.`);
+
+            // V2 Strategy Hook
+            for (const zone of data) {
+                try {
+                    // Fetch Symbol configurable BO buffer
+                    const { data: sym } = await client
+                        .from('symbols')
+                        .select('bo_buffer_percent')
+                        .eq('symbol_id', zone.symbol_id)
+                        .single();
+
+                    const storedBuffer = Number(sym?.bo_buffer_percent);
+                    const breakoutPercent = (!isNaN(storedBuffer) && storedBuffer > 0) ? storedBuffer : 0.001;
+                    
+                    // As requested by user:
+                    // if is_v_high -> SHORT | HIGH
+                    // if is_v_low -> LONG | LOW
+                    let direction = 'LONG';
+                    let zoneType = 'LOW';
+
+                    if (zone.is_v_high) {
+                        direction = 'SHORT';
+                        zoneType = 'HIGH';
+                    }
+
+                    // 1. Insert Strategy Instance
+                    const { data: strategyInstance, error: strategyErr } = await client
+                        .from('strategy_instances')
+                        .insert([{
+                            symbol_id: zone.symbol_id,
+                            zone_price: zone.v_zone_price,
+                            zone_type: zoneType,
+                            direction: direction,
+                            breakout_percent: breakoutPercent,
+                            status: 'ZONE_FORMED'
+                        }])
+                        .select('id')
+                        .single();
+
+                    if (strategyErr) throw strategyErr;
+
+                    // 2. Insert Initial Strategy Event Audit
+                    if (strategyInstance?.id) {
+                        await client.from('strategy_events').insert([{
+                            strategy_id: strategyInstance.id,
+                            stage: 'ZONE_FORMED',
+                            meta: { zone_price: zone.v_zone_price, source: 'UI_ADD' }
+                        }]);
+                        this.logger.log(`Spawned Strategy Instance [${strategyInstance.id}] for Zone ${zone.id}`);
+                    }
+                } catch (strategyHookErr) {
+                    this.logger.error(`Failed to inject strategy logic for zone ${zone.id}`, strategyHookErr);
+                    // Decide whether to fail the whole API response or just swallow the hook error.
+                    // For now, logging and swallowing to ensure the user still gets their zone created.
+                }
+            }
+
             return {
                 success: true,
                 message: `Successfully inserted ${data.length} zones.`,
