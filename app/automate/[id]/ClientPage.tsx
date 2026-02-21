@@ -277,9 +277,10 @@ export default function ClientPage({
         return { nearestVHigh: vHigh, nearestVLow: vLow, bofZone: bof };
     }, [zones, inst]);
 
-    const startMockScenario = async () => {
-        if (!nearestVHigh) {
-            setToastMsg('No V-HIGH zone configured to mock against.');
+    const startMockScenario = async (targetType: 'V-HIGH' | 'V-LOW') => {
+        const targetZone = targetType === 'V-HIGH' ? nearestVHigh : nearestVLow;
+        if (!targetZone) {
+            setToastMsg(`No ${targetType} zone configured to mock against.`);
             setTimeout(() => setToastMsg(null), 3500);
             return;
         }
@@ -288,7 +289,7 @@ export default function ClientPage({
             const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
             
             // 1. Reset the DB Strategy Tracking States so the Mock starts completely fresh
-            setToastMsg('Resetting mock strategy trackers...');
+            setToastMsg(`Resetting mock strategy trackers for ${targetType}...`);
             await fetch(`${backendUrl}/api/v1/mock-price/reset-test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -297,27 +298,41 @@ export default function ClientPage({
 
             setIsMocking(true);
             setLiveMockPrice(null);
-            const targetP = nearestVHigh.v_zone_price;
+            
+            const targetP = targetZone.v_zone_price;
             const scenario: number[] = [];
             
-            // As per instructions: "if the v-high is 25600 , lets take some time to reach there, so add tick from 25571 , 25580.25590,25590, then lot of minor ticks atleast 10 of them to reach there"
-            scenario.push(targetP - 29);
-            scenario.push(targetP - 20);
-            scenario.push(targetP - 10);
-            scenario.push(targetP - 10);
-            
-            // 10 minor ticks to approach zone securely
-            for(let i=1; i<=10; i++) {
-                scenario.push(targetP - 10 + i);
+            if (targetType === 'V-HIGH') {
+                // Moving UP into V-HIGH Resistance
+                scenario.push(targetP - 29);
+                scenario.push(targetP - 20);
+                scenario.push(targetP - 10);
+                scenario.push(targetP - 10);
+                // 10 minor ticks to approach zone securely
+                for(let i=1; i<=10; i++) {
+                    scenario.push(targetP - 10 + i);
+                }
+                // Add post breakout ticks to confirm it is processed
+                scenario.push(targetP + 1);
+                scenario.push(targetP + 2);
+                scenario.push(targetP + 3);
+                scenario.push(targetP + 4);
+            } else {
+                // Moving DOWN into V-LOW Support
+                scenario.push(targetP + 29);
+                scenario.push(targetP + 20);
+                scenario.push(targetP + 10);
+                scenario.push(targetP + 10);
+                // 10 minor ticks to approach zone securely
+                for(let i=1; i<=10; i++) {
+                    scenario.push(targetP + 10 - i);
+                }
+                // Add post breakdown ticks to confirm it is processed
+                scenario.push(targetP - 1);
+                scenario.push(targetP - 2);
+                scenario.push(targetP - 3);
+                scenario.push(targetP - 4);
             }
-            
-            // Add post breakout ticks to confirm it is processed
-            scenario.push(targetP + 1);
-            scenario.push(targetP + 2);
-            scenario.push(targetP + 3);
-            scenario.push(targetP + 4);
-
-            // Remove duplicate backendUrl definition
 
             const res = await fetch(`${backendUrl}/api/v1/mock-price/start-test`, {
                 method: 'POST',
@@ -572,13 +587,23 @@ export default function ClientPage({
                                             )}
                                             <button 
                                                 className="det-az-add-btn" 
-                                                style={{ background: isMocking ? '#58a6ff' : '#1f6feb', opacity: !nearestVHigh ? 0.5 : 1 }}
-                                                onClick={startMockScenario}
+                                                style={{ background: isMocking ? '#58a6ff' : '#f85149', opacity: !nearestVHigh ? 0.5 : 1 }}
+                                                onClick={() => startMockScenario('V-HIGH')}
                                                 disabled={isMocking || !nearestVHigh}
                                                 title={!nearestVHigh ? "Requires V-HIGH Zone to Mock" : ""}
                                             >
                                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> 
-                                                {isMocking ? 'Mock Running...' : 'Start Mock'}
+                                                {isMocking ? 'Mock Volatility...' : 'Mock Breakout (VH)'}
+                                            </button>
+                                            <button 
+                                                className="det-az-add-btn" 
+                                                style={{ background: isMocking ? '#58a6ff' : '#3fb950', opacity: !nearestVLow ? 0.5 : 1 }}
+                                                onClick={() => startMockScenario('V-LOW')}
+                                                disabled={isMocking || !nearestVLow}
+                                                title={!nearestVLow ? "Requires V-LOW Zone to Mock" : ""}
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> 
+                                                {isMocking ? 'Mock Volatility...' : 'Mock Breakdown (VL)'}
                                             </button>
                                             <button className="det-az-add-btn" onClick={() => setIsAddZoneOpen(true)}>
                                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> 
