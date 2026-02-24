@@ -10,9 +10,10 @@ interface AddZoneModalProps {
     isOpen: boolean;
     onClose: (successMessage?: string) => void;
     instrumentName: string;
+    symbolId: string;
 }
 
-export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZoneModalProps) {
+export default function AddZoneModal({ isOpen, onClose, instrumentName, symbolId }: AddZoneModalProps) {
     const [resistanceZones, setResistanceZones] = useState<ZoneRow[]>([
         { id: 'r1', price: '', timeframe: '30m' }
     ]);
@@ -48,7 +49,7 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
         resistanceZones.forEach(z => {
             if (z.price) {
                 payloadZones.push({
-                    symbol_id: instrumentName,
+                    symbol_id: symbolId,
                     zone_timeframe: z.timeframe,
                     v_zone_price: parseFloat(z.price),
                     is_v_high: true,
@@ -61,7 +62,7 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName }: AddZon
         supportZones.forEach(z => {
             if (z.price) {
                 payloadZones.push({
-                    symbol_id: instrumentName,
+                    symbol_id: symbolId,
                     zone_timeframe: z.timeframe,
                     v_zone_price: parseFloat(z.price),
                     is_v_high: false,

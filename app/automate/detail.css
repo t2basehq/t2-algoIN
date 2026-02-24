@@ -499,10 +499,21 @@
 
 /* ── Strategy Lifecycle ── */
 .det-lifecycle-section {
-    background: #161b22;
-    border: 1px solid #21262d;
-    border-radius: 14px;
-    padding: 20px 24px;
+    background: transparent;
+    border: none;
+    padding: 10px 0;
+    --theme-color: #2dd4bf; /* default teal fallback */
+    --theme-color-rgb: 45, 212, 191;
+}
+
+.theme-long {
+    --theme-color: #10b981;
+    --theme-color-rgb: 16, 185, 129;
+}
+
+.theme-short {
+    --theme-color: #ef4444; 
+    --theme-color-rgb: 239, 68, 68;
 }
 
 .det-section-title {
@@ -520,15 +531,15 @@
 }
 
 .det-lifecycle-type {
-    color: #3fb950;
+    color: var(--theme-color);
     margin-left: 4px;
 }
 
 /* Lifecycle row: steps + connectors */
 .det-lifecycle-row {
     display: flex;
-    align-items: flex-start; /* Changed from stretch to allow numbers to overflow top */
-    justify-content: space-between; /* Spread across full width */
+    align-items: center; /* Center them perfectly vertically */
+    justify-content: space-between; 
     gap: 0;
     overflow-x: auto;
     padding-top: 16px; /* Space for the absolute number badges */
@@ -540,45 +551,58 @@
     display: flex;
     align-items: center;
     gap: 0;
-    flex-shrink: 0;
-    position: relative; /* Anchor for absolute elements if needed */
+    flex: 1; /* Stretch to fill space entirely */
+    position: relative; 
+}
+
+.det-lc-step-wrap:last-child {
+    flex: 0; /* Last child shouldn't stretch because no connector */
 }
 
 .det-lc-step {
     border-radius: 10px;
-    border: 1px solid #30363d;
-    padding: 14px 16px;
+    border: 1px solid transparent;
+    padding: 10px;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    min-width: 110px;
+    width: 130px; /* Fixed identical width */
+    height: 90px; /* Fixed identical height */
+    flex-shrink: 0; /* Prevent steps from squishing */
     position: relative;
-    transition: border-color 0.18s;
+    transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     text-align: center;
 }
 
 .lc-done {
-    background: rgba(63,185,80,0.08);
-    border-color: rgba(63,185,80,0.35);
+    background: #111a22; 
+    border-color: var(--theme-color);
 }
 
 .lc-active {
-    background: rgba(79,70,229,0.1);
-    border-color: #4F46E5;
+    background: rgba(var(--theme-color-rgb), 0.05);
+    border-color: var(--theme-color);
+    transform: scale(1.1) translateY(-2px); /* Specifically larger and elevated */
+    box-shadow: 0 4px 16px rgba(var(--theme-color-rgb), 0.15);
+    z-index: 2;
 }
 
 .lc-signal {
-    background: rgba(16,185,129,0.08);
-    border-color: #10b981;
-    min-width: 200px;
-    padding: 16px;
+    background: #111a22;
+    border-color: var(--theme-color);
+    width: 240px; /* Wider explicit signal box */
+    height: auto;
+    min-height: 120px;
+    padding: 16px 20px;
+    border-width: 2px;
 }
 
 .lc-pending {
-    background: #111419;
-    border-color: #1c212b;
-    opacity: 0.3; /* Markedly dull when no zone is formed */
+    background: rgba(255,255,255,0.02);
+    border-color: transparent; /* No border for pending */
+    opacity: 0.5; /* Fade out more */
 }
 
 /* Stage number badge */
@@ -595,23 +619,29 @@
     top: -12px;
     left: 50%;
     transform: translateX(-50%);
-    box-shadow: 0 0 0 2px #161b22; /* Add a stroke to separate it from the border */
-    z-index: 2; /* Ensure it stays visible above the borders */
+    box-shadow: 0 0 0 2px #0d1117; 
+    z-index: 2; 
 }
 
-.num-done { background: #3fb950; color: #0d1117; }
-.num-active { background: #4F46E5; color: #fff; }
-.num-pending { background: #21262d; color: #484f58; opacity: 0.7; }
+.num-done { background: var(--theme-color); color: #0d1117; }
+.num-active { background: var(--theme-color); color: #0d1117; }
+.num-pending { background: #21262d; color: #6e7681; opacity: 0.7; }
 
 .det-lc-icon {
     font-size: 18px;
     margin-bottom: 2px;
 }
+.lc-done .det-lc-icon, .lc-active .det-lc-icon {
+    color: var(--theme-color);
+}
 
 .det-lc-label {
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
     color: #e6edf3;
+}
+.lc-done .det-lc-label, .lc-active .det-lc-label {
+    color: var(--theme-color); /* Matches direction green/red dynamically */
 }
 
 .det-lc-sub {
@@ -621,15 +651,33 @@
 
 /* Connector arrow */
 .det-lc-connector {
-    height: 2px;
-    width: 24px; /* Reduced width to fit everything on screen */
+    height: 3px;
+    flex: 1; /* Stretch to seamlessly touch next card */
+    min-width: 10px; 
     background: #30363d;
     position: relative;
-    top: 2px; /* Adjust connector to visually align with stepped icons */
+    top: 0; 
+    z-index: 1;
 }
 
 .conn-done {
-    background: #3fb950;
+    background: var(--theme-color);
+}
+
+.conn-active {
+    background: var(--theme-color);
+    box-shadow: 0 0 8px rgba(var(--theme-color-rgb), 0.5);
+}
+.conn-active::after {
+    content: '';
+    position: absolute;
+    right: -1px; /* Align edge precisely */
+    top: -3px; /* Align arrow vertically against 3px thickness */
+    width: 0;
+    height: 0;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    border-left: 6px solid var(--theme-color);
 }
 
 .conn-pending {
@@ -651,17 +699,18 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
-    color: #10b981;
-    letter-spacing: 0.04em;
+    color: var(--theme-color);
+    letter-spacing: 0.05em;
 }
 
 .det-signal-dot {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    background: #10b981;
+    background: var(--theme-color);
+    box-shadow: 0 0 6px rgba(var(--theme-color-rgb), 0.8);
     animation: pulse-dot 2s infinite;
 }
 
@@ -685,28 +734,54 @@
 }
 
 .det-sig-val {
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 700;
     color: #e6edf3;
+    padding: 6px 10px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 6px;
 }
 
-.det-sig-val.sl { color: #f85149; }
-.det-sig-val.tgt { color: #10b981; }
+.det-sig-val.sl { color: #f85149; border-color: rgba(248, 81, 73, 0.3); }
+.det-sig-val.tgt { color: var(--theme-color); border-color: rgba(var(--theme-color-rgb), 0.3); }
+
+.det-sig-buttons {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    margin-top: 4px;
+}
 
 .det-order-btn {
-    background: #10b981;
-    color: #0d1117;
+    background: var(--theme-color);
+    color: #fff;
     border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background 0.15s;
+    flex: 1;
+}
+
+.det-order-btn:hover { filter: brightness(1.1); }
+
+.det-skip-btn {
+    background: #30363d;
+    color: #c9d1d9;
+    border: none;
+    border-radius: 6px;
+    padding: 10px;
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
     transition: background 0.15s;
-    width: 100%;
+    flex: 1;
 }
 
-.det-order-btn:hover { background: #34d399; }
+.det-skip-btn:hover { background: #3b434b; color: #fff; }
 
 /* ── Bottom row ── */
 .det-bottom-row {

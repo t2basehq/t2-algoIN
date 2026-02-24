@@ -17,6 +17,9 @@ import { OrdersModule } from './orders/orders.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { TradingModule } from './trading/trading.module.js';
 import { ZonesModule } from './zones/zones.module.js';
+import { AutomationModule } from './automation/automation.module.js';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { MockPriceModule } from './mock-price/mock-price.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
@@ -35,6 +38,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
         limit: 120, // 120 requests per minute
       },
     ]),
+    EventEmitterModule.forRoot(),
     MarketModule,
     MarketWebSocketModule, // WebSocket for real-time market data
     SystemModule,
@@ -45,6 +49,8 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     NotificationsModule, // Notifications management
     TradingModule, // Trading API health
     ZonesModule, // Zones API
+    AutomationModule, // Phase 1 BOF Automation
+    ...(process.env.PRICE_MODE === 'MOCK' ? [MockPriceModule] : [])
   ],
   controllers: [AppController],
   providers: [
@@ -61,4 +67,5 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
   ],
 })
 export class AppModule {}
+
 
