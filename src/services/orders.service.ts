@@ -1264,7 +1264,7 @@ export class OrdersService {
             }
 
             // 3. Calculate quantity (divide by 2)
-            // For NSE_FNO orders, ensure quantity is in multiples of 65 (lot size)
+            // For NSE_FNO orders, ensure quantity is in multiples of 75 (lot size)
             let sellQuantity: number;
             const exchangeSegment = orderData.exchange_segment;
 
@@ -1272,19 +1272,19 @@ export class OrdersService {
                 // Special handling for NSE F&O orders
                 const originalQuantity = orderData.quantity;
 
-                // If quantity is exactly 65, sell all 65
-                if (originalQuantity === 65) {
-                    sellQuantity = 65;
+                // If quantity is exactly 75, sell all 75
+                if (originalQuantity === 75) {
+                    sellQuantity = 75;
                 } else {
                     // Calculate half quantity
                     const halfQuantity = Math.floor(originalQuantity / 2);
 
-                    // Round down to nearest multiple of 65
-                    sellQuantity = Math.floor(halfQuantity / 65) * 65;
+                    // Round down to nearest multiple of 75
+                    sellQuantity = Math.floor(halfQuantity / 75) * 75;
 
-                    // Ensure we don't sell 0 (minimum should be 65 if original quantity allows)
-                    if (sellQuantity === 0 && originalQuantity >= 65) {
-                        sellQuantity = 65;
+                    // Ensure we don't sell 0 (minimum should be 75 if original quantity allows)
+                    if (sellQuantity === 0 && originalQuantity >= 75) {
+                        sellQuantity = 75;
                     }
                 }
 
@@ -1553,19 +1553,19 @@ export class OrdersService {
                 };
             }
 
-            // 4. For NSE_FNO orders, ensure quantity is in multiples of 65
+            // 4. For NSE_FNO orders, ensure quantity is in multiples of 75
             let sellQuantity: number;
             const exchangeSegment = orderData.exchange_segment;
 
             if (exchangeSegment === 'NSE_FNO') {
-                // Round down to nearest multiple of 65
-                sellQuantity = Math.floor(remainingQuantity / 65) * 65;
+                // Round down to nearest multiple of 75
+                sellQuantity = Math.floor(remainingQuantity / 75) * 75;
 
-                // Ensure we don't sell 0 (minimum should be 65 if remaining quantity allows)
-                if (sellQuantity === 0 && remainingQuantity >= 65) {
-                    sellQuantity = 65;
+                // Ensure we don't sell 0 (minimum should be 75 if remaining quantity allows)
+                if (sellQuantity === 0 && remainingQuantity >= 75) {
+                    sellQuantity = 75;
                 } else if (sellQuantity === 0) {
-                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 65 for NSE_FNO order ${orderId}`;
+                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 75 for NSE_FNO order ${orderId}`;
                     logger.error(errorMsg);
                     return {
                         success: false,
@@ -2115,13 +2115,13 @@ export class OrdersService {
             let tp1SellQuantity: number;
             if (orderData.exchange_segment === 'NSE_FNO') {
                 const originalQty = orderData.quantity;
-                if (originalQty === 65) {
-                    tp1SellQuantity = 65;
+                if (originalQty === 75) {
+                    tp1SellQuantity = 75;
                 } else {
                     const halfQty = Math.floor(originalQty / 2);
-                    tp1SellQuantity = Math.floor(halfQty / 65) * 65;
-                    if (tp1SellQuantity === 0 && originalQty >= 65) {
-                        tp1SellQuantity = 65;
+                    tp1SellQuantity = Math.floor(halfQty / 75) * 75;
+                    if (tp1SellQuantity === 0 && originalQty >= 75) {
+                        tp1SellQuantity = 75;
                     }
                 }
             } else {
@@ -2132,9 +2132,9 @@ export class OrdersService {
             const remainingAfterTP1 = orderData.quantity - tp1SellQuantity;
             let limitOrderQuantity: number;
             if (orderData.exchange_segment === 'NSE_FNO') {
-                limitOrderQuantity = Math.floor(remainingAfterTP1 / 65) * 65;
-                if (limitOrderQuantity === 0 && remainingAfterTP1 >= 65) {
-                    limitOrderQuantity = 65;
+                limitOrderQuantity = Math.floor(remainingAfterTP1 / 75) * 75;
+                if (limitOrderQuantity === 0 && remainingAfterTP1 >= 75) {
+                    limitOrderQuantity = 75;
                 }
             } else {
                 limitOrderQuantity = remainingAfterTP1;
@@ -2153,19 +2153,19 @@ export class OrdersService {
                 };
             }
 
-            // 4. For NSE_FNO orders, ensure quantity is in multiples of 65
+            // 4. For NSE_FNO orders, ensure quantity is in multiples of 75
             let sellQuantity: number;
             const exchangeSegment = orderData.exchange_segment;
 
             if (exchangeSegment === 'NSE_FNO') {
-                // Round down to nearest multiple of 65
-                sellQuantity = Math.floor(remainingQuantity / 65) * 65;
+                // Round down to nearest multiple of 75
+                sellQuantity = Math.floor(remainingQuantity / 75) * 75;
 
-                // Ensure we don't sell 0 (minimum should be 65 if remaining quantity allows)
-                if (sellQuantity === 0 && remainingQuantity >= 65) {
-                    sellQuantity = 65;
+                // Ensure we don't sell 0 (minimum should be 75 if remaining quantity allows)
+                if (sellQuantity === 0 && remainingQuantity >= 75) {
+                    sellQuantity = 75;
                 } else if (sellQuantity === 0) {
-                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 65 for NSE_FNO order ${orderId}`;
+                    const errorMsg = `Remaining quantity ${remainingQuantity} is less than minimum lot size 75 for NSE_FNO order ${orderId}`;
                     logger.error(errorMsg);
                     return {
                         success: false,

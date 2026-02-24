@@ -2,7 +2,7 @@
  * Market API Controller v1
  */
 
-import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, UseGuards, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
@@ -12,6 +12,7 @@ import {
     ApiParam,
     ApiBody,
     ApiBearerAuth,
+    ApiQuery,
 } from '@nestjs/swagger';
 import { MarketService } from '../services/market.service.js';
 import { CacheTTL } from '../common/decorators/cache.decorator.js';
@@ -26,11 +27,15 @@ import {
 import { getPrimaryInstrument } from '../common/constants/instruments.constants.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
+import { SupabaseService } from '../services/supabase.service.js';
 
 @ApiTags('Market')
 @Controller('api/v1/market')
 export class MarketController {
-    constructor(private readonly marketService: MarketService) {}
+    constructor(
+        private readonly marketService: MarketService,
+        private readonly supabaseService: SupabaseService,
+    ) {}
 
     /**
      * GET /api/v1/market/status
@@ -160,6 +165,41 @@ export class MarketController {
             count: instruments.length,
             exchangeSegment,
             filters,
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
+     * GET /api/v1/market/symbols
+     * Search symbols from the database
+     */
+    @Get('symbols')
+    @Throttle({ default: { limit: 120, ttl: 60000 } }) // 120 requests per minute
+    @CacheTTL(60) // Cache for 60 seconds
+    @ApiOperation({
+        summary: 'Search symbols in database',
+        description: 'Returns symbols from the Supabase database. If query provided, searches by symbol name. Otherwise returns active symbols.',
+    })
+    @ApiQuery({
+        name: 'q',
+        required: false,
+        type: String,
+        description: 'Search query for symbol name',
+    })
+    @ApiOkResponse({
+        description: 'Symbols retrieved successfully',
+    })
+    @ApiResponse({
+        status: 429,
+        description: 'Too many requests - Rate limit exceeded',
+    })
+    async searchSymbols(@Query('q') query?: string) {
+        const symbols = await this.supabaseService.searchSymbols(query);
+
+        return {
+            success: true,
+            data: symbols,
+            count: symbols.length,
             timestamp: new Date().toISOString(),
         };
     }

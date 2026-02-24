@@ -344,6 +344,12 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         >
                             Trade
                         </Link>
+                        <Link
+                            href="/automate"
+                            className={`nav-link ${pathname === '/automate' ? 'active' : ''}`}
+                        >
+                            Automate
+                        </Link>
                     </nav>
                 </div>
                 <div className="header-right">

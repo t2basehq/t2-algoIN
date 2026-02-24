@@ -1100,19 +1100,19 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                                 let tp1SellQuantity: number;
                                 if (orderData.exchange_segment === 'NSE_FNO') {
                                     const originalQty = orderDetails.quantity;
-                                    if (originalQty === 65) {
-                                        tp1SellQuantity = 65;
+                                    if (originalQty === 75) {
+                                        tp1SellQuantity = 75;
                                     } else {
                                         const halfQty = Math.floor(
                                             originalQty / 2,
                                         );
                                         tp1SellQuantity =
-                                            Math.floor(halfQty / 65) * 65;
+                                            Math.floor(halfQty / 75) * 75;
                                         if (
                                             tp1SellQuantity === 0 &&
-                                            originalQty >= 65
+                                            originalQty >= 75
                                         ) {
-                                            tp1SellQuantity = 65;
+                                            tp1SellQuantity = 75;
                                         }
                                     }
                                 } else {
