@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import toast from 'react-hot-toast';
 import { useAuth } from './AuthContext';
 
 interface KillSwitchContextType {
@@ -117,18 +118,10 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
             setIsKilled(false);
             setShowRestartConfirm(false);
 
-            // Dispatch custom event to notify NotificationBar with notification data and delay
             if (result.notification) {
-                console.log('[KillSwitch] Dispatching system-restarted event with notification:', result.notification.id, 'delay:', result.delay);
-                // Use requestAnimationFrame to ensure DOM is ready and event listener is set up
-                requestAnimationFrame(() => {
-                    window.dispatchEvent(new CustomEvent('system-restarted', {
-                        detail: { 
-                            timestamp: new Date().toISOString(),
-                            notification: result.notification,
-                            delay: result.delay || 10000 // Use delay from API or default to 10 seconds
-                        }
-                    }));
+                console.log('[KillSwitch] Toasting system restart notification:', result.notification.message);
+                toast.success(result.notification.message || 'System restarted successfully', {
+                    duration: result.delay || 10000 
                 });
             } else {
                 console.log('[KillSwitch] System restarted but no notification received');

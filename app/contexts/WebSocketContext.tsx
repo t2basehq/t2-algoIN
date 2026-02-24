@@ -10,6 +10,7 @@ import React, {
     ReactNode,
 } from 'react';
 import { io, Socket } from 'socket.io-client';
+import toast from 'react-hot-toast';
 import { useKillSwitch } from './KillSwitchContext';
 import { useAuth } from './AuthContext';
 
@@ -111,7 +112,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         });
 
         socket.on('connect_error', (error: any) => {
-            console.error('[WebSocketContext] Connection error:', error);
+            console.warn('[WebSocketContext] Connection error:', error);
             const errorMessage =
                 error?.message ||
                 (typeof error === 'string' ? error : String(error)) ||
@@ -124,7 +125,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         });
 
         socket.on('error', (error: any) => {
-            console.error('[WebSocketContext] Socket error:', error);
+            console.warn('[WebSocketContext] Socket error:', error);
             let errorMessage = 'Connection error occurred';
             if (error) {
                 if (typeof error === 'string') {
@@ -142,6 +143,20 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         socket.on('connection-status', (status: any) => {
             setConnectionStatus(status);
             setIsConnected(status.connected || false);
+        });
+
+        socket.on('tp1-hit', (data: any) => {
+            toast.success(data.message, {
+                duration: 15000,
+                id: `tp1-${data.orderId}`,
+            });
+        });
+
+        socket.on('tp2-hit', (data: any) => {
+            toast.success(data.message, {
+                duration: 15000,
+                id: `tp2-${data.orderId}`,
+            });
         });
 
         socketRef.current = socket;
