@@ -10,6 +10,11 @@ import { LifecycleEmitterService } from './websocket/lifecycle-emitter.service.j
 export class AutomationService implements OnModuleInit {
     private readonly logger = new Logger(AutomationService.name);
     private activeEngines: Map<string, BofEngine[]> = new Map();
+    // Global tracking for engine types (e.g., 'BOF', 'EMA')
+    private globalEngineState: Map<string, boolean> = new Map([
+        ['BOF', false],
+        ['EMA', false]
+    ]);
 
     constructor(
         private readonly supabaseService: SupabaseService,
@@ -19,15 +24,50 @@ export class AutomationService implements OnModuleInit {
     ) {}
 
     async onModuleInit() {
-        this.logger.log('Starting Automation Foundation Phase 1...');
-        
-        // Wait briefly for db initialization (Supabase service initialization might be async)
-        setTimeout(() => {
-            this.initializeAutomation().catch(err => {
-                this.logger.error('Failed to initialize automation:', err);
-            });
-        }, 1000);
+        this.logger.log('AutomationModule Initialized. Waiting for manual engine START requests.');
+        // Removed blind booting of initializeAutomation()
     }
+
+    // --- Master Global Control API ---
+
+    public isEngineActive(engineType: string): boolean {
+        return !!this.globalEngineState.get(engineType.toUpperCase());
+    }
+
+    public async startEngine(engineType: string) {
+        const type = engineType.toUpperCase();
+        if (this.globalEngineState.get(type)) {
+            this.logger.warn(`Engine ${type} is already running.`);
+            return;
+        }
+
+        this.globalEngineState.set(type, true);
+        this.logger.log(`Global Engine State: ${type} is now ON. Booting instances...`);
+
+        if (type === 'BOF') {
+            await this.initializeAutomation();
+        }
+        // Support for EMA or others can be added here
+    }
+
+    public async stopEngine(engineType: string) {
+        const type = engineType.toUpperCase();
+        if (!this.globalEngineState.get(type)) {
+            this.logger.warn(`Engine ${type} is already stopped.`);
+            return;
+        }
+
+        this.globalEngineState.set(type, false);
+        this.logger.log(`Global Engine State: ${type} is now OFF. Destroying instances...`);
+
+        if (type === 'BOF') {
+            // Destroy all active BOF engine maps so Garbage Collector can clean them up instantly
+            this.activeEngines.clear();
+            this.logger.log('All BOF Engine instances destroyed from memory.');
+        }
+    }
+
+    // --- Internal Logistics ---
 
     private async initializeAutomation() {
         try {
@@ -108,6 +148,8 @@ export class AutomationService implements OnModuleInit {
 
     @OnEvent('price.tick')
     handlePriceTick(tick: { symbolId: string, price: number, timestamp: number }) {
+        if (!this.globalEngineState.get('BOF')) return; // Drop tick if global engine is OFF
+
         const symbolEngines = this.activeEngines.get(tick.symbolId) || [];
         
         if (symbolEngines.length === 0) {
@@ -122,6 +164,11 @@ export class AutomationService implements OnModuleInit {
 
     @OnEvent('zone.created')
     async handleZoneCreated(payload: { symbolId: string, zone: any, strategyId: string }) {
+        if (!this.globalEngineState.get('BOF')) {
+            this.logger.debug(`Ignored hot-load event for zone creation on ${payload.symbolId}: BOF Engine is globally OFF.`);
+            return;
+        }
+
         const { symbolId, zone, strategyId } = payload;
         if (!strategyId) return;
         this.logger.log(`Received hot-load event for new strategy ${strategyId} on symbol ${symbolId}`);
@@ -169,6 +216,7 @@ export class AutomationService implements OnModuleInit {
 
     @OnEvent('zone.deleted')
     async handleZoneDeleted(payload: { symbolId: string }) {
+        if (!this.globalEngineState.get('BOF')) return;
         if (!payload.symbolId) return;
         this.logger.log(`Received zone.deleted event for symbol ${payload.symbolId}. Reloading engines to clear stale states.`);
         await this.reloadEnginesForSymbol(payload.symbolId);
@@ -178,6 +226,10 @@ export class AutomationService implements OnModuleInit {
     async handleMockReset(payload: { symbolId: string, strategyId?: string }) {
         if (!payload.symbolId) return;
         this.logger.log(`Received mock.reset event for symbol ${payload.symbolId}. Purging strategy state...`);
+        
+        if (!this.globalEngineState.get('BOF')) {
+            this.logger.debug('Skipping runtime engine reload for mock reset since global BOF engine is OFF.');
+        }
         
         try {
             const client = this.supabaseService.getClient();
@@ -205,7 +257,9 @@ export class AutomationService implements OnModuleInit {
             }
 
             // Flush memory engines and instantly hot load the ZONE_FORMED strategies securely
-            await this.reloadEnginesForSymbol(payload.symbolId);
+            if (this.globalEngineState.get('BOF')) {
+                await this.reloadEnginesForSymbol(payload.symbolId);
+            }
             this.logger.log(`Mock reset complete for symbol ${payload.symbolId}`);
         } catch (e) {
             this.logger.error(`Failed to handle mock.reset for symbol ${payload.symbolId}:`, e);

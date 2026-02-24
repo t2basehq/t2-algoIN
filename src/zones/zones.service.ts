@@ -37,18 +37,30 @@ export class ZonesService {
 
             this.logger.log(`Successfully inserted ${data.length} zones. Spawning Strategy Instances.`);
 
+            // Cache symbol buffer percentages during this bulk operation to prevent duplicate queries
+            const symbolBuffers = new Map<string, number>();
+
             // V2 Strategy Hook
             for (const zone of data) {
                 try {
-                    // Fetch Symbol configurable BO buffer
-                    const { data: sym } = await client
-                        .from('symbols')
-                        .select('bo_buffer_percent')
-                        .eq('symbol_id', zone.symbol_id)
-                        .single();
+                    let breakoutPercent = 0.001; // Default
+                    
+                    if (symbolBuffers.has(zone.symbol_id)) {
+                        breakoutPercent = symbolBuffers.get(zone.symbol_id)!;
+                    } else {
+                        // Fetch Symbol configurable BO buffer
+                        const { data: sym } = await client
+                            .from('symbols')
+                            .select('bo_buffer_percent')
+                            .eq('symbol_id', zone.symbol_id)
+                            .single();
 
-                    const storedBuffer = Number(sym?.bo_buffer_percent);
-                    const breakoutPercent = (!isNaN(storedBuffer) && storedBuffer > 0) ? storedBuffer : 0.001;
+                        const storedBuffer = Number(sym?.bo_buffer_percent);
+                        if (!isNaN(storedBuffer) && storedBuffer > 0) {
+                            breakoutPercent = storedBuffer;
+                        }
+                        symbolBuffers.set(zone.symbol_id, breakoutPercent);
+                    }
                     
                     // As requested by user:
                     // if is_v_high -> SHORT | HIGH
@@ -132,7 +144,6 @@ export class ZonesService {
             const client = this.supabaseService.getClient();
             // Decode URI component to handle names with spaces (e.g. 'NIFTY%2050' → 'NIFTY 50')
             const decodedSymbolId = decodeURIComponent(symbolId);
-            this.logger.debug(`Fetching zones for symbol: '${decodedSymbolId}'`);
 
             const { data, error } = await client
                 .from('v_zones')

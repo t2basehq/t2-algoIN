@@ -586,16 +586,20 @@
     background: #21262d;
     border-radius: 3px;
     overflow: visible;
+    container-type: inline-size;
 }
 
 .auto-zone-indicator {
     position: absolute;
     top: 50%;
+    left: 0;
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    transform: translate(-50%, -50%);
+    transform: translate(calc(var(--pos, 50) * 1cqw - 50%), -50%);
     border: 2px solid #0d1117;
+    will-change: transform;
+    transition: transform 0.1s linear;
 }
 
 /* Green fill left of indicator */
@@ -605,9 +609,13 @@
     left: 0;
     top: 0;
     height: 100%;
-    width: 60%;
+    width: 100%;
+    transform-origin: left;
+    transform: scaleX(calc(var(--pos, 50) / 100));
     background: linear-gradient(to right, #1a4a35, #3fb950);
     border-radius: 3px;
+    will-change: transform;
+    transition: transform 0.1s linear;
 }
 
 .zone-indicator-active {

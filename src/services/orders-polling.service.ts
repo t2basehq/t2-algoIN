@@ -72,6 +72,9 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
 
     // Track active user IDs to poll for
     private activeUserIds = new Set<string>();
+    
+    // Disconnect timers for user debouncing
+    private disconnectTimers = new Map<string, NodeJS.Timeout>();
 
     // Credential cache: userId -> CachedCredentials
     // Cache TTL: 1 hour (credentials rarely change)
@@ -124,8 +127,16 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
             return;
         }
 
+        // Cancel any pending disconnect timer for this user if they instantly reconnected
+        const pendingTimer = this.disconnectTimers.get(userId);
+        if (pendingTimer) {
+            clearTimeout(pendingTimer);
+            this.disconnectTimers.delete(userId);
+            this.logger.debug(`Cancelled pending disconnect for user: ${userId} (Quick reconnect)`);
+        }
+
         this.activeUserIds.add(userId);
-        this.logger.log(`Started polling for user: ${userId}`);
+        this.logger.debug(`Started polling for user: ${userId}`);
 
         if (!this.isPolling) {
             this.startPolling();
@@ -136,21 +147,30 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
      * Stop polling for a specific user
      */
     stopPollingForUser(userId: string): void {
-        this.activeUserIds.delete(userId);
-        this.logger.log(`Stopped polling for user: ${userId}`);
+        this.logger.debug(`Initiated stop polling sequence for user: ${userId}`);
 
-        // Clear credential cache for this user when stopping polling
-        this.invalidateCredentialsCache(userId);
+        // Set a 5-second debounce timer before actually stopping and clearing cache
+        const timer = setTimeout(() => {
+            this.activeUserIds.delete(userId);
+            this.logger.debug(`Stopped polling for user: ${userId}`);
 
-        // If no active users, stop polling loop but keep service available
-        // The service will still send heartbeats to indicate it's idle (not down)
-        if (this.activeUserIds.size === 0) {
-            this.stopPolling();
-            // Send one final heartbeat to indicate service is idle (not down)
-            if (this.healthService) {
-                this.healthService.updateWorkerHeartbeat('ordersPolling', null);
+            // Clear credential cache for this user when stopping polling
+            this.invalidateCredentialsCache(userId);
+
+            // If no active users, stop polling loop but keep service available
+            // The service will still send heartbeats to indicate it's idle (not down)
+            if (this.activeUserIds.size === 0) {
+                this.stopPolling();
+                // Send one final heartbeat to indicate service is idle (not down)
+                if (this.healthService) {
+                    this.healthService.updateWorkerHeartbeat('ordersPolling', null);
+                }
             }
-        }
+            
+            this.disconnectTimers.delete(userId);
+        }, 5000); // 5 seconds debounce
+        
+        this.disconnectTimers.set(userId, timer);
     }
 
     /**
@@ -272,7 +292,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         }
 
         this.isPolling = true;
-        this.logger.log('Starting orders polling loop...');
+        this.logger.debug('Starting orders polling loop...');
 
         // Start polling immediately, then continue at interval
         this.pollOrders();
@@ -286,12 +306,8 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
      * Stop the polling loop
      */
     private stopPolling(): void {
-        if (this.pollingTimer) {
-            clearInterval(this.pollingTimer);
-            this.pollingTimer = null;
-        }
         this.isPolling = false;
-        this.logger.log('Stopped orders polling loop');
+        this.logger.debug('Orders polling loop is now idle');
     }
 
     /**

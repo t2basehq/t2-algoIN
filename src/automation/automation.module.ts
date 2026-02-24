@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AutomationService } from './automation.service.js';
+import { AutomationController } from './automation.controller.js';
 import { PriceFeedService, PRICE_PROVIDER } from '../price/price-feed.service.js';
 import { MockPriceProvider } from '../price/mock-price.provider.js';
 import { DhanPriceProvider } from '../price/dhan-price.provider.js';
@@ -9,6 +10,7 @@ import { AutomationWebsocketModule } from './websocket/automation-websocket.modu
 
 @Module({
     imports: [DatabaseModule, ZonesModule, AutomationWebsocketModule],
+    controllers: [AutomationController],
     providers: [
         MockPriceProvider,
         DhanPriceProvider,

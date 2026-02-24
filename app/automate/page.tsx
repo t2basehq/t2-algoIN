@@ -12,7 +12,10 @@ import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
 import { ZoneData } from './[id]/ClientPage'; // Import interface
+import useSWR from 'swr';
 import './automate.css';
+
+const fetcher = (url: string) => fetch(url).then(r => r.json());
 
 // ─── Static mock data ────────────────────────────────────────────────────────
 
@@ -90,15 +93,22 @@ function InstrumentCard({
     inst,
     marketData,
     isLive,
-    zones = [],
+    isEngineActive,
     onRemove,
 }: {
     inst: ActiveInstrument;
     marketData?: MarketData | null;
     isLive?: boolean;
-    zones?: ZoneData[];
+    isEngineActive?: boolean;
     onRemove?: (id: string) => void;
 }) {
+    const symbolId = inst.name || inst.id.toUpperCase();
+    const { data: activeZonesData } = useSWR(`/api/v1/zones/${encodeURIComponent(symbolId)}`, fetcher, {
+        refreshInterval: isEngineActive ? 10000 : 0,
+        revalidateOnFocus: true,
+    });
+    const zones: ZoneData[] = activeZonesData?.data || [];
+
     const abbrColors: Record<string, string> = {
         NIF: '#D4A017',
         BNF: '#D4A017',
@@ -253,10 +263,10 @@ function InstrumentCard({
                     <span className="auto-zone-label zone-vh">VH ZONE <span className="zone-pct">{vhZoneStr}</span></span>
                     <span className="auto-zone-label zone-vl"><span className="zone-pct">{vlZoneStr}</span> VL Zone</span>
                 </div>
-                <div className="auto-zone-track">
+                <div className="auto-zone-track" style={{ "--pos": nearestVHigh || nearestVLow ? position : 50 } as React.CSSProperties}>
                     <div
                         className={`auto-zone-indicator zone-indicator-${inst.statusType}`}
-                        style={{ left: nearestVHigh || nearestVLow ? `${position}%` : '50%', opacity: nearestVHigh || nearestVLow ? 1 : 0 }}
+                        style={{ opacity: nearestVHigh || nearestVLow ? 1 : 0 }}
                     />
                 </div>
                 <div className="auto-zone-price-labels" style={{ opacity: nearestVHigh || nearestVLow ? 1 : 0.4 }}>
@@ -285,6 +295,42 @@ export default function AutomatePage() {
     const [showDropdown, setShowDropdown] = useState(false);
     const [activeInstruments, setActiveInstruments] = useState<ActiveInstrument[]>([]);
     const [isMounted, setIsMounted] = useState(false);
+    const [isTogglingEngine, setIsTogglingEngine] = useState(false);
+
+    // Fetch Global Engine Status
+    const { data: engineStatusData, mutate: mutateEngineStatus } = useSWR(
+        `/api/v1/automation/engine/${activeEngine.toLowerCase()}/status`,
+        fetcher,
+        { refreshInterval: 5000, revalidateOnFocus: true }
+    );
+    const isCurrentEngineActive = engineStatusData?.data?.isActive ?? false;
+
+    const handleToggleEngine = async () => {
+        setIsTogglingEngine(true);
+        const targetState = !isCurrentEngineActive;
+        
+        // Optimistically update the UI instantly
+        mutateEngineStatus(
+            { ...engineStatusData, data: { ...engineStatusData?.data, isActive: targetState } },
+            false
+        );
+
+        try {
+            const action = isCurrentEngineActive ? 'stop' : 'start';
+            const res = await fetch(`/api/v1/automation/engine/${activeEngine.toLowerCase()}/${action}`, { method: 'POST' });
+            if (res.ok) {
+                // Background re-verify
+                mutateEngineStatus();
+            } else {
+                // Revert on failure
+                mutateEngineStatus();
+            }
+        } catch (e) {
+            mutateEngineStatus();
+        } finally {
+            setIsTogglingEngine(false);
+        }
+    };
 
     // Load active instruments from localStorage on mount
     useEffect(() => {
@@ -339,43 +385,7 @@ export default function AutomatePage() {
         }
     }, [isMarketDataConnected, instrumentsForMarketData.length, subscribeMarketData]);
 
-    // Fetch active zones for all configured instruments
-    const [allZones, setAllZones] = useState<Record<string, ZoneData[]>>({});
-    
-    useEffect(() => {
-        const fetchAllZones = async () => {
-            const newZones: Record<string, ZoneData[]> = {};
-            await Promise.all(
-                activeInstruments.map(async (inst) => {
-                    try {
-                        const symbolId = inst.name || inst.id.toUpperCase();
-                        const res = await fetch(`/api/v1/zones/${encodeURIComponent(symbolId)}`, {
-                            cache: 'no-store',
-                            headers: {
-                                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                                'Pragma': 'no-cache',
-                                'Expires': '0'
-                            }
-                        });
-                        if (res.ok) {
-                            const data = await res.json();
-                            newZones[inst.id] = data.data || [];
-                        }
-                    } catch (error) {
-                        console.error(`Failed to fetch zones for ${inst.name}:`, error);
-                    }
-                })
-            );
-            setAllZones(newZones);
-        };
-
-        if (activeInstruments.length > 0) {
-            fetchAllZones();
-            // Optional: poll every 10 seconds to keep live dashboard synced with manual zone changes
-            const interval = setInterval(fetchAllZones, 10000);
-            return () => clearInterval(interval);
-        }
-    }, [activeInstruments]);
+    // Removed old manual zone fetching; InstrumentCard now uses SWR to fetch and cache autonomously.
 
     // Debounce search effect
     useEffect(() => {
@@ -550,12 +560,36 @@ export default function AutomatePage() {
                         {/* Title Row */}
                         <div className="auto-title-row">
                             <div>
-                                <div className="auto-title-group">
+                                <div className="auto-title-group" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                                     <h1 className="auto-title">{activeEngine} Engine</h1>
-                                    <span className="auto-active-badge">
-                                        <span className="auto-active-dot" />
-                                        Active
-                                    </span>
+                                    <button 
+                                        className="auto-master-switch"
+                                        onClick={handleToggleEngine}
+                                        disabled={isTogglingEngine}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                            padding: '8px 16px',
+                                            borderRadius: '24px',
+                                            border: 'none',
+                                            background: isCurrentEngineActive ? 'rgba(63, 185, 80, 0.15)' : 'rgba(248, 81, 73, 0.15)',
+                                            color: isCurrentEngineActive ? '#3fb950' : '#f85149',
+                                            cursor: isTogglingEngine ? 'wait' : 'pointer',
+                                            fontWeight: 600,
+                                            fontSize: '13px',
+                                            transition: 'all 0.2s',
+                                            opacity: isTogglingEngine ? 0.7 : 1
+                                        }}
+                                    >
+                                        <div style={{
+                                            width: 8, height: 8, borderRadius: '50%',
+                                            background: isCurrentEngineActive ? '#3fb950' : '#f85149',
+                                            boxShadow: isCurrentEngineActive ? '0 0 8px #3fb950' : 'none',
+                                            animation: isCurrentEngineActive ? 'pulse 2s infinite' : 'none'
+                                        }} />
+                                        {isTogglingEngine ? 'Processing...' : (isCurrentEngineActive ? 'Running (Click to Stop)' : 'Stopped (Click to Start)')}
+                                    </button>
                                 </div>
                                 <p className="auto-subtitle">
                                     {activeEngine === 'BOF'
@@ -674,7 +708,7 @@ export default function AutomatePage() {
                                             inst={inst}
                                             marketData={marketData ?? undefined}
                                             isLive={!!instrumentKey}
-                                            zones={allZones[inst.id] || []}
+                                            isEngineActive={isCurrentEngineActive}
                                             onRemove={handleRemoveInstrument}
                                         />
                                     );

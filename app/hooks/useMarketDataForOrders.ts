@@ -81,6 +81,8 @@ export function useMarketDataForOrders(
 
     const listenersSetupRef = useRef(false);
     const subscribedInstrumentsRef = useRef<Set<string>>(new Set());
+    const pendingUpdatesRef = useRef<Map<string, MarketData>>(new Map());
+    const throttleTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
     /**
      * Get unique instruments (deduplicate by exchangeSegment:securityId)
@@ -118,29 +120,39 @@ export function useMarketDataForOrders(
         if (!listenersSetupRef.current && socket) {
             console.log('[useMarketDataForOrders] Setting up WebSocket listeners');
 
-            // Handle market data updates
+            // Handle market data updates with throttling to prevent excessive React re-renders
             const updateMarketData = (payload: MarketData) => {
                 if (!payload?.instrument || !payload?.data) {
                     return;
                 }
 
                 const key = `${payload.instrument.exchangeSegment}:${payload.instrument.securityId}`;
+                pendingUpdatesRef.current.set(key, payload);
 
-                setMarketDataMap((prev) => {
-                    const newMap = new Map(prev);
-                    // Only update if data actually changed
-                    const existing = newMap.get(key);
-                    if (
-                        existing?.data?.lastTradedPrice ===
-                            payload.data?.lastTradedPrice &&
-                        existing?.data?.lastTradeTime ===
-                            payload.data?.lastTradeTime
-                    ) {
-                        return prev; // No change, return previous map
-                    }
-                    newMap.set(key, payload);
-                    return newMap;
-                });
+                if (!throttleTimeoutRef.current) {
+                    throttleTimeoutRef.current = setTimeout(() => {
+                        setMarketDataMap((prev) => {
+                            const newMap = new Map(prev);
+                            let changed = false;
+
+                            pendingUpdatesRef.current.forEach((data, k) => {
+                                const existing = newMap.get(k);
+                                if (
+                                    existing?.data?.lastTradedPrice !== data.data?.lastTradedPrice ||
+                                    existing?.data?.lastTradeTime !== data.data?.lastTradeTime
+                                ) {
+                                    newMap.set(k, data);
+                                    changed = true;
+                                }
+                            });
+
+                            pendingUpdatesRef.current.clear();
+                            throttleTimeoutRef.current = null;
+
+                            return changed ? newMap : prev;
+                        });
+                    }, 250); // 250ms throttle
+                }
             };
 
             socket.on('quote-data', updateMarketData);
