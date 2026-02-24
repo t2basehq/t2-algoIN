@@ -541,62 +541,43 @@ export default function AutomatePage() {
 
                     {/* ── Main Content ── */}
                     <main className="auto-main">
-                        {/* Engine Tabs */}
-                        <div className="auto-engine-tabs">
-                            <button
-                                className={`auto-engine-tab ${activeEngine === 'BOF' ? 'tab-active' : ''}`}
-                                onClick={() => setActiveEngine('BOF')}
-                            >
-                                BOF Engine
-                            </button>
-                            <button
-                                className={`auto-engine-tab ${activeEngine === 'EMA' ? 'tab-active' : ''}`}
-                                onClick={() => setActiveEngine('EMA')}
-                            >
-                                EMA Engine
-                            </button>
-                        </div>
-
-                        {/* Title Row */}
-                        <div className="auto-title-row">
-                            <div>
-                                <div className="auto-title-group" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                    <h1 className="auto-title">{activeEngine} Engine</h1>
-                                    <button 
-                                        className="auto-master-switch"
-                                        onClick={handleToggleEngine}
-                                        disabled={isTogglingEngine}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '8px',
-                                            padding: '8px 16px',
-                                            borderRadius: '24px',
-                                            border: 'none',
-                                            background: isCurrentEngineActive ? 'rgba(63, 185, 80, 0.15)' : 'rgba(248, 81, 73, 0.15)',
-                                            color: isCurrentEngineActive ? '#3fb950' : '#f85149',
-                                            cursor: isTogglingEngine ? 'wait' : 'pointer',
-                                            fontWeight: 600,
-                                            fontSize: '13px',
-                                            transition: 'all 0.2s',
-                                            opacity: isTogglingEngine ? 0.7 : 1
-                                        }}
-                                    >
-                                        <div style={{
-                                            width: 8, height: 8, borderRadius: '50%',
-                                            background: isCurrentEngineActive ? '#3fb950' : '#f85149',
-                                            boxShadow: isCurrentEngineActive ? '0 0 8px #3fb950' : 'none',
-                                            animation: isCurrentEngineActive ? 'pulse 2s infinite' : 'none'
-                                        }} />
-                                        {isTogglingEngine ? 'Processing...' : (isCurrentEngineActive ? 'Running (Click to Stop)' : 'Stopped (Click to Start)')}
-                                    </button>
-                                </div>
+                        {/* ── Header Row (Title + Tabs) ── */}
+                        <div className="auto-header-row">
+                            <div className="auto-header-titles">
+                                <h1 className="auto-title">{activeEngine} Engine</h1>
                                 <p className="auto-subtitle">
                                     {activeEngine === 'BOF'
                                         ? 'Automated Breakout & Fading Strategy Selector'
                                         : 'Exponential Moving Average Strategy Engine'}
                                 </p>
                             </div>
+
+                            <div className="auto-engine-tabs">
+                                <button
+                                    className={`auto-engine-tab ${activeEngine === 'BOF' ? 'tab-active' : ''}`}
+                                    onClick={() => setActiveEngine('BOF')}
+                                >
+                                    BOF Engine
+                                </button>
+                                <button
+                                    className={`auto-engine-tab ${activeEngine === 'EMA' ? 'tab-active' : ''}`}
+                                    onClick={() => setActiveEngine('EMA')}
+                                >
+                                    EMA Engine
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* ── Controls Bar (Switch + Search) ── */}
+                        <div className="auto-controls-bar">
+                            <button 
+                                className={`auto-master-switch ${isCurrentEngineActive ? 'switch-running' : 'switch-stopped'} ${isTogglingEngine ? 'switch-processing' : ''}`}
+                                onClick={handleToggleEngine}
+                                disabled={isTogglingEngine}
+                            >
+                                <div className={`switch-dot ${isCurrentEngineActive ? 'running' : 'stopped'}`} />
+                                {isTogglingEngine ? 'Processing...' : (isCurrentEngineActive ? 'Running (Click to Stop)' : 'Stopped (Click to Start)')}
+                            </button>
 
                             {/* Search */}
                             <div className="auto-search-wrap" style={{ position: 'relative' }}>
