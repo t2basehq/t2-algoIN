@@ -1,13 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
+import useSWR from 'swr';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { Socket, io } from 'socket.io-client';
 
 const API_BASE = '/api';
-const UPDATE_INTERVAL = 30000; // Update orders every 30 seconds (fallback polling)
 
 interface Order {
     orderId: string;
@@ -48,137 +48,66 @@ interface OrdersData {
 export function useOrdersData() {
     const { isKilled } = useKillSwitch();
     const { user, session } = useAuth();
-    const [ordersData, setOrdersData] = useState<OrdersData | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [isMounted, setIsMounted] = useState(false);
     const socketRef = useRef<Socket | null>(null);
-    const listenersSetupRef = useRef(false);
 
-    // Set mounted flag only on client side to avoid hydration issues
-    useEffect(() => {
-        setIsMounted(true);
-    }, []);
+    // SWR native fetcher function
+    const fetcher = async (url: string) => {
+        const response = await fetch(url, {
+            headers: {
+                'Authorization': `Bearer ${session?.access_token}`,
+                'Content-Type': 'application/json',
+            },
+        });
 
-    const fetchOrders = useCallback(
-        async (showLoading = true) => {
-            // Early return if not in browser or not mounted
-            if (typeof window === 'undefined' || !isMounted) {
-                return null;
-            }
-
-            // Don't fetch if killswitch is active
-            if (isKilled) {
-                return null;
-            }
-
+        if (!response.ok) {
+            const errorText = await response.text();
+            let errorMessage = `HTTP ${response.status}`;
+            
             try {
-                if (showLoading) {
-                    setIsLoading(true);
-                }
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
-
-                // Use the orders API endpoint
-                const url = `${API_BASE}/v1/orders`;
-
-                try {
-                    const fetchOptions: RequestInit = {
-                        signal: controller.signal,
-                        headers: {
-                            'Cache-Control': 'no-cache',
-                            'Content-Type': 'application/json',
-                        },
-                        method: 'GET',
-                    };
-
-                    const response = await fetch(url, fetchOptions);
-                    clearTimeout(timeoutId);
-
-                    if (!response.ok) {
-                        const errorText = await response.text();
-                        let errorMessage = `HTTP ${response.status}`;
-                        let errorData: any = null;
-                        try {
-                            errorData = JSON.parse(errorText);
-                            errorMessage =
-                                errorData.error?.message ||
-                                errorData.message ||
-                                errorData.error ||
-                                errorMessage;
-                            
-                            // Check if error response contains a notification
-                            extractAndDispatchNotification(errorData, 'orders-api');
-                        } catch {
-                            errorMessage = errorText || errorMessage;
-                        }
-                        throw new Error(errorMessage);
-                    }
-
-                    // Backend returns: { success: true, data: OrdersData, timestamp: string, notification?: any }
-                    const responseData = (await response.json()) as {
-                        success: boolean;
-                        data: OrdersData;
-                        timestamp: string;
-                        notification?: any;
-                    };
-
-                    // Check for notification in successful response
-                    extractAndDispatchNotification(responseData, 'orders-api');
-
-                    if (!responseData.success || !responseData.data) {
-                        throw new Error(
-                            'Invalid response format: orders data missing',
-                        );
-                    }
-
-                    // Filter to only BUY orders (backend already filters, but double-check on frontend)
-                    const buyOrders = responseData.data.orders.filter(
-                        (order) => order.transactionType === 'BUY',
-                    );
-
-                    setOrdersData({
-                        ...responseData.data,
-                        orders: buyOrders,
-                        totalOrders: buyOrders.length,
-                    });
-                    setError(null);
-                    setIsLoading(false);
-                    return responseData.data;
-                } catch (fetchError: any) {
-                    clearTimeout(timeoutId);
-                    throw fetchError;
-                }
-            } catch (error: any) {
-                if (error.name !== 'AbortError') {
-                    let errorMessage = error.message || 'Failed to fetch orders';
-                    
-                    // Provide more helpful error messages
-                    if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
-                        errorMessage = 'Cannot connect to backend API. Please ensure the server is running on http://localhost:3000';
-                    } else if (error.message?.includes('HTTP 404')) {
-                        errorMessage = 'API endpoint not found. Please check if the backend server is running.';
-                    } else if (error.message?.includes('HTTP 500')) {
-                        errorMessage = 'Server error. Please check the backend logs.';
-                    }
-                    
-                    console.error('[useOrdersData] fetchOrders error:', errorMessage, error);
-                    setError(errorMessage);
-                    setIsLoading(false);
-                }
-                return null;
+                const errorData = JSON.parse(errorText);
+                errorMessage = errorData.error?.message || errorData.message || errorData.error || errorMessage;
+                extractAndDispatchNotification(errorData, 'orders-api');
+            } catch {
+                errorMessage = errorText || errorMessage;
             }
-        },
-        [isMounted, isKilled],
+            throw new Error(errorMessage);
+        }
+
+        const responseData = await response.json();
+        extractAndDispatchNotification(responseData, 'orders-api');
+
+        if (!responseData.success || !responseData.data) {
+            throw new Error('Invalid response format: orders data missing');
+        }
+
+        // Filter to only BUY orders (backend already filters, but double-check on frontend)
+        const buyOrders = responseData.data.orders.filter(
+            (order: Order) => order.transactionType === 'BUY'
+        );
+
+        return {
+            ...responseData.data,
+            orders: buyOrders,
+            totalOrders: buyOrders.length,
+        } as OrdersData;
+    };
+
+    // The SWR hook manages all the polling, deduplication, and initial mount fetching
+    const { data: ordersData, error, isLoading, mutate } = useSWR<OrdersData>(
+        session?.access_token && !isKilled ? `${API_BASE}/v1/orders` : null,
+        fetcher,
+        {
+            refreshInterval: 30000,          // Poll every 30 seconds as fallback
+            revalidateOnFocus: true,         // Revalidate when user tabs back
+            dedupingInterval: 5000,          // Dedupe duplicate hits within 5 seconds
+            errorRetryCount: 3,              // Retry 3 times dynamically
+        }
     );
 
-    /**
-     * Get WebSocket URL
-     */
+    // Get WebSocket URL
     const getSocketUrl = useCallback(() => {
         if (typeof window !== 'undefined') {
-            const protocol =
-                window.location.protocol === 'https:' ? 'https:' : 'http:';
+            const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
             const host = window.location.hostname;
             const port = process.env.NODE_ENV === 'production' ? '' : ':3000';
             return `${protocol}//${host}${port}`;
@@ -186,211 +115,90 @@ export function useOrdersData() {
         return 'http://localhost:3000';
     }, []);
 
-    /**
-     * Connect to WebSocket for real-time order updates
-     */
-    const connectWebSocket = useCallback(() => {
-        if (!isMounted || typeof window === 'undefined' || isKilled) {
+    // Setup the Realtime WebSocket injection overriding the SWR cache dynamically
+    useEffect(() => {
+        if (typeof window === 'undefined' || isKilled || !user?.id) {
+            if (socketRef.current) {
+                socketRef.current.disconnect();
+                socketRef.current = null;
+            }
             return;
         }
 
-        if (!user?.id) {
-            return; // Wait for user to be available
-        }
-
-        // If already connected and listeners are set up, don't reconnect
-        if (socketRef.current?.connected && listenersSetupRef.current) {
+        // Only establish a connection if one heavily doesn't exist
+        if (socketRef.current?.connected) {
             return;
         }
 
-        // If socket exists but not connected, clean it up first
         if (socketRef.current && !socketRef.current.connected) {
             socketRef.current.removeAllListeners();
             socketRef.current = null;
-            listenersSetupRef.current = false;
         }
 
         const url = getSocketUrl();
-        const socketUrl = url.includes('3001')
-            ? url.replace(':3001', ':3000')
-            : url;
-        const namespace = '/market';
+        const socketUrl = url.includes('3001') ? url.replace(':3001', ':3000') : url;
 
-        const socket = io(`${socketUrl}${namespace}`, {
+        const socket = io(`${socketUrl}/market`, {
             transports: ['websocket', 'polling'],
             reconnection: true,
             reconnectionDelay: 1000,
             reconnectionDelayMax: 5000,
-            reconnectionAttempts: 5,
         });
 
         socket.on('connect', () => {
             console.log('[useOrdersData] WebSocket connected');
-            listenersSetupRef.current = true;
-
-            // Start order polling for this user
             socket.emit('start-order-polling', { userId: user.id });
         });
 
-        socket.on('disconnect', () => {
-            console.log('[useOrdersData] WebSocket disconnected');
-            listenersSetupRef.current = false;
-        });
+        // Inject New Orders into SWR cache
+        socket.on('new_order', (data: { type: string; orderId: string; order: Order; timestamp: string }) => {
+            if (data.order.transactionType !== 'BUY') return; // ONLY SHOW BUYS!
 
-        socket.on('error', (error: any) => {
-            console.error('[useOrdersData] WebSocket error:', error);
-        });
-
-        // Listen for new order events
-        socket.on('new_order', (data: {
-            type: string;
-            orderId: string;
-            order: Order;
-            timestamp: string;
-        }) => {
-            console.log('[useOrdersData] New order received:', data);
-            
-            // Update orders data
-            setOrdersData((prev) => {
-                if (!prev) {
-                    return {
-                        totalOrders: 1,
-                        orders: [data.order],
-                    };
-                }
-
-                // Check if order already exists (shouldn't, but just in case)
-                const existingIndex = prev.orders.findIndex(
-                    (o) => o.orderId === data.order.orderId,
-                );
-
+            mutate((prev) => {
+                if (!prev) return { totalOrders: 1, orders: [data.order] };
+                
+                const existingIndex = prev.orders.findIndex((o) => o.orderId === data.order.orderId);
                 if (existingIndex >= 0) {
-                    // Update existing order
                     const updatedOrders = [...prev.orders];
                     updatedOrders[existingIndex] = data.order;
-                    return {
-                        ...prev,
-                        orders: updatedOrders,
-                    };
+                    return { ...prev, orders: updatedOrders };
                 } else {
-                    // Add new order at the beginning
-                    return {
-                        totalOrders: prev.totalOrders + 1,
-                        orders: [data.order, ...prev.orders],
-                    };
+                    return { totalOrders: prev.totalOrders + 1, orders: [data.order, ...prev.orders] };
                 }
-            });
+            }, false); // Pass `false` so it doesn't trigger a background API fetch revalidation immediately
         });
 
-        // Listen for order update events
-        socket.on('order_update', (data: {
-            type: string;
-            orderId: string;
-            order: Order;
-            previous?: Order;
-            timestamp: string;
-        }) => {
-            console.log('[useOrdersData] Order update received:', data);
-            
-            // Update orders data
-            setOrdersData((prev) => {
-                if (!prev) {
-                    return {
-                        totalOrders: 1,
-                        orders: [data.order],
-                    };
-                }
+        // Inject Order Updates into SWR cache
+        socket.on('order_update', (data: { type: string; orderId: string; order: Order; previous?: Order; timestamp: string }) => {
+            if (data.order.transactionType !== 'BUY') return;
 
-                const existingIndex = prev.orders.findIndex(
-                    (o) => o.orderId === data.order.orderId,
-                );
+            mutate((prev) => {
+                if (!prev) return { totalOrders: 1, orders: [data.order] };
 
+                const existingIndex = prev.orders.findIndex((o) => o.orderId === data.order.orderId);
                 if (existingIndex >= 0) {
-                    // Update existing order
                     const updatedOrders = [...prev.orders];
                     updatedOrders[existingIndex] = data.order;
-                    return {
-                        ...prev,
-                        orders: updatedOrders,
-                    };
+                    return { ...prev, orders: updatedOrders };
                 } else {
-                    // Order not found, add it
-                    return {
-                        totalOrders: prev.totalOrders + 1,
-                        orders: [data.order, ...prev.orders],
-                    };
+                    return { totalOrders: prev.totalOrders + 1, orders: [data.order, ...prev.orders] };
                 }
-            });
+            }, false);
         });
 
         socketRef.current = socket;
-    }, [isMounted, isKilled, user?.id, getSocketUrl]);
-
-    /**
-     * Disconnect WebSocket
-     */
-    const disconnectWebSocket = useCallback(() => {
-        if (socketRef.current) {
-            if (user?.id) {
-                socketRef.current.emit('stop-order-polling', { userId: user.id });
-            }
-            socketRef.current.removeAllListeners();
-            socketRef.current.disconnect();
-            socketRef.current = null;
-            listenersSetupRef.current = false;
-        }
-    }, [user?.id]);
-
-    useEffect(() => {
-        // Only run on client side after mount
-        if (!isMounted || typeof window === 'undefined') {
-            return;
-        }
-
-        // If killswitch is active, stop all API calls and WebSocket
-        if (isKilled) {
-            disconnectWebSocket();
-            return;
-        }
-
-        // Initial load from database
-        fetchOrders(true).catch(() => {
-            // Silently handle errors - error state is already set in fetchOrders
-        });
-
-        // Connect to WebSocket for real-time updates
-        connectWebSocket();
-
-        // Set up fallback interval (less frequent since we have WebSocket)
-        const interval = setInterval(() => {
-            if (!isKilled) {
-                fetchOrders(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        }, UPDATE_INTERVAL);
-
-        // Handle visibility change
-        const handleVisibilityChange = () => {
-            if (!document.hidden && !isKilled) {
-                fetchOrders(false).catch(() => {
-                    // Silently handle errors
-                });
-            }
-        };
-
-        document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
-            clearInterval(interval);
-            document.removeEventListener(
-                'visibilitychange',
-                handleVisibilityChange,
-            );
-            disconnectWebSocket();
+            if (socketRef.current) {
+                if (user?.id) {
+                    socketRef.current.emit('stop-order-polling', { userId: user.id });
+                }
+                socketRef.current.removeAllListeners();
+                socketRef.current.disconnect();
+                socketRef.current = null;
+            }
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMounted, isKilled, user?.id]);
+    }, [isKilled, user?.id, mutate, getSocketUrl]);
 
     const formatCurrency = (value: number): string => {
         return new Intl.NumberFormat('en-IN', {
@@ -418,10 +226,9 @@ export function useOrdersData() {
     return {
         ordersData,
         isLoading,
-        error,
-        refetch: () => fetchOrders(true),
+        error: error ? error.message : null,
+        refetch: () => mutate(),    // Force Revalidate
         formatCurrency,
         formatDate,
     };
 }
-

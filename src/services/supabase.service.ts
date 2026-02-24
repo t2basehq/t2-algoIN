@@ -658,10 +658,6 @@ export class SupabaseService implements OnModuleInit {
         }
 
         try {
-            this.logger.debug(
-                `Fetching raw profile for user: ${userId} (type: ${typeof userId}, length: ${userId?.length || 0})`,
-            );
-
             // Ensure userId is a valid string
             if (!userId || typeof userId !== 'string') {
                 this.logger.error(
@@ -704,7 +700,6 @@ export class SupabaseService implements OnModuleInit {
                 return null;
             }
 
-            this.logger.debug(`Profile found for user ${userId}`);
             // Return raw data without decryption
             return data;
         } catch (error) {
@@ -730,10 +725,6 @@ export class SupabaseService implements OnModuleInit {
             // Use service role client if available (bypasses RLS), otherwise use regular client
             // This ensures we can read profiles that were written with service role client
             const clientToUse = this.serviceRoleClient || this.client;
-
-            this.logger.debug(
-                `Fetching profile for user: ${userId} (using ${this.serviceRoleClient ? 'service role' : 'regular'} client)`,
-            );
 
             const { data, error } = await clientToUse
                 .from('profiles')
@@ -763,9 +754,6 @@ export class SupabaseService implements OnModuleInit {
                 try {
                     decryptedAccessToken = await decrypt(
                         data.dhan_access_token,
-                    );
-                    this.logger.debug(
-                        `Successfully decrypted access token for user: ${userId}`,
                     );
                 } catch (decryptError) {
                     this.logger.error(

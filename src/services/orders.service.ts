@@ -15,6 +15,7 @@ import { SwingEventsService } from './swing-events.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
 import { roundToTick, getTickSize } from '../utils/tickSize.js';
+import { dhanFetch } from '../utils/rate-limiter.js';
 
 export interface OrdersSummary {
     totalOrders: number;
@@ -867,7 +868,7 @@ export class OrdersService {
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
             logger.info(`Fetching orders from DhanHQ API: ${apiUrl}`);
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     Accept: 'application/json',
@@ -1325,7 +1326,7 @@ export class OrdersService {
 
             // 5. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -1683,7 +1684,7 @@ export class OrdersService {
             // 11. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -1775,7 +1776,7 @@ export class OrdersService {
 
             // 2. Fetch orders from Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     Accept: 'application/json',
@@ -1923,7 +1924,7 @@ export class OrdersService {
 
             // Log cancellation request in logger instead
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'DELETE',
                 headers: {
                     Accept: 'application/json',
@@ -2178,7 +2179,7 @@ export class OrdersService {
 
             // Log request body (removed)
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',

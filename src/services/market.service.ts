@@ -10,6 +10,7 @@ import {
     SearchInstrumentsRequestDto,
     InstrumentDataDto,
 } from '../common/dto/instrument-search.dto.js';
+import { dhanFetch } from '../utils/rate-limiter.js';
 
 @Injectable()
 export class MarketService {
@@ -208,7 +209,7 @@ export class MarketService {
       const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
       logger.info(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
 
-      const response = await fetch(apiUrl, {
+      const response = await dhanFetch(apiUrl, {
         method: 'GET',
         headers: {
           'Accept': 'application/json',
