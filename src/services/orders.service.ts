@@ -15,6 +15,7 @@ import { SwingEventsService } from './swing-events.service.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config/config.js';
 import { roundToTick, getTickSize } from '../utils/tickSize.js';
+import { dhanFetch } from '../utils/rate-limiter.js';
 
 export interface OrdersSummary {
     totalOrders: number;
@@ -867,7 +868,7 @@ export class OrdersService {
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
             logger.info(`Fetching orders from DhanHQ API: ${apiUrl}`);
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     Accept: 'application/json',
@@ -1325,7 +1326,7 @@ export class OrdersService {
 
             // 5. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -1335,11 +1336,7 @@ export class OrdersService {
                 body: JSON.stringify(requestBody),
             });
 
-            // Log request body to console after API call
-            console.log(
-                `[TP1 SELL Order] Request Body for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
-            );
+            // Log request body to console after API call (removed)
 
             if (!response.ok) {
                 const errorText = await response.text();
@@ -1659,25 +1656,7 @@ export class OrdersService {
                 ),
             );
 
-            console.log(
-                `[TP1 STOP-LOSS Price Calculation] Order ${orderId}:`,
-                JSON.stringify(
-                    {
-                        exchangeSegment,
-                        tickSize,
-                        entryPrice,
-                        buffer,
-                        rawTriggerPrice,
-                        roundedTriggerPrice: triggerPrice,
-                        rawLimitPrice,
-                        roundedLimitPrice: limitPrice,
-                        priceGap,
-                        ltpAtTP1,
-                    },
-                    null,
-                    2,
-                ),
-            );
+            // [TP1 STOP-LOSS Price Calculation] logged via logger.info
 
             // 9. Prepare request body (STOP_LOSS order) with tick-rounded prices
             const requestBody = {
@@ -1700,15 +1679,12 @@ export class OrdersService {
                 JSON.stringify(requestBody, null, 2),
             );
 
-            console.log(
-                `[TP1 STOP-LOSS Order Request] Order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
-            );
+            // [TP1 STOP-LOSS Order Request] logged via logger.info
 
             // 11. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -1800,7 +1776,7 @@ export class OrdersService {
 
             // 2. Fetch orders from Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     Accept: 'application/json',
@@ -1946,12 +1922,9 @@ export class OrdersService {
 
             logger.info(`Cancelling order via Dhan API: ${apiUrl}`);
 
-            // Log cancellation request
-            console.log(
-                `[Cancel Order] Cancelling order ${orderIdToCancel} for user ${userId}`,
-            );
+            // Log cancellation request in logger instead
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'DELETE',
                 headers: {
                     Accept: 'application/json',
@@ -1960,10 +1933,7 @@ export class OrdersService {
                 },
             });
 
-            // Log response
-            console.log(
-                `[Cancel Order] Response for order ${orderIdToCancel}: Status ${response.status}`,
-            );
+            // Log response in logger instead
 
             if (!response.ok) {
                 const errorText = await response.text();
@@ -2207,13 +2177,9 @@ export class OrdersService {
             // 6. Call Dhan API
             const apiUrl = `${config.dhan.baseUrl}/v2/orders`;
 
-            // Log request body to console before API call
-            console.log(
-                `[TP2 MARKET SELL Order] Request Body for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
-            );
+            // Log request body (removed)
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -2223,11 +2189,7 @@ export class OrdersService {
                 body: JSON.stringify(requestBody),
             });
 
-            // Log request body to console after API call
-            console.log(
-                `[TP2 MARKET SELL Order] Request Body sent for order ${orderId}:`,
-                JSON.stringify(requestBody, null, 2),
-            );
+            // Log request body (removed)
 
             if (!response.ok) {
                 const errorText = await response.text();

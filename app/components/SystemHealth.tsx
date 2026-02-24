@@ -1126,17 +1126,18 @@ export default function SystemHealth() {
             workersStatus.notifications,
         );
         const workersVitals: Vital[] = [];
-        // Only show non-operational workers (exclude 'idle' from errors)
-        if (workersStatus.ordersPolling.status !== 'operational' && workersStatus.ordersPolling.status !== 'idle') {
-            workersVitals.push({
-                key: 'worker-orders-polling',
-                label: 'Orders Polling',
-                value: workersStatus.ordersPolling.lastHeartbeatAt
-                    ? formatTimeAgo(workersStatus.ordersPolling.lastHeartbeatAt)
-                    : 'N/A',
-                color: 'danger',
-            });
-        }
+        // ALWAYS show Orders Polling Watchdog status
+        const isOrdersPollingHealthy = workersStatus.ordersPolling.status === 'operational' || workersStatus.ordersPolling.status === 'idle';
+        workersVitals.push({
+            key: 'worker-orders-polling',
+            label: 'Orders Watchdog',
+            value: isOrdersPollingHealthy
+                ? 'Healthy'
+                : (workersStatus.ordersPolling.lastHeartbeatAt ? formatTimeAgo(workersStatus.ordersPolling.lastHeartbeatAt) : 'Down'),
+            color: isOrdersPollingHealthy ? 'normal' : 'danger',
+            isGoodChange: (oldVal, newVal) => newVal === 'Healthy' && oldVal !== 'Healthy',
+        });
+
         if (workersStatus.marketFeedWorker.status !== 'operational') {
             workersVitals.push({
                 key: 'worker-market-feed',

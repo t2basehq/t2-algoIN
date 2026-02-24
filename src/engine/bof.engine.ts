@@ -39,9 +39,8 @@ export class BofEngine {
 
         if (this.breakoutLevel === null) return;
 
-        // Requirement: log on each tick: [MOCK TICK] SYMBOL | PRICE
-        this.logger.log(`[MOCK TICK] ${tick.symbolId} | ${tick.price}`);
-
+        // Removed spammy log on each tick
+        // this.logger.debug(`[MOCK TICK] ${tick.symbolId} | ${tick.price}`);
         // Logic for PRE-BREAKOUT approach warning
         if (this.state === EngineState.IDLE) {
             const distance = Math.abs(tick.price - this.breakoutLevel);

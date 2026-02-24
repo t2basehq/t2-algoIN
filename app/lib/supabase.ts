@@ -11,18 +11,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
-// Debug logging (only in development)
-if (process.env.NODE_ENV === 'development') {
-    console.log('[Supabase Config]', {
-        hasUrl: !!supabaseUrl,
-        hasKey: !!supabaseAnonKey,
-        urlLength: supabaseUrl.length,
-        keyLength: supabaseAnonKey.length,
-        urlPreview: supabaseUrl
-            ? `${supabaseUrl.substring(0, 30)}...`
-            : 'missing',
-    });
-}
+
 
 // Validate environment variables
 if (!supabaseUrl || !supabaseAnonKey) {

@@ -110,6 +110,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private reconnectTimestamps: Date[] = []; // Track reconnects in last hour
     private isReconnecting = false;
 
+    // Throttling
+    private lastEmitTimes = new Map<string, number>();
+    private readonly THROTTLE_MS = 100; // Max 1 update per 100ms per instrument
+
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly telegramNotificationService: TelegramNotificationService,
@@ -758,6 +762,17 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     ): void {
         // Update last tick timestamp for health monitoring
         this.lastTickAt = new Date();
+
+        // Throttle updates per instrument to prevent high CPU load
+        const now = Date.now();
+        const key = `${data.exchangeSegment}:${data.securityId}`;
+        const lastEmit = this.lastEmitTimes.get(key) || 0;
+        
+        if (now - lastEmit < this.THROTTLE_MS) {
+            return; // Skip this tick
+        }
+        
+        this.lastEmitTimes.set(key, now);
 
         this.marketDataCallbacks.forEach((callback) => {
             try {

@@ -1,4 +1,5 @@
 'use client';
+import toast from 'react-hot-toast';
 
 /**
  * API Utility Functions
@@ -83,17 +84,18 @@ export function extractAndDispatchNotification(
       redirectRoute: notification.redirectRoute || null, // Preserve redirect route if present
     };
     
-    // Dispatch event to NotificationBar
+    // Dispatch event to NotificationBar using react-hot-toast
     if (typeof window !== 'undefined') {
-      const event = new CustomEvent('api-notification', {
-        detail: {
-          notification: notificationToDispatch,
-          source: source,
-          timestamp: new Date().toISOString(),
-        }
-      });
-      
-      window.dispatchEvent(event);
+      const msg = notificationToDispatch.message;
+      if (notificationToDispatch.type === 'error') {
+          toast.error(msg);
+      } else if (notificationToDispatch.type === 'success') {
+          toast.success(msg);
+      } else if (notificationToDispatch.type === 'warning') {
+          toast(msg, { icon: '⚠️' });
+      } else {
+          toast(msg);
+      }
       return notificationToDispatch;
     }
   }

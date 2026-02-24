@@ -6,6 +6,7 @@ import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { config } from '../config/config.js';
 import { logger } from '../utils/logger.js';
 import { SupabaseService } from './supabase.service.js';
+import { dhanFetch } from '../utils/rate-limiter.js';
 
 interface DhanPosition {
     dhanClientId?: string;
@@ -106,7 +107,7 @@ export class PortfolioService {
         try {
             const apiUrl = `${this.dhanConfig.baseUrl}/v2/positions`;
 
-            const response = await fetch(apiUrl, {
+            const response = await dhanFetch(apiUrl, {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json',

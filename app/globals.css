@@ -113,6 +113,10 @@ body {
     overflow-x: hidden;
 }
 
+button:focus {
+    outline: none !important;
+}
+
 /* Subtle background pattern */
 body::before {
     content: '';

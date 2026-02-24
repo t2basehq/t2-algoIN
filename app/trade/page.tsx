@@ -210,22 +210,6 @@ export default function TradePage() {
         restart,
     } = useKillSwitch();
 
-    const handleKillConfirm = async () => {
-        try {
-            await kill();
-        } catch (error) {
-            alert('Failed to kill connections. Please try again.');
-        }
-    };
-
-    const handleRestartConfirm = async () => {
-        try {
-            await restart();
-        } catch (error) {
-            alert('Failed to restart connections. Please try again.');
-        }
-    };
-
     const handleSyncAndRefresh = async () => {
         if (!session?.access_token) {
             setSyncError('Not authenticated. Please sign in.');
@@ -517,30 +501,6 @@ export default function TradePage() {
                     </main>
                 </div>
             </PageLayout>
-
-            <ConfirmationDialog
-                isOpen={showKillConfirm}
-                title="Kill All Connections"
-                message="Are you sure you want to kill all API and WebSocket connections? This will stop all data feeds and connections."
-                confirmText="Kill All"
-                cancelText="Cancel"
-                type="danger"
-                onConfirm={handleKillConfirm}
-                onCancel={closeKillConfirm}
-                isLoading={isProcessing}
-            />
-
-            <ConfirmationDialog
-                isOpen={showRestartConfirm}
-                title="Restart All Connections"
-                message="Are you sure you want to restart all API and WebSocket connections? This will reconnect all data feeds."
-                confirmText="Restart All"
-                cancelText="Cancel"
-                type="info"
-                onConfirm={handleRestartConfirm}
-                onCancel={closeRestartConfirm}
-                isLoading={isProcessing}
-            />
         </>
     );
 }
