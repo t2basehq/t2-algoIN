@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import toast from 'react-hot-toast';
 import { useAuth } from './AuthContext';
+import ConfirmationDialog from '../components/ConfirmationDialog';
 
 interface KillSwitchContextType {
     isKilled: boolean;
@@ -150,6 +151,33 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
             }}
         >
             {children}
+            {isMounted && (
+                <>
+                    <ConfirmationDialog
+                        isOpen={showKillConfirm}
+                        title="Kill All Connections"
+                        message="Are you sure you want to kill all API and WebSocket connections? This will stop all data feeds and connections."
+                        confirmText="Kill All"
+                        cancelText="Cancel"
+                        type="danger"
+                        onConfirm={kill}
+                        onCancel={() => setShowKillConfirm(false)}
+                        isLoading={isProcessing}
+                    />
+
+                    <ConfirmationDialog
+                        isOpen={showRestartConfirm}
+                        title="Restart All Connections"
+                        message="Are you sure you want to restart all API and WebSocket connections? This will reconnect all data feeds."
+                        confirmText="Restart All"
+                        cancelText="Cancel"
+                        type="info"
+                        onConfirm={restart}
+                        onCancel={() => setShowRestartConfirm(false)}
+                        isLoading={isProcessing}
+                    />
+                </>
+            )}
         </KillSwitchContext.Provider>
     );
 }

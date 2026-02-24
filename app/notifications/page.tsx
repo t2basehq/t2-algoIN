@@ -7,7 +7,6 @@ import { useNotifications, Notification } from '../hooks/useNotifications';
 import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
 import PageLayout from '../components/PageLayout';
-import ConfirmationDialog from '../components/ConfirmationDialog';
 
 export default function NotificationsPage() {
     const [isMounted, setIsMounted] = useState(false);
@@ -60,22 +59,6 @@ export default function NotificationsPage() {
     const todayUnreadCount = useMemo(() => {
         return todayNotifications.filter((n) => !n.is_read).length;
     }, [todayNotifications]);
-
-    const handleKillConfirm = async () => {
-        try {
-            await kill();
-        } catch (error) {
-            alert('Failed to kill connections. Please try again.');
-        }
-    };
-
-    const handleRestartConfirm = async () => {
-        try {
-            await restart();
-        } catch (error) {
-            alert('Failed to restart connections. Please try again.');
-        }
-    };
 
     useEffect(() => {
         setIsMounted(true);
@@ -317,30 +300,6 @@ export default function NotificationsPage() {
                     </main>
                 </div>
             </PageLayout>
-
-            <ConfirmationDialog
-                isOpen={showKillConfirm}
-                title="Kill All Connections"
-                message="Are you sure you want to kill all API and WebSocket connections? This will stop all data feeds and connections."
-                confirmText="Kill All"
-                cancelText="Cancel"
-                type="danger"
-                onConfirm={handleKillConfirm}
-                onCancel={closeKillConfirm}
-                isLoading={isProcessing}
-            />
-
-            <ConfirmationDialog
-                isOpen={showRestartConfirm}
-                title="Restart All Connections"
-                message="Are you sure you want to restart all API and WebSocket connections? This will reconnect all data feeds."
-                confirmText="Restart All"
-                cancelText="Cancel"
-                type="info"
-                onConfirm={handleRestartConfirm}
-                onCancel={closeRestartConfirm}
-                isLoading={isProcessing}
-            />
         </>
     );
 }
