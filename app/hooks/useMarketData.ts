@@ -83,54 +83,16 @@ export function useMarketData() {
       return marketStatus ? { market: marketStatus } : null;
     }
 
-    const handleFailure = () => {
-      // Increment failure count
-      consecutiveFailuresRef.current += 1;
-      
-      // Clear any existing timeout first
-      if (failureTimeoutRef.current) {
-        clearTimeout(failureTimeoutRef.current);
-      }
-      
-      if (consecutiveFailuresRef.current >= 2) {
-        // Set to disconnected after a short delay to allow for quick recovery
-        failureTimeoutRef.current = setTimeout(() => {
-          // Double-check we still have failures before setting to disconnected
-          if (consecutiveFailuresRef.current >= 2) {
-            setConnectionStatus('disconnected');
-            setIsConnected(false);
-            // Only add activity for persistent errors (not transient ones)
-            if (consecutiveFailuresRef.current === 2) {
-              addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
-            }
-          }
-        }, 1000); // 1 second delay before showing as disconnected
-      } else {
-        // Keep as 'connecting' for first failure (transient error)
-        setConnectionStatus('connecting');
-      }
-    };
-
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-      let response: Response;
-      try {
-        response = await fetch(`${API_BASE}/market-status`, {
-          signal: controller.signal,
-          headers: {
-            'Cache-Control': 'no-cache',
-          },
-        });
-      } catch (networkError: any) {
-        if (networkError.name !== 'AbortError') {
-          // Only log silently on debug instead of erroring out the terminal
-          console.debug('[useMarketData] Cannot reach backend API:', networkError.message);
-        }
-        handleFailure();
-        return null;
-      }
+      const response = await fetch(`${API_BASE}/status`, {
+        signal: controller.signal,
+        headers: {
+          'Cache-Control': 'no-cache',
+        },
+      });
 
       clearTimeout(timeoutId);
 
@@ -143,8 +105,9 @@ export function useMarketData() {
         } catch {
           // Ignore parsing errors
         }
-        handleFailure();
-        return null;
+        const errorMsg = `Failed to fetch market status: HTTP ${response.status}`;
+        console.error('[useMarketData]', errorMsg);
+        throw new Error(errorMsg);
       }
 
       const data = await response.json() as { market: MarketStatus; notification?: any };
