@@ -74,8 +74,50 @@ export interface SymbolData {
   slpercent: number | null;
   security_id: string | null;
   exchange_segment: string | null;
+  instrument: string | null;
   automation_enabled: boolean;
   created_at: string;
   updated_at: string;
 }
 
+export interface Candle {
+  id?: string;
+  symbol_id: string;
+  interval: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  timestamp: string;
+  created_at?: string;
+}
+
+export interface TradingSession {
+  id: string;
+  user_id: string; // references auth.users(id)
+  strategy_instance_id: string;
+  symbol_id: string;
+  status: 'ACTIVE' | 'CLOSED';
+  opening_balance: number;
+  closing_balance: number | null;
+  started_at: string;
+  ended_at: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Zone {
+  id?: string;
+  trading_session_id: string;
+  symbol_id: string;
+  zone_group_id: string; // NEW: Links High/Low pairs
+  timeframe: string;
+  zone_type: 'HIGH' | 'LOW';
+  high: number | null;
+  low: number | null;
+  start_time: string;
+  end_time: string;
+  status: 'ACTIVE' | 'BROKEN' | 'EXPIRED';
+  breakout_time?: string | null;
+  created_at?: string;
+}

@@ -21,6 +21,7 @@ import { AutomationModule } from './automation/automation.module.js';
 import { StrategiesModule } from './strategies/strategies.module.js';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { MockPriceModule } from './mock-price/mock-price.module.js';
+import { SessionsModule } from './sessions/sessions.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
@@ -52,6 +53,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     ZonesModule, // Zones API
     AutomationModule, // Phase 1 BOF Automation
     StrategiesModule, // Strategy Selection API
+    SessionsModule, // Trading Session Management API
     ...(process.env.PRICE_MODE === 'MOCK' ? [MockPriceModule] : [])
   ],
   controllers: [AppController],
@@ -68,6 +70,6 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     },
   ],
 })
-export class AppModule {}
+export class AppModule { }
 
 

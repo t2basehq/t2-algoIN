@@ -29,13 +29,22 @@ import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SupabaseService } from '../services/supabase.service.js';
 
+import { DhanHistoricalService } from '../services/dhan-historical.service.js';
+import { IntradayHistoricalRequestDto } from '../common/dto/intraday-historical-request.dto.js';
+
 @ApiTags('Market')
 @Controller('api/v1/market')
 export class MarketController {
     constructor(
         private readonly marketService: MarketService,
         private readonly supabaseService: SupabaseService,
-    ) {}
+        private readonly dhanHistoricalService: DhanHistoricalService,
+    ) { }
+
+    @Get('test')
+    test() {
+        return { status: 'ok', message: 'Market controller is working' };
+    }
 
     /**
      * GET /api/v1/market/status
@@ -227,5 +236,40 @@ export class MarketController {
             data: primaryInstrument,
             timestamp: new Date().toISOString(),
         };
+    }
+
+    /**
+     * POST /api/v1/market/historical/intraday/:sessionId
+     * Fetch and store intraday historical data from Dhan
+     */
+    @Post('historical/intraday/:sessionId')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
+    @Throttle({ default: { limit: 10, ttl: 60000 } }) // Limit to 10 requests per minute
+    @ApiOperation({
+        summary: 'Fetch and store intraday historical data',
+        description:
+            'Fetches historical candles from Dhan API for the symbol linked to the session and stores them in the database.',
+    })
+    @ApiParam({
+        name: 'sessionId',
+        description: 'The ID of the trading session',
+    })
+    @ApiBody({
+        type: IntradayHistoricalRequestDto,
+    })
+    @ApiOkResponse({
+        description: 'Historical data fetched and stored successfully',
+    })
+    async fetchIntradayHistorical(
+        @CurrentUserId() userId: string,
+        @Param('sessionId') sessionId: string,
+        @Body() body: IntradayHistoricalRequestDto,
+    ) {
+        return await this.dhanHistoricalService.fetchAndStoreIntradayData(
+            userId,
+            sessionId,
+            body.interval,
+        );
     }
 }

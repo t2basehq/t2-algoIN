@@ -10,6 +10,8 @@ import { SwingEventsService } from '../services/swing-events.service.js';
 import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
 import { HealthService } from '../services/health.service.js';
 import { TelegramNotificationService } from '../services/telegram-notification.service.js';
+import { DhanHistoricalService } from '../services/dhan-historical.service.js';
+import { ZoneCalculationService } from '../services/zone-calculation.service.js';
 import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { CacheInterceptor } from '../common/interceptors/cache.interceptor.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
@@ -25,6 +27,8 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         MarketFeedWorkerService,
         HealthService,
         TelegramNotificationService,
+        DhanHistoricalService,
+        ZoneCalculationService,
         {
             provide: APP_INTERCEPTOR,
             useClass: CacheInterceptor,
@@ -38,13 +42,15 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         MarketFeedWorkerService,
         HealthService,
         TelegramNotificationService,
+        DhanHistoricalService,
+        ZoneCalculationService,
     ],
 })
 export class CoreModule implements OnModuleInit {
     constructor(
         private readonly healthService: HealthService,
         private readonly marketFeedWorkerService: MarketFeedWorkerService,
-    ) {}
+    ) { }
 
     onModuleInit() {
         // Wire up services to avoid circular dependencies
