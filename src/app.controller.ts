@@ -13,6 +13,11 @@ import { SimpleHealthResponseDto } from './common/dto/common.dto.js';
 @ApiTags('Health')
 @Controller()
 export class AppController {
+  @Get('ping')
+  ping() {
+    return { status: 'ok', time: new Date().toISOString() };
+  }
+
   /**
    * GET /health
    * Health check endpoint (no rate limit)
