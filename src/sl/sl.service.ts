@@ -1,0 +1,130 @@
+import { Injectable, Logger, NotFoundException, InternalServerErrorException } from '@nestjs/common';
+import { SupabaseService } from '../services/supabase.service.js';
+
+@Injectable()
+export class SlService {
+    private readonly logger = new Logger(SlService.name);
+
+    constructor(private readonly supabaseService: SupabaseService) {}
+
+    async computeSLForZone(zoneGroupId: string) {
+        this.logger.log(`[SL-Engine] Starting SL computation for Zone Group: ${zoneGroupId}`);
+        
+        const client = (this.supabaseService as any).serviceRoleClient || this.supabaseService.getClient();
+
+        // 1. Fetch Zone Details to get timeframe boundaries
+        const { data: zones, error: zoneError } = await client
+            .from('zones')
+            .select('start_time, end_time')
+            .eq('zone_group_id', zoneGroupId)
+            .limit(1);
+
+        if (zoneError || !zones || zones.length === 0) {
+            this.logger.error(`[SL-Engine] Zone group not found: ${zoneGroupId}`);
+            throw new NotFoundException(`Zone details not found for group ${zoneGroupId}`);
+        }
+
+        const zone = zones[0];
+        if (!zone.start_time || !zone.end_time) {
+            this.logger.error(`[SL-Engine] invalid zone times for: ${zoneGroupId}`);
+            throw new InternalServerErrorException('Zone start and end times must be defined');
+        }
+
+        let startD = new Date(zone.start_time);
+        let endD = new Date(zone.end_time);
+        
+        // Ensure chronological order
+        if (startD.getTime() > endD.getTime()) {
+            const temp = startD;
+            startD = endD;
+            endD = temp;
+        }
+
+        const fromTimeIso = startD.toISOString();
+        const toTimeIso = endD.toISOString();
+
+        // 2. Fetch Strike Selections
+        const { data: strikes, error: strikesError } = await client
+            .from('strike_selections')
+            .select('option_contract_id')
+            .eq('zone_group_id', zoneGroupId);
+
+        if (strikesError || !strikes || strikes.length === 0) {
+            this.logger.error(`[SL-Engine] No strike selections found for: ${zoneGroupId}`);
+            throw new NotFoundException('Strike selections missing');
+        }
+
+        const results = [];
+        const slRecordsToUpsert = [];
+
+        // 3. For each option contract, compute SL
+        for (const strike of strikes) {
+            const contractId = strike.option_contract_id;
+            
+            // 4. Get MIN(low)
+            const { data: candles, error: candleError } = await client
+                .from('option_candles_5m')
+                .select('low')
+                .eq('option_contract_id', contractId)
+                .gte('time', fromTimeIso)
+                .lte('time', toTimeIso)
+                .order('low', { ascending: true })
+                .limit(1);
+
+            if (candleError || !candles || candles.length === 0) {
+                this.logger.error(`[SL-Engine] No candles found for contract ${contractId} between ${fromTimeIso} and ${toTimeIso}`);
+                 // Based on specific instructions: If no candles found -> throw error
+                throw new InternalServerErrorException(`Missing candle data for SL calculation on contract ${contractId}`);
+            }
+
+            const lowestLow = Number(candles[0].low);
+
+            // 5. Compute SL logic
+            // SL = lowest_low - (lowest_low * 0.01) => lowest_low * 0.99
+            const slRaw = lowestLow * 0.99;
+            
+            // Round down to nearest 0.05 tick size
+            const tickSize = 0.05;
+            const slFinal = Math.floor(slRaw / tickSize) * tickSize;
+            
+            // Format numeric precision safely to 2 decimal places to avoid float trailing issues
+            const formattedLowestLow = Number(lowestLow.toFixed(2));
+            const formattedSlPrice = Number(slFinal.toFixed(2));
+
+            this.logger.debug(`[SL-Engine] Computed SL for ${contractId}: Low: ${formattedLowestLow}, target SL: ${formattedSlPrice}`);
+
+            slRecordsToUpsert.push({
+                zone_group_id: zoneGroupId,
+                option_contract_id: contractId,
+                lowest_low: formattedLowestLow,
+                sl_price: formattedSlPrice
+            });
+
+            results.push({
+                option_contract_id: contractId,
+                lowestLow: formattedLowestLow,
+                slPrice: formattedSlPrice
+            });
+        }
+
+        // 6. Save to zone_sl_levels
+        if (slRecordsToUpsert.length > 0) {
+            const { error: upsertError } = await client
+                .from('zone_sl_levels')
+                .upsert(slRecordsToUpsert, { onConflict: 'zone_group_id, option_contract_id' });
+
+            if (upsertError) {
+                this.logger.error(`[SL-Engine] Failed to save SL levels: ${upsertError.message}`);
+                throw new InternalServerErrorException(`Could not save computed SL levels: ${upsertError.message}`);
+            }
+        }
+
+        this.logger.log(`[SL-Engine] Successfully calculated and saved SL for ${results.length} contracts.`);
+
+        // 7. Return payload
+        return {
+            zoneGroupId,
+            results
+        };
+    }
+}

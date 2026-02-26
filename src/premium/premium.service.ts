@@ -1,5 +1,6 @@
 import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js'; // Verify path
+import { SlService } from '../sl/sl.service.js';
 import { config } from '../config/config.js';
 import { decrypt } from '../common/utils/encryption.util.js';
 
@@ -7,7 +8,10 @@ import { decrypt } from '../common/utils/encryption.util.js';
 export class PremiumService {
   private readonly logger = new Logger(PremiumService.name);
 
-  constructor(private readonly supabaseService: SupabaseService) {}
+  constructor(
+      private readonly supabaseService: SupabaseService,
+      private readonly slService: SlService
+  ) {}
 
   async fetchPremiumForZoneGroup(zoneGroupId: string) {
     this.logger.log(`Fetching premium candles for zone group: ${zoneGroupId}`);
@@ -215,11 +219,16 @@ export class PremiumService {
         }
     }
 
-    return {
-        zoneGroupId: zoneGroupId,
-        ceCandlesSaved: ceCandlesSaved,
-        peCandlesSaved: peCandlesSaved,
-        savedDetails: savedDetails
-    };
-  }
+     // Trigger SL Computation
+     this.logger.log(`Triggering SL Computation for Zone Group: ${zoneGroupId}`);
+     const slResults = await this.slService.computeSLForZone(zoneGroupId);
+
+     return {
+         zoneGroupId: zoneGroupId,
+         ceCandlesSaved: ceCandlesSaved,
+         peCandlesSaved: peCandlesSaved,
+         savedDetails: savedDetails,
+         slDetails: slResults.results
+     };
+   }
 }

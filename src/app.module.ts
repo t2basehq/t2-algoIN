@@ -21,6 +21,7 @@ import { AutomationModule } from './automation/automation.module.js';
 import { StrategiesModule } from './strategies/strategies.module.js';
 import { StrikeSelectionModule } from './strike-selection/strike-selection.module.js';
 import { PremiumModule } from './premium/premium.module.js';
+import { SlModule } from './sl/sl.module.js';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { MockPriceModule } from './mock-price/mock-price.module.js';
 import { AppController } from './app.controller.js';
@@ -56,6 +57,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     StrategiesModule, // Strategy Selection API
     StrikeSelectionModule, // Strike Selection Engine
     PremiumModule, // Premium Candle Fetch Engine
+    SlModule, // Stop Loss Computation Engine
     ...(process.env.PRICE_MODE === 'MOCK' ? [MockPriceModule] : [])
   ],
   controllers: [AppController],
