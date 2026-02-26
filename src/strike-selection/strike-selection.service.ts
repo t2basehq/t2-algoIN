@@ -97,7 +97,6 @@ const atmLow =
         this.logger.log(`[StrikeSelection] Proceeding to upsert strike selections into DB...`);
         const strikeSelections = [
             {
-                zone_id: highZone.id,
                 zone_group_id: zoneGroupId,
                 option_contract_id: ceContract.id,
                 atm_price: atmHigh,
@@ -105,7 +104,6 @@ const atmLow =
                 breakout_side: 'HIGH'
             },
             {
-                zone_id: lowZone.id,
                 zone_group_id: zoneGroupId,
                 option_contract_id: peContract.id,
                 atm_price: atmLow,
@@ -114,10 +112,10 @@ const atmLow =
             }
         ];
 
-        // Idempotent upsert transaction on conflict of (zone_id, breakout_side)
+        // Idempotent upsert transaction on conflict of (zone_group_id, breakout_side)
         const { error: insertError } = await client
             .from('strike_selections')
-            .upsert(strikeSelections, { onConflict: 'zone_id, breakout_side' });
+            .upsert(strikeSelections, { onConflict: 'zone_group_id, breakout_side' });
 
         if (insertError) {
             this.logger.error(`[StrikeSelection] Failed to insert/upsert strike selections: ${insertError.message}`);
@@ -130,13 +128,11 @@ const atmLow =
             trading_session_id: tradingSessionId,
             zone_group_id: zoneGroupId,
             high_side: {
-                zone_id: highZone.id,
                 strike: atmHigh,
                 option_type: 'CE',
                 expiry_date: ceContract.expiry_date
             },
             low_side: {
-                zone_id: lowZone.id,
                 strike: atmLow,
                 option_type: 'PE',
                 expiry_date: peContract.expiry_date

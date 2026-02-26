@@ -42,6 +42,8 @@ export class PremiumService {
       .from('strike_selections')
       .select(`
         option_contract_id,
+        option_type,
+        atm_price,
         option_contracts (
             security_id,
             instrument
@@ -58,6 +60,7 @@ export class PremiumService {
 
     let ceCandlesSaved = 0;
     let peCandlesSaved = 0;
+    const savedDetails = [];
 
     // Fetch a valid Dhan access token from any profile (assuming an admin/system token is needed)
     const { data: profiles, error: profileError } = await getDbClient()
@@ -193,11 +196,17 @@ export class PremiumService {
                  if (insertError) {
                       this.logger.error(`Error saving candles for strike ${contractId}:`, insertError);
                  } else {
-                      // Increment basic counters. Would need more complex logic to verify CE vs PE precisely,
-                      // but basic implementation can just split them or log total.
-                      // Let's assume the first is CE, second is PE based on the query order if sorted, 
-                      // or just increment a total.
-                      ceCandlesSaved += candlesToInsert.length; // Simplification for now
+                      if (strike.option_type === 'CE') {
+                          ceCandlesSaved += candlesToInsert.length;
+                      } else if (strike.option_type === 'PE') {
+                          peCandlesSaved += candlesToInsert.length;
+                      }
+                      
+                      savedDetails.push({
+                          option_type: strike.option_type,
+                          strike_price: strike.atm_price,
+                          candles_saved: candlesToInsert.length
+                      });
                  }
             }
 
@@ -208,8 +217,9 @@ export class PremiumService {
 
     return {
         zoneGroupId: zoneGroupId,
-        ceCandlesSaved: ceCandlesSaved, // Needs actual split if required
-        peCandlesSaved: peCandlesSaved  // Needs actual split if required
+        ceCandlesSaved: ceCandlesSaved,
+        peCandlesSaved: peCandlesSaved,
+        savedDetails: savedDetails
     };
   }
 }
