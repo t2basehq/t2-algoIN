@@ -311,6 +311,9 @@ export class MarketController {
             count: contracts.length,
             timestamp: new Date().toISOString(),
         };
+    }
+
+    /**
      * POST /api/v1/market/historical/intraday/:sessionId
      * Fetch and store intraday historical data from Dhan
      */

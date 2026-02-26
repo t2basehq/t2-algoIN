@@ -1629,68 +1629,6 @@ export class SupabaseService implements OnModuleInit {
     ): Promise<Omit<OptionContract, 'security_id'>[]> {
         if (!this.isDatabaseConnected()) {
             this.logger.error('Database not connected');
-     * Bulk store candles in the database
-     */
-    async storeCandles(candles: Candle[]) {
-        if (!this.isDatabaseConnected() || candles.length === 0) {
-            return null;
-        }
-
-        const clientToUse = this.serviceRoleClient || this.client;
-
-        try {
-            const { data, error } = await clientToUse
-                .from('candles')
-                .upsert(candles, {
-                    onConflict: 'symbol_id,interval,timestamp',
-                })
-                .select();
-
-            if (error) {
-                this.logger.error('Failed to store candles:', error.message);
-                return null;
-            }
-
-            return data;
-        } catch (error) {
-            this.logger.error('Error storing candles:', error);
-            return null;
-        }
-    }
-
-    /**
-     * Store zones in the database
-     */
-    async storeZones(zones: Zone[]) {
-        if (!this.isDatabaseConnected() || zones.length === 0) {
-            return null;
-        }
-
-        const clientToUse = this.serviceRoleClient || this.client;
-
-        try {
-            const { data, error } = await clientToUse
-                .from('zones')
-                .insert(zones)
-                .select();
-
-            if (error) {
-                this.logger.error('Failed to store zones:', error.message);
-                return null;
-            }
-
-            return data;
-        } catch (error) {
-            this.logger.error('Error storing zones:', error);
-            return null;
-        }
-    }
-
-    /**
-     * Get all candles for a specific session sorted by timestamp
-     */
-    async getCandlesForSession(sessionId: string, symbolId: string, timeframe: string = '5'): Promise<Candle[]> {
-        if (!this.isDatabaseConnected()) {
             return [];
         }
 
@@ -1768,6 +1706,79 @@ export class SupabaseService implements OnModuleInit {
             return filteredData as Omit<OptionContract, 'security_id'>[];
         } catch (error) {
             this.logger.error('Unexpected error fetching option contracts:', error);
+            return [];
+        }
+    }
+
+    /**
+     * Bulk store candles in the database
+     */
+    async storeCandles(candles: Candle[]) {
+        if (!this.isDatabaseConnected() || candles.length === 0) {
+            return null;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('candles')
+                .upsert(candles, {
+                    onConflict: 'symbol_id,interval,timestamp',
+                })
+                .select();
+
+            if (error) {
+                this.logger.error('Failed to store candles:', error.message);
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error('Error storing candles:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Store zones in the database
+     */
+    async storeZones(zones: Zone[]) {
+        if (!this.isDatabaseConnected() || zones.length === 0) {
+            return null;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('zones')
+                .insert(zones)
+                .select();
+
+            if (error) {
+                this.logger.error('Failed to store zones:', error.message);
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error('Error storing zones:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Get all candles for a specific session sorted by timestamp
+     */
+    async getCandlesForSession(sessionId: string, symbolId: string, timeframe: string = '5'): Promise<Candle[]> {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
             // Fetch candles for the given symbol and interval
             // We'll rely on the caller to handle time range filtering if they have it, 
             // but for Zones we just need the candles for the relevant session day.
