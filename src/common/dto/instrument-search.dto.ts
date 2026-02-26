@@ -71,6 +71,15 @@ export class SearchInstrumentsRequestDto {
     @IsOptional()
     @IsString()
     displayname?: string;
+
+    @ApiProperty({
+        description: 'Underlying symbol to search for (exact match, case-insensitive)',
+        example: 'FINNIFTY',
+        required: false,
+    })
+    @IsOptional()
+    @IsString()
+    underlyingsymbol?: string;
 }
 
 /**
@@ -124,6 +133,7 @@ export class SearchInstrumentsResponseDto {
         tradingSymbol?: string;
         symbolname?: string;
         displayname?: string;
+        underlyingsymbol?: string;
     };
 
     @ApiProperty({ description: 'Response timestamp', example: '2025-12-02T08:00:00.000Z' })

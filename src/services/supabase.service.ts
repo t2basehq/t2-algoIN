@@ -13,6 +13,7 @@ import {
     Profile,
     Notification,
     SymbolData,
+    OptionContract,
     Candle,
     TradingSession,
     Zone,
@@ -92,6 +93,73 @@ export class SupabaseService implements OnModuleInit {
         }
     }
 
+    async unsubscribeFromRealtimeLogs(userId: string) {
+        if (!this.client) return;
+
+        const channel = this.client.channel(`db-changes-${userId}`);
+        if (channel) {
+            await this.client.removeChannel(channel);
+        }
+    }
+
+    /**
+     * Get Symbol ID by Name
+     */
+    async getSymbolByName(symbolName: string): Promise<SymbolData | null> {
+        if (!this.isDatabaseConnected()) return null;
+
+        try {
+            const { data, error } = await this.client
+                .from('symbols')
+                .select('*')
+                .eq('symbol_name', symbolName)
+                .single();
+
+            if (error) {
+                if (error.code !== 'PGRST116') {
+                    this.logger.error(`Error fetching symbol by name: ${symbolName}`, error.message);
+                }
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error(`Exception finding symbol by name: ${symbolName}`, error);
+            return null;
+        }
+    }
+
+    /**
+     * Bulk Upsert Option Contracts
+     */
+    async saveOptionContracts(contracts: OptionContract[]): Promise<boolean> {
+        if (!this.isDatabaseConnected() || contracts.length === 0) return false;
+
+        try {
+            // Upsert records based on the unique combination of underlying, strike, expiry, and type
+            // Note: If you want upsert, you should have a unique constraint on these 4 fields in Postgres
+            // Otherwise it will just insert them. Using standard insert here for simplicity.
+            
+            // To prevent large blocks from failing, chunk them
+            const chunkSize = 500;
+            for (let i = 0; i < contracts.length; i += chunkSize) {
+                const chunk = contracts.slice(i, i + chunkSize);
+                const { error } = await this.client
+                    .from('option_contracts')
+                    .insert(chunk); // Change to upsert if unique constraint is present
+
+                if (error) {
+                    this.logger.error(`Error saving option contracts: ${error.message}`, error);
+                    return false;
+                }
+            }
+
+            return true;
+        } catch (error) {
+            this.logger.error('Exception saving option contracts: ', error);
+            return false;
+        }
+    }
     /**
      * Test database connection
      * First tests the URL directly, then tests with Supabase client
@@ -1550,6 +1618,17 @@ export class SupabaseService implements OnModuleInit {
     }
 
     /**
+     * Get Option Contracts for a given underlying symbol
+     * Filters by expiry date strictly based on the provided month and week
+     */
+    async getOptionContracts(
+        symbolId: string,
+        month: number, // 1-12
+        year: number,
+        weekOfMonth?: number, // 1-5 (optional)
+    ): Promise<Omit<OptionContract, 'security_id'>[]> {
+        if (!this.isDatabaseConnected()) {
+            this.logger.error('Database not connected');
      * Bulk store candles in the database
      */
     async storeCandles(candles: Candle[]) {
@@ -1618,6 +1697,77 @@ export class SupabaseService implements OnModuleInit {
         const clientToUse = this.serviceRoleClient || this.client;
 
         try {
+            // Build the start and end date for the requested month
+            const startDate = new Date(year, month - 1, 1);
+            const endDate = new Date(year, month, 0); // Last day of the month
+
+            // Format dates as YYYY-MM-DD for Supabase query
+            const startStr = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-01`;
+            const endStr = `${endDate.getFullYear()}-${String(endDate.getMonth() + 1).padStart(2, '0')}-${String(endDate.getDate()).padStart(2, '0')}`;
+
+            // Only fetch from today onwards
+            const today = new Date();
+            const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            const effectiveStartStr = startStr < todayStr ? todayStr : startStr;
+
+            let query = clientToUse
+                .from('option_contracts')
+                .select(`
+                    id, 
+                    underlying_symbol_id, 
+                    strike_price, 
+                    option_type, 
+                    expiry_date, 
+                    exchange_token, 
+                    lot_size, 
+                    is_active, 
+                    created_at, 
+                    last_refreshed_at, 
+                    symbol_name, 
+                    display_name, 
+                    instrument, 
+                    underlying_symbol, 
+                    instrument_type, 
+                    expiry_flag
+                `)
+                .eq('underlying_symbol_id', symbolId)
+                .eq('is_active', true)
+                .gte('expiry_date', effectiveStartStr)
+                .lte('expiry_date', endStr)
+                .order('expiry_date', { ascending: true })
+                .order('strike_price', { ascending: true });
+
+            const { data, error } = await query;
+
+            if (error) {
+                this.logger.error('Error fetching option contracts:', error);
+                return [];
+            }
+
+            if (!data || data.length === 0) {
+                return [];
+            }
+
+            let filteredData = data;
+
+            // Apply week of month filter if provided
+            if (weekOfMonth) {
+                // Group by expiry date to find distinct expiry dates in the month
+                const distinctExpiries = [...new Set(data.map(d => d.expiry_date))].sort();
+
+                // Select the nth expiry date in that month (1-indexed)
+                if (weekOfMonth <= distinctExpiries.length) {
+                    const targetExpiry = distinctExpiries[weekOfMonth - 1];
+                    filteredData = data.filter(d => d.expiry_date === targetExpiry);
+                } else {
+                    // If requested week is out of range, return empty
+                    return [];
+                }
+            }
+
+            return filteredData as Omit<OptionContract, 'security_id'>[];
+        } catch (error) {
+            this.logger.error('Unexpected error fetching option contracts:', error);
             // Fetch candles for the given symbol and interval
             // We'll rely on the caller to handle time range filtering if they have it, 
             // but for Zones we just need the candles for the relevant session day.

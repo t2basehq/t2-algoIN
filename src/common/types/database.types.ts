@@ -33,6 +33,26 @@ export interface SystemEvent {
   created_at?: string;
 }
 
+export interface OptionContract {
+    id?: string;
+    underlying_symbol_id: string;
+    strike_price: number;
+    option_type: 'CE' | 'PE';
+    expiry_date: string;
+    security_id?: string;
+    exchange_token?: string;
+    lot_size?: number;
+    symbol_name?: string;
+    display_name?: string;
+    instrument?: string;
+    underlying_symbol?: string;
+    instrument_type?: string;
+    expiry_flag?: string;
+    is_active?: boolean;
+    created_at?: string;
+    last_refreshed_at?: string;
+}
+
 export interface UserSettings {
   id?: string;
   user_id?: string;
