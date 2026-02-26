@@ -98,6 +98,7 @@ const atmLow =
         const strikeSelections = [
             {
                 zone_id: highZone.id,
+                zone_group_id: zoneGroupId,
                 option_contract_id: ceContract.id,
                 atm_price: atmHigh,
                 option_type: 'CE',
@@ -105,6 +106,7 @@ const atmLow =
             },
             {
                 zone_id: lowZone.id,
+                zone_group_id: zoneGroupId,
                 option_contract_id: peContract.id,
                 atm_price: atmLow,
                 option_type: 'PE',
