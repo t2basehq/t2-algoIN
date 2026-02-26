@@ -11,6 +11,7 @@ import {
     InstrumentDataDto,
 } from '../common/dto/instrument-search.dto.js';
 import { dhanFetch } from '../utils/rate-limiter.js';
+import { OptionContract } from '../common/types/database.types.js';
 
 @Injectable()
 export class MarketService {
@@ -207,7 +208,7 @@ export class MarketService {
 
     try {
       const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
-      logger.info(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
+      logger.debug(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
 
       const response = await dhanFetch(apiUrl, {
         method: 'GET',
@@ -358,7 +359,35 @@ export class MarketService {
         });
       }
 
-      logger.info(
+      if (filters.underlyingsymbol) {
+        const targetUnderlying = filters.underlyingsymbol.trim().toLowerCase();
+        
+        filteredInstruments = filteredInstruments.filter((inst) => {
+          const udSymbol = (
+              (inst as any).underlyingsymbol || 
+              (inst as any).semunderlyingsymbol ||
+              (inst as any).underlying ||
+              (inst as any).semunderlyingtradingsymbol ||
+              ''
+          ).trim().toLowerCase();
+          return udSymbol === targetUnderlying;
+        });
+      }
+
+      // Always filter out instruments that have already expired
+      const today = new Date();
+      const year = today.getFullYear();
+      const month = String(today.getMonth() + 1).padStart(2, '0');
+      const day = String(today.getDate()).padStart(2, '0');
+      const todayStr = `${year}-${month}-${day}`;
+
+      filteredInstruments = filteredInstruments.filter((inst) => {
+        const expiryDate = (inst as any).smexpirydate || (inst as any).semexpirydate;
+        if (!expiryDate || expiryDate === 'NA') return true;
+        return expiryDate >= todayStr;
+      });
+
+      logger.debug(
         `Found ${filteredInstruments.length} instruments matching filters (out of ${instruments.length} total)`,
       );
 
@@ -421,5 +450,142 @@ export class MarketService {
 
     return instruments;
   }
-}
 
+  /**
+   * Sync Option Contracts to database based on underlying symbol ID
+   */
+  async syncOptionContracts(
+    userId: string,
+    symbolId: string,
+  ): Promise<{ success: boolean; count: number }> {
+    if (!this.supabaseService.isDatabaseConnected()) {
+      throw new HttpException(
+        'Database connection not available',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    // 1. Fetch the Symbol by ID to get the 'symbol_name'
+    const symbolData = await this.supabaseService.getClient()
+      ?.from('symbols')
+      .select('*')
+      .eq('id', symbolId)
+      .single()
+      .then((res) => res.data);
+
+    if (!symbolData) {
+      throw new HttpException(
+        'Symbol not found for the provided ID',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const underlyingSymbolName = symbolData.symbol;
+    const isIndices = symbolData.is_indices;
+
+    // 2. We use the existing logic from searchInstruments but force the underlyingsymbol filter.
+    // Exchange segment is typically NSE_FNO or BSE_FNO for options. Assuming NSE_FNO.
+    const filters: SearchInstrumentsRequestDto = {
+      underlyingsymbol: underlyingSymbolName,
+    };
+
+    const instruments = await this.searchInstruments(userId, 'NSE_FNO', filters);
+
+    if (!instruments || instruments.length === 0) {
+      return { success: true, count: 0 };
+    }
+
+    // 3. Keep only CEs and PEs and map to DB format
+    // searchInstruments already filters out expired contracts
+    const optionContracts: OptionContract[] = [];
+    const expectedInstrument = isIndices ? 'OPTIDX' : 'OPTSTK';
+
+    for (const inst of instruments as any[]) {
+      // Filter out mismatches in the instrument type (OPTIDX vs OPTSTK)
+      if ((inst.instrument as string)?.toUpperCase() !== expectedInstrument) {
+        continue;
+      }
+
+      // Validate option type
+      const optionType = inst.optiontype?.toUpperCase();
+      if (optionType !== 'CE' && optionType !== 'PE') {
+        continue;
+      }
+
+      // Convert strike price
+      const strikePriceStr = inst.strikeprice;
+      const strikePrice = strikePriceStr ? parseFloat(strikePriceStr) : null;
+      if (strikePrice === null || isNaN(strikePrice)) {
+        continue;
+      }
+
+      // Validate expiry
+      const expiry = inst.smexpirydate;
+      if (!expiry || expiry === 'NA') {
+        continue;
+      }
+
+      // Read lot size
+      const lotSizeStr = inst.lotsize;
+      const lotSize = lotSizeStr ? parseInt(lotSizeStr, 10) : null;
+
+      optionContracts.push({
+        underlying_symbol_id: symbolId,
+        strike_price: strikePrice,
+        option_type: optionType as 'CE' | 'PE',
+        expiry_date: expiry,
+        security_id: inst.securityId,
+        exchange_token: inst.symbol, // falling back to symbol if exchange_token isn't explicitly mapped
+        lot_size: lotSize !== null && !isNaN(lotSize) ? lotSize : undefined,
+        symbol_name: (inst as any).symbolname || '',
+        display_name: (inst as any).displayname || '',
+        instrument: (inst as any).instrument || '',
+        underlying_symbol: (inst as any).underlyingsymbol || '',
+        instrument_type: (inst as any).instrumenttype || '',
+        expiry_flag: (inst as any).expiryflag || '',
+        is_active: true,
+      });
+    }
+
+    // 4. Save to Database
+    if (optionContracts.length > 0) {
+      const success = await this.supabaseService.saveOptionContracts(
+        optionContracts,
+      );
+      if (!success) {
+        throw new HttpException(
+          'Failed to save option contracts to the database',
+          HttpStatus.INTERNAL_SERVER_ERROR,
+        );
+      }
+    }
+
+    return { success: true, count: optionContracts.length };
+  }
+
+  /**
+   * Get Option Contracts for UI
+   */
+  async getOptionContracts(
+    symbolId: string,
+    month: number,
+    year: number,
+    weekOfMonth?: number
+  ): Promise<Omit<OptionContract, 'security_id'>[]> {
+    if (!this.supabaseService.isDatabaseConnected()) {
+      throw new HttpException(
+        'Database connection not available',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    const contracts = await this.supabaseService.getOptionContracts(
+      symbolId,
+      month,
+      year,
+      weekOfMonth
+    );
+
+    return contracts;
+  }
+}

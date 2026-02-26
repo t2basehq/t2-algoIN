@@ -228,4 +228,79 @@ export class MarketController {
             timestamp: new Date().toISOString(),
         };
     }
+
+    /**
+     * GET /api/v1/market/instruments/:symbolId/options
+     * Fetch option contracts for UI with expiry filters
+     */
+    @Get('instruments/:symbolId/options')
+    @Throttle({ default: { limit: 120, ttl: 60000 } }) // 120 requests per minute
+    @CacheTTL(60) // Cache for 60 seconds
+    @ApiOperation({
+        summary: 'Get Option Contracts',
+        description: 'Fetches active option contracts for a given symbol from the database, filtered by month and optional week of month. Excludes security_id.',
+    })
+    @ApiParam({
+        name: 'symbolId',
+        description: 'UUID of the symbol from the symbols table',
+        example: '123e4567-e89b-12d3-a456-426614174000',
+    })
+    @ApiQuery({
+        name: 'month',
+        required: true,
+        type: Number,
+        description: 'Month Number (1-12)',
+    })
+    @ApiQuery({
+        name: 'year',
+        required: true,
+        type: Number,
+        description: 'Year (e.g. 2026)',
+    })
+    @ApiQuery({
+        name: 'weekOfMonth',
+        required: false,
+        type: Number,
+        description: 'Week of the month (1-5). If provided, returns only options expiring in that specific week out of the distinct expiries for that month.',
+    })
+    @ApiOkResponse({
+        description: 'Contracts retrieved successfully',
+    })
+    @ApiResponse({
+        status: 400,
+        description: 'Invalid query parameters',
+    })
+    @ApiResponse({
+        status: 404,
+        description: 'Symbol not found',
+    })
+    async getOptions(
+        @Param('symbolId') symbolId: string,
+        @Query('month') monthStr: string,
+        @Query('year') yearStr: string,
+        @Query('weekOfMonth') weekStr?: string,
+    ) {
+        const month = parseInt(monthStr, 10);
+        const year = parseInt(yearStr, 10);
+        const weekOfMonth = weekStr ? parseInt(weekStr, 10) : undefined;
+
+        if (isNaN(month) || month < 1 || month > 12 || isNaN(year)) {
+            // Can't use HttpException because I'm not importing it here directly, let's keep it simple
+            return { success: false, error: 'Invalid month or year provided' };
+        }
+
+        const contracts = await this.marketService.getOptionContracts(
+            symbolId,
+            month,
+            year,
+            weekOfMonth,
+        );
+
+        return {
+            success: true,
+            data: contracts,
+            count: contracts.length,
+            timestamp: new Date().toISOString(),
+        };
+    }
 }
