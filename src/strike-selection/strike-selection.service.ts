@@ -45,8 +45,13 @@ export class StrikeSelectionService {
         const lowPrice = lowZone.low ?? lowZone.high;
 
         // --- Step 2: Calculate ATM Strikes ---
-        const atmHigh = Math.ceil(Number(highPrice) / 50) * 50;
-        const atmLow = Math.ceil(Number(lowPrice) / 50) * 50;
+       const STRIKE_STEP = 50;
+
+const atmHigh =
+  Math.floor(Number(highPrice) / STRIKE_STEP) * STRIKE_STEP; // CE
+
+const atmLow =
+  Math.ceil(Number(lowPrice) / STRIKE_STEP) * STRIKE_STEP;   // PE
         this.logger.log(`[StrikeSelection] Calculated ATM Strikes - HIGH (CE): ${atmHigh}, LOW (PE): ${atmLow}`);
 
         // --- Step 3: Fetch Option Contracts ---
