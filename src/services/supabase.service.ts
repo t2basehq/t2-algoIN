@@ -14,6 +14,9 @@ import {
     Notification,
     SymbolData,
     OptionContract,
+    Candle,
+    TradingSession,
+    Zone,
 } from '../common/types/database.types.js';
 import { encrypt, decrypt } from '../common/utils/encryption.util.js';
 
@@ -376,6 +379,13 @@ export class SupabaseService implements OnModuleInit {
      */
     getClient(): SupabaseClient | null {
         return this.client || null;
+    }
+
+    /**
+     * Get service role client instance for administrative operations
+     */
+    getServiceRoleClient(): SupabaseClient | null {
+        return this.serviceRoleClient || this.client || null;
     }
 
     /**
@@ -1619,6 +1629,68 @@ export class SupabaseService implements OnModuleInit {
     ): Promise<Omit<OptionContract, 'security_id'>[]> {
         if (!this.isDatabaseConnected()) {
             this.logger.error('Database not connected');
+     * Bulk store candles in the database
+     */
+    async storeCandles(candles: Candle[]) {
+        if (!this.isDatabaseConnected() || candles.length === 0) {
+            return null;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('candles')
+                .upsert(candles, {
+                    onConflict: 'symbol_id,interval,timestamp',
+                })
+                .select();
+
+            if (error) {
+                this.logger.error('Failed to store candles:', error.message);
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error('Error storing candles:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Store zones in the database
+     */
+    async storeZones(zones: Zone[]) {
+        if (!this.isDatabaseConnected() || zones.length === 0) {
+            return null;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('zones')
+                .insert(zones)
+                .select();
+
+            if (error) {
+                this.logger.error('Failed to store zones:', error.message);
+                return null;
+            }
+
+            return data;
+        } catch (error) {
+            this.logger.error('Error storing zones:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Get all candles for a specific session sorted by timestamp
+     */
+    async getCandlesForSession(sessionId: string, symbolId: string, timeframe: string = '5'): Promise<Candle[]> {
+        if (!this.isDatabaseConnected()) {
             return [];
         }
 
@@ -1696,6 +1768,101 @@ export class SupabaseService implements OnModuleInit {
             return filteredData as Omit<OptionContract, 'security_id'>[];
         } catch (error) {
             this.logger.error('Unexpected error fetching option contracts:', error);
+            // Fetch candles for the given symbol and interval
+            // We'll rely on the caller to handle time range filtering if they have it, 
+            // but for Zones we just need the candles for the relevant session day.
+            const { data, error } = await clientToUse
+                .from('candles')
+                .select('*')
+                .eq('symbol_id', symbolId)
+                .eq('interval', timeframe)
+                .order('timestamp', { ascending: true });
+
+            if (error) {
+                this.logger.error('Failed to fetch candles for session:', error.message);
+                return [];
+            }
+
+            return data || [];
+        } catch (error) {
+            this.logger.error('Error fetching candles:', error);
+            return [];
+        }
+    }
+
+    /**
+     * Get symbol data and session details by session ID
+     */
+    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null }) | null> {
+        if (!this.isDatabaseConnected()) {
+            return null;
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+        const isUsingServiceRole = !!this.serviceRoleClient;
+
+        try {
+            // Join trading_sessions with symbols
+            // First get the session
+            const { data: session, error: sessionError } = await clientToUse
+                .from('trading_sessions')
+                .select('symbol_id, user_id, started_at, ended_at')
+                .eq('id', sessionId)
+                .single();
+
+            if (sessionError || !session) {
+                this.logger.error(`Session not found: ${sessionId}. User role client: ${isUsingServiceRole}. Error: ${JSON.stringify(sessionError)}`);
+                return null;
+            }
+
+            // Now get the symbol data
+            const { data: symbol, error: symbolError } = await clientToUse
+                .from('symbols')
+                .select('*')
+                .or(`id.eq.${session.symbol_id},symbol.eq.${session.symbol_id}`)
+                .single();
+
+            if (symbolError || !symbol) {
+                this.logger.error(`Symbol not found for ID: ${session.symbol_id}`);
+                return null;
+            }
+
+            return {
+                ...symbol,
+                user_id: session.user_id,
+                started_at: session.started_at,
+                ended_at: session.ended_at,
+            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null };
+        } catch (error) {
+            this.logger.error('Error getting symbol data by session ID:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Get all zones for a specific session
+     */
+    async getZonesForSession(sessionId: string): Promise<Zone[]> {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('zones')
+                .select('*')
+                .eq('trading_session_id', sessionId);
+
+            if (error) {
+                this.logger.error('Failed to fetch zones for session:', error.message);
+                return [];
+            }
+
+            return data || [];
+        } catch (error) {
+            this.logger.error('Error fetching zones:', error);
             return [];
         }
     }
