@@ -703,7 +703,7 @@ export default function AutomatePage() {
                             <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column' }}>
                                 <span style={{ fontSize: '10px', color: '#8b949e', fontWeight: 600, letterSpacing: '0.05em' }}>LAST UPDATE</span>
                                 <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: '12px', color: '#e5e7eb', marginTop: '2px' }}>
-                                    {new Date().toLocaleTimeString('en-US', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })}
+                                    {new Date().toLocaleTimeString('en-US', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                                 </span>
                             </div>
 

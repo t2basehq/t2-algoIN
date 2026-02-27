@@ -113,4 +113,140 @@ export class StrategiesService {
     }
     return data;
   }
+
+  // --- Admin Strategy-Symbol Allocation Methods ---
+
+  async getSymbolsForStrategy(strategyId: string) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Make sure strategy exists
+    const { data: strategy, error: stratError } = await client
+      .from('strategies')
+      .select('id, name')
+      .eq('id', strategyId)
+      .single();
+
+    if (stratError || !strategy) {
+      throw new InternalServerErrorException(stratError?.message || 'Strategy not found'); // Should be 404 handled in controller if needed, but throwing 500 covers the base here or custom NotFound
+    }
+
+    // Since joined queries natively might still face schema cache issues depending on how views were built,
+    // let's fetch strategy_symbols, then fetch symbols natively like we did in sessions service.
+    const { data: allocations, error: allocError } = await client
+      .from('strategy_symbols')
+      .select('symbol_id, capital_allocated')
+      .eq('strategy_id', strategyId);
+
+    if (allocError) throw new InternalServerErrorException(allocError.message);
+
+    if (!allocations || allocations.length === 0) return [];
+
+    const symbolIds = allocations.map(a => a.symbol_id);
+
+    const { data: symbols, error: symbolsError } = await client
+      .from('symbols')
+      .select('id, symbol')
+      .in('id', symbolIds);
+
+    if (symbolsError) throw new InternalServerErrorException(symbolsError.message);
+
+    const symbolMap = new Map((symbols || []).map(s => [s.id, s.symbol]));
+
+    return allocations.map(a => ({
+      strategy_id: strategy.id,
+      strategy_name: strategy.name,
+      symbol_id: a.symbol_id,
+      symbol_name: symbolMap.get(a.symbol_id) || null,
+      capital_allocated: a.capital_allocated
+    }));
+  }
+
+  async addSymbolsToStrategy(strategyId: string, symbolIds: string[], capitalAllocated?: number) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Validate strategy exists
+    const { data: strategy, error: stratError } = await client.from('strategies').select('id').eq('id', strategyId).single();
+    if (stratError || !strategy) throw new Error('Strategy not found');
+
+    // Validate symbols exist
+    const { data: symbols, error: symError } = await client.from('symbols').select('id').in('id', symbolIds);
+    if (symError || !symbols || symbols.length !== symbolIds.length) {
+      throw new Error('One or more symbol IDs are invalid');
+    }
+
+    // Insert mappings in batch (ON CONFLICT DO NOTHING handled gracefully by Postgres if keys exist)
+    const records = symbolIds.map(symbolId => ({
+      strategy_id: strategyId,
+      symbol_id: symbolId,
+      capital_allocated: capitalAllocated !== undefined ? capitalAllocated : 0,
+    }));
+
+    const { error: insertError } = await client
+      .from('strategy_symbols')
+      .upsert(records, { onConflict: 'strategy_id,symbol_id' });
+
+    if (insertError) throw new InternalServerErrorException(insertError.message);
+
+    return this.getSymbolsForStrategy(strategyId);
+  }
+
+  async removeSymbolFromStrategy(strategyId: string, symbolId: string) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    const { error } = await client
+      .from('strategy_symbols')
+      .delete()
+      .eq('strategy_id', strategyId)
+      .eq('symbol_id', symbolId);
+
+    if (error) throw new InternalServerErrorException(error.message);
+
+    return { success: true };
+  }
+
+  async replaceSymbolsForStrategy(strategyId: string, symbolIds: string[], capitalAllocated?: number) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Validate strategy exists
+    const { data: strategy, error: stratError } = await client.from('strategies').select('id').eq('id', strategyId).single();
+    if (stratError || !strategy) throw new Error('Strategy not found');
+
+    // Validate symbols exist if any provided
+    if (symbolIds.length > 0) {
+      const { data: symbols, error: symError } = await client.from('symbols').select('id').in('id', symbolIds);
+      if (symError || !symbols || symbols.length !== symbolIds.length) {
+        throw new Error('One or more symbol IDs are invalid');
+      }
+    }
+
+    // "Transaction" via sequential promises
+    // 1. Delete all existing mappings
+    const { error: deleteError } = await client
+      .from('strategy_symbols')
+      .delete()
+      .eq('strategy_id', strategyId);
+
+    if (deleteError) throw new InternalServerErrorException(deleteError.message);
+
+    // 2. Insert new mappings if any
+    if (symbolIds.length > 0) {
+      const records = symbolIds.map(symbolId => ({
+        strategy_id: strategyId,
+        symbol_id: symbolId,
+        capital_allocated: capitalAllocated !== undefined ? capitalAllocated : 0,
+      }));
+
+      const { error: insertError } = await client
+        .from('strategy_symbols')
+        .insert(records);
+
+      if (insertError) throw new InternalServerErrorException(insertError.message);
+    }
+
+    return this.getSymbolsForStrategy(strategyId);
+  }
 }
