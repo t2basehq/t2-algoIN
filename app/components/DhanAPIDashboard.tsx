@@ -5,6 +5,7 @@ import { useDhanProfile } from '../hooks/useDhanProfile';
 import { useDhanCredentials } from '../hooks/useDhanCredentials';
 import { useAuth } from '../contexts/AuthContext';
 import TelegramConnectionModal from './TelegramConnectionModal';
+import ActiveStrategies from './ActiveStrategies';
 
 export default function DhanAPIDashboard() {
     const { profileData, isLoading, error, refreshProfile } = useDhanProfile();
@@ -688,6 +689,11 @@ export default function DhanAPIDashboard() {
                         token expiry time above and update before expiration to
                         avoid service interruptions.
                     </p>
+                </div>
+
+                {/* Active Strategies UI injected below the security notice */}
+                <div style={{ marginTop: '32px' }}>
+                    <ActiveStrategies />
                 </div>
             </div>
 

@@ -47,6 +47,59 @@ export class StrategiesService {
     });
   }
 
+  async getUserStrategyInstances(userId: string) {
+    const client = this.supabase.getClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    const { data: instances, error } = await client
+      .from('strategy_instances')
+      .select(`
+        id,
+        status,
+        mode,
+        started_at,
+        symbol_id,
+        strategy:strategy_id(id, name, type, version, description)
+      `)
+      .eq('user_id', userId)
+      .order('status', { ascending: true }); // 'ACTIVE' comes before 'PAUSED' and 'INACTIVE'
+
+    if (error) {
+      throw new InternalServerErrorException(error.message);
+    }
+
+    if (!instances || instances.length === 0) return [];
+
+    // Manually fetch symbols since foreign key might be missing in schema cache
+    const symbolIds = [...new Set(instances.map(i => i.symbol_id).filter(Boolean))];
+    let symbolMap = new Map();
+    
+    if (symbolIds.length > 0) {
+      const { data: symbolsData } = await client
+        .from('symbols')
+        .select('id, symbol')
+        .in('id', symbolIds);
+        
+      if (symbolsData) {
+        symbolsData.forEach(sym => symbolMap.set(sym.id, sym.symbol));
+      }
+    }
+
+    return instances.map(inst => ({
+      id: inst.id,
+      status: inst.status,
+      mode: inst.mode,
+      started_at: inst.started_at,
+      strategy_id: (inst.strategy as any)?.id,
+      strategy_name: (inst.strategy as any)?.name,
+      strategy_type: (inst.strategy as any)?.type,
+      strategy_version: (inst.strategy as any)?.version,
+      strategy_description: (inst.strategy as any)?.description,
+      symbol_id: inst.symbol_id,
+      symbol_name: symbolMap.get(inst.symbol_id) || 'Unknown',
+    }));
+  }
+
   async activateStrategy(userId: string, strategyId: string, symbolId: string) {
     const client = this.supabase.getClient();
     if (!client) throw new InternalServerErrorException('Supabase client not initialized');
@@ -112,6 +165,63 @@ export class StrategiesService {
       throw new InternalServerErrorException(error.message);
     }
     return data;
+  }
+
+  // Fetch all globally allocated strategies linked to user instances
+  async getAllocatedStrategies(userId: string) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // 1. Fetch allocated strategies via strategy_symbols join
+    const { data: allocations, error: allocError } = await client
+      .from('strategy_symbols')
+      .select(`
+        *,
+        strategy:strategy_id(name, type, version, is_active),
+        symbol:symbol_id(symbol)
+      `);
+
+    if (allocError) {
+      throw new InternalServerErrorException(allocError.message);
+    }
+
+    if (!allocations || allocations.length === 0) return [];
+
+    // 2. Fetch user's active configuration strategy instances
+    const { data: instances, error: instancesError } = await client
+      .from('strategy_instances')
+      .select('strategy_id, symbol_id, status, mode, id')
+      .eq('user_id', userId);
+
+    if (instancesError) {
+      throw new InternalServerErrorException(instancesError.message);
+    }
+
+    const instanceLookup = new Map(
+      (instances || []).map(inst => [`${inst.strategy_id}_${inst.symbol_id}`, inst])
+    );
+
+    // 3. Merge data
+    return allocations.map(a => {
+      const tsId = a.strategy_id;
+      const syId = a.symbol_id;
+      const userInstance = instanceLookup.get(`${tsId}_${syId}`);
+
+      return {
+        strategy_id: tsId,
+        strategy_name: (a.strategy as any)?.name || 'Unknown',
+        type: (a.strategy as any)?.type || 'AUTO',
+        version: (a.strategy as any)?.version || 'v1',
+        is_strategy_active: (a.strategy as any)?.is_active || false,
+        symbol_id: syId,
+        symbol_name: (a.symbol as any)?.symbol || 'Unknown',
+        capital_allocated: a.capital_allocated || 0,
+        // Status checks
+        instance_id: userInstance?.id || null,
+        status: userInstance?.status || 'INACTIVE', // INACTIVE, ACTIVE, PAUSED
+        mode: userInstance?.mode || 'MOCK',       // MOCK, LIVE
+      };
+    });
   }
 
   // --- Admin Strategy-Symbol Allocation Methods ---
