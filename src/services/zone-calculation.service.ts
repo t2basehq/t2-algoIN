@@ -15,31 +15,35 @@ export class ZoneCalculationService {
     async calculateAndStoreZone(sessionId: string) {
         this.logger.log(`[SIMPLIFIED] Calculating zones for session: ${sessionId}`);
 
-        // 1. Get session details
+        // 1. Quick Exit: Check if we ALREADY have zones for this session to avoid redundant processing
+        const existingZones = await this.supabaseService.getZonesForSession(sessionId);
+        if (existingZones && existingZones.length > 0) {
+            this.logger.log(`Session ${sessionId} already has an active zone. Exiting calculation.`);
+            return { zones: existingZones };
+        }
+
+        // 2. Get session details
         const session = await this.supabaseService.getSymbolDataBySessionId(sessionId);
         if (!session) {
             this.logger.error(`Session not found: ${sessionId}`);
             return null;
         }
 
-        const { symbol, started_at } = session;
-        this.logger.log(`Session Started At: ${started_at} for symbol ${symbol}`);
+        const { id: symbolId, symbol, started_at } = session;
+        this.logger.log(`Session Started At: ${started_at} for symbol ${symbol} (ID: ${symbolId})`);
 
-        // 2. Fetch candles for this session
-        const allCandles = await this.supabaseService.getCandlesForSession(sessionId, symbol);
+        // 3. Fetch the last 2 candles for this session
+        // Using descending order limit 2 to avoid timezone mismatch issues and date filtering
+        const sessionCandles = await this.supabaseService.getLastNCandles(symbolId, 2);
 
-        // Filter candles strictly >= started_at (Matching the chart start)
-        const sessionStartTime = new Date(started_at).getTime();
-        const sessionCandles = allCandles.filter(c => new Date(c.timestamp).getTime() >= sessionStartTime);
-
-        this.logger.log(`Found ${sessionCandles.length} candles after the session start time`);
+        this.logger.log(`Found ${sessionCandles.length} recent candles for zone evaluation`);
 
         if (sessionCandles.length < 2) {
-            this.logger.warn(`Not enough candles (${sessionCandles.length}) after start time ${started_at} to find a reversal.`);
+            this.logger.warn(`Not enough candles (${sessionCandles.length}) to evaluate a reversal yet.`);
             return null;
         }
 
-        // 3. Find ALL non-overlapping color reversals
+        // 4. Find the FIRST valid reversal and create zones
         const zonesToStore: Zone[] = [];
 
         for (let i = 1; i < sessionCandles.length; i++) {
@@ -49,12 +53,8 @@ export class ZoneCalculationService {
             const prevColor = prev.close > prev.open ? 'GREEN' : 'RED';
             const currColor = curr.close > curr.open ? 'GREEN' : 'RED';
 
-            // Logs for EVERY check to see where it stops
-            this.logger.log(`Checking pair: ${prev.timestamp} (${prevColor}) and ${curr.timestamp} (${currColor})`);
-
             // Skip Dooji as they don't have a color flip context
             if (prev.close === prev.open || curr.close === curr.open) {
-                this.logger.log(`Skipping: Dooji candle detected at ${prev.timestamp} or ${curr.timestamp}`);
                 continue;
             }
 
@@ -64,22 +64,19 @@ export class ZoneCalculationService {
                 const lowestLow = Math.min(prev.low, curr.low);
                 const range = highestHigh - lowestLow;
 
-                this.logger.log(`Found potential reversal at ${prev.timestamp} -> ${curr.timestamp}. Range: ${range.toFixed(2)}`);
-
                 // 40-Point Range Filter
                 if (range > 40) {
-                    this.logger.log(`SKIPPING: Range too large (${range.toFixed(2)} > 40)`);
-                    continue;
+                    continue; // Skip, range too large
                 }
 
-                // If we reach here, we found a VALID reversal!
+                // If we reach here, we found the FIRST valid new reversal in real-time!
                 const groupId = randomUUID();
-                this.logger.log(`✅ SUCCESS: Found valid reversal with range ${range.toFixed(2)}. Storing...`);
+                this.logger.log(`✅ SUCCESS: Found first valid reversal with range ${range.toFixed(2)} at ${prev.timestamp} -> ${curr.timestamp}. Preparing to store...`);
 
                 // Add HIGH Zone
                 zonesToStore.push({
                     trading_session_id: sessionId,
-                    symbol_id: symbol,
+                    symbol_id: symbolId,
                     zone_group_id: groupId,
                     timeframe: prev.interval,
                     zone_type: 'HIGH',
@@ -93,7 +90,7 @@ export class ZoneCalculationService {
                 // Add LOW Zone
                 zonesToStore.push({
                     trading_session_id: sessionId,
-                    symbol_id: symbol,
+                    symbol_id: symbolId,
                     zone_group_id: groupId,
                     timeframe: prev.interval,
                     zone_type: 'LOW',
@@ -104,18 +101,28 @@ export class ZoneCalculationService {
                     status: 'ACTIVE'
                 });
 
-                // IMPORTANT: Increment i to skip the 'curr' candle so it cannot be reused as 'prev' for the next pair
-                i++;
+                // We only want ONE zone pair per session
+                break;
             }
         }
 
         if (zonesToStore.length === 0) {
-            this.logger.warn(`No valid color reversals (range <= 40) found in ${sessionCandles.length} candles for session ${sessionId}`);
-            return null;
+            this.logger.log(`No new valid color reversals (range <= 40) found in ${sessionCandles.length} candles for session ${sessionId}`);
+            return { zones: [] };
         }
 
-        // 4. Store the zone pairs
-        this.logger.log(`Storing ${zonesToStore.length / 2} zone pairs to database...`);
-        return await this.supabaseService.storeZones(zonesToStore);
+        // 5. Store the new zone pairs
+        this.logger.log(`Storing ${zonesToStore.length} new zones (${zonesToStore.length / 2} pairs) to database...`);
+        const storedZones = await this.supabaseService.storeZones(zonesToStore);
+
+        if (storedZones && storedZones.length > 0) {
+            this.logger.log(`✅ SUCCESS: ${storedZones.length} zones successfully persisted to the database.`);
+        } else {
+            this.logger.error(`❌ ERROR: Zone creation triggered but failed to persist to database.`);
+        }
+
+        return {
+            zones: storedZones || []
+        };
     }
 }
