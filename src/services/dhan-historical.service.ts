@@ -75,19 +75,19 @@ export class DhanHistoricalService {
         const toDate = formatDate(shiftedEndedAt);
 
         // 5. Prepare Dhan API request
-        const requestBody = {
+        const requestBody: any = {
             securityId: security_id,
             exchangeSegment: exchange_segment,
             instrument: instrument || (exchange_segment === 'NSE_INDEX' ? 'INDEX' : 'EQUITY'),
             interval: interval,
-            oi: false,
             fromDate: fromDate,
             toDate: toDate,
         };
 
-        this.logger.log(`Debugging Dates: shiftedStartedAt=${shiftedStartedAt}, shiftedEndedAt=${shiftedEndedAt}`);
-        this.logger.log(`Formatted Dates: fromDate=${fromDate}, toDate=${toDate}`);
-        this.logger.log('Dhan API Request Body: ' + JSON.stringify(requestBody, null, 2));
+        // Dhan strictly rejects the `oi` parameter for non-FNO segments (DH-905 Input_Exception)
+        if (exchange_segment === 'NSE_FNO') {
+            requestBody.oi = false;
+        }
 
         try {
             const apiUrl = `${config.dhan.baseUrl}/v2/charts/intraday`;
@@ -156,6 +156,7 @@ export class DhanHistoricalService {
                 success: true,
                 message: `Successfully fetched and stored ${candles.length} candles and calculated zones`,
                 count: candles.length,
+                data: zoneResult
             };
 
         } catch (error) {

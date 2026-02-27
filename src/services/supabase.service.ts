@@ -139,7 +139,7 @@ export class SupabaseService implements OnModuleInit {
             // Upsert records based on the unique combination of underlying, strike, expiry, and type
             // Note: If you want upsert, you should have a unique constraint on these 4 fields in Postgres
             // Otherwise it will just insert them. Using standard insert here for simplicity.
-            
+
             // To prevent large blocks from failing, chunk them
             const chunkSize = 500;
             for (let i = 0; i < contracts.length; i += chunkSize) {
@@ -1797,6 +1797,38 @@ export class SupabaseService implements OnModuleInit {
             return data || [];
         } catch (error) {
             this.logger.error('Error fetching candles:', error);
+            return [];
+        }
+    }
+
+    /**
+     * Get the last N candles for a specific symbol sorted by timestamp descending
+     */
+    async getLastNCandles(symbolId: string, limit: number, timeframe: string = '5'): Promise<Candle[]> {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data, error } = await clientToUse
+                .from('candles')
+                .select('*')
+                .eq('symbol_id', symbolId)
+                .eq('interval', timeframe)
+                .order('timestamp', { ascending: false })
+                .limit(limit);
+
+            if (error) {
+                this.logger.error('Failed to fetch last N candles:', error.message);
+                return [];
+            }
+
+            // Return in chronological order (ascending) for zone calculation logic
+            return (data || []).reverse();
+        } catch (error) {
+            this.logger.error('Error fetching last N candles:', error);
             return [];
         }
     }
