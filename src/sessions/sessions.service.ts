@@ -5,6 +5,49 @@ import { SupabaseService } from '../services/supabase.service.js';
 export class SessionsService {
     constructor(private readonly supabase: SupabaseService) { }
 
+    async getSessions(userId: string) {
+        const client = this.supabase.getServiceRoleClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        // Fetch sessions and their related strategy instances
+        const { data: sessions, error } = await client
+            .from('trading_sessions')
+            .select(`
+                *,
+                strategy_instance:strategy_instance_id (*)
+            `)
+            .eq('user_id', userId)
+            .order('started_at', { ascending: false });
+
+        if (error) {
+            throw new InternalServerErrorException(error.message);
+        }
+
+        if (!sessions || sessions.length === 0) return [];
+
+        // Extract unique IDs to fetch related names manually to bypass schema cache errors
+        const symbolIds = [...new Set(sessions.map(s => s.symbol_id).filter(Boolean))];
+        const strategyIds = [...new Set(sessions.map(s => s.strategy_instance?.strategy_id).filter(Boolean))];
+
+        const [symbolsRes, strategiesRes] = await Promise.all([
+            symbolIds.length > 0 ? client.from('symbols').select('id, symbol').in('id', symbolIds) : { data: [] },
+            strategyIds.length > 0 ? client.from('strategies').select('id, name, type').in('id', strategyIds) : { data: [] }
+        ]);
+
+        const symbolMap = new Map((symbolsRes.data || []).map(s => [s.id, s]));
+        const strategyMap = new Map((strategiesRes.data || []).map(s => [s.id, s]));
+
+        // Stitch the names back into each object
+        return sessions.map(session => {
+            const enrichedSession: any = { ...session };
+            if (enrichedSession.strategy_instance) {
+                enrichedSession.strategy_instance.symbols = symbolMap.get(session.symbol_id) || null;
+                enrichedSession.strategy_instance.strategies = strategyMap.get(enrichedSession.strategy_instance.strategy_id) || null;
+            }
+            return enrichedSession;
+        });
+    }
+
     async startSession(userId: string, strategyId: string, symbolId: string) {
         const client = this.supabase.getServiceRoleClient();
         if (!client) throw new InternalServerErrorException('Supabase client not initialized');

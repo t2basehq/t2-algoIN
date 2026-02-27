@@ -301,6 +301,12 @@ export default function AutomatePage() {
         authFetcher,
         { revalidateOnFocus: true }
     );
+    // Poll sessions data periodically to get the latest active trade session statuses
+    const { data: sessionsData, mutate: mutateSessions } = useSWR(
+        session?.access_token ? ['/api/v1/sessions', session.access_token] : null,
+        authFetcher,
+        { refreshInterval: 5000 }
+    );
     const strategies = strategiesData || [];
 
     // Dropdown state for sidebar
@@ -318,25 +324,105 @@ export default function AutomatePage() {
         return allSymbolsResponse?.data?.filter(s => s.automation_enabled) || [];
     }, [allSymbolsResponse]);
 
-    // Active strategies for the selected instrument
-    const activeStrategies = useMemo(() => {
-        if (!selectedInstrument || !strategies) return [];
-        return strategies.filter((strategy: any) => {
-            const instance = strategy.instances?.find((inst: any) => inst.symbol_id === selectedInstrument.id);
-            return instance?.status === 'ACTIVE';
-        });
-    }, [strategies, selectedInstrument]);
+    // Available strategies
+    const availableStrategies = useMemo(() => {
+        if (!strategies) return [];
+        return strategies;
+    }, [strategies]);
 
     const [selectedStrategyTab, setSelectedStrategyTab] = useState<any>(null);
 
-    // Default the selected tab to the first active strategy if not set
+    // Default the selected tab to the first strategy if not set
     useEffect(() => {
-        if (activeStrategies.length > 0 && (!selectedStrategyTab || !activeStrategies.find((s: any) => s.id === selectedStrategyTab.id))) {
-            setSelectedStrategyTab(activeStrategies[0]);
-        } else if (activeStrategies.length === 0) {
+        if (availableStrategies.length > 0 && (!selectedStrategyTab || !availableStrategies.find((s: any) => s.id === selectedStrategyTab.id))) {
+            setSelectedStrategyTab(availableStrategies[0]);
+        } else if (availableStrategies.length === 0) {
             setSelectedStrategyTab(null);
         }
-    }, [activeStrategies, selectedStrategyTab]);
+    }, [availableStrategies, selectedStrategyTab]);
+
+    const [isActivatingSession, setIsActivatingSession] = useState(false);
+    const [isStartingSession, setIsStartingSession] = useState(false);
+    const [isStoppingSession, setIsStoppingSession] = useState(false);
+
+    const handleActivateTradeSession = async (strategyId: string) => {
+        if (!selectedInstrument) return;
+        setIsActivatingSession(true);
+        try {
+            const res = await fetch(`/api/v1/strategies/${strategyId}/activate`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${session?.access_token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ symbol_id: selectedInstrument.id })
+            });
+
+            if (res.ok) {
+                toast.success('Strategy Added to Dashboard!');
+                mutateStrategies(); // Refresh SWR data
+            } else {
+                const err = await res.json();
+                toast.error(err.message || 'Failed to add strategy');
+            }
+        } catch (e) {
+            toast.error('Error adding strategy');
+        } finally {
+            setIsActivatingSession(false);
+        }
+    };
+
+    const handleStartTradeSession = async (strategyId: string) => {
+        if (!selectedInstrument) return;
+        setIsStartingSession(true);
+        try {
+            const res = await fetch(`/api/v1/sessions/start`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${session?.access_token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ strategy_id: strategyId, symbol_id: selectedInstrument.id })
+            });
+
+            if (res.ok) {
+                toast.success('Trade session started!');
+                mutateSessions(); // Refresh sessions data
+            } else {
+                const err = await res.json();
+                toast.error(err.message || 'Failed to start trade session');
+            }
+        } catch (e) {
+            toast.error('Error starting trade session');
+        } finally {
+            setIsStartingSession(false);
+        }
+    };
+
+    const handleStopTradeSession = async (sessionId: string) => {
+        setIsStoppingSession(true);
+        try {
+            const res = await fetch(`/api/v1/sessions/stop/${sessionId}`, {
+                method: 'PATCH',
+                headers: {
+                    Authorization: `Bearer ${session?.access_token}`,
+                    'Content-Type': 'application/json'
+                }
+            });
+
+            if (res.ok) {
+                toast.success('Trade session stopped successfully!');
+                mutateSessions(); // Refresh sessions data
+            } else {
+                const err = await res.json();
+                toast.error(err.message || 'Failed to stop trade session');
+            }
+        } catch (e) {
+            toast.error('Error stopping trade session');
+        } finally {
+            setIsStoppingSession(false);
+        }
+    };
 
     // Set default selected instrument to Nifty 50
     useEffect(() => {
@@ -580,7 +666,210 @@ export default function AutomatePage() {
             );
         }
 
+        if (tabName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
+            const instance = selectedStrategyTab.instances?.find((inst: any) => inst.symbol_id === selectedInstrument?.id);
+            const isStrategyConfigured = instance?.status === 'ACTIVE';
+
+            // Find an active session for this specific strategy instance
+            const activeSessionForInstance = sessionsData?.find((s: any) => 
+                s.strategy_instance_id === instance?.id && s.status === 'ACTIVE'
+            );
+
+            // Lifecycle logic real mapping based on an active session
+            // If activeSessionForInstance exists, it has started the zone creation, so first 3 steps are generally mapped to completed for the UI mockup
+            const isActive = !!activeSessionForInstance;
+            const isSessionStopped = sessionsData?.some((s: any) => s.strategy_instance_id === instance?.id && s.status === 'CLOSED');
+
+            const steps = [
+                { label: 'ZONE CREATED', status: isActive ? 'completed' : 'pending' },
+                { label: 'STRIKES PREPARED', status: isActive ? 'completed' : 'pending' },
+                { label: 'PREMIUM FETCHED', status: isActive ? 'completed' : 'pending' },
+                { label: 'SL COMPUTED', status: isActive ? 'active' : 'pending' },
+                { label: 'BREAKOUT WAITING', status: 'pending' },
+            ];
+
+            return (
+                <div style={{ padding: '24px' }}>
+                    
+                    {/* Header Row */}
+                    <div className="auto-header-row" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        <div className="auto-header-titles">
+                            <h1 className="auto-title">{selectedStrategyTab.name || 'Twin Pair Strategy'}</h1>
+                            <p className="auto-subtitle">{selectedStrategyTab.description || 'Real-time zone monitoring and automated strike premium computation.'}</p>
+                        </div>
+                        
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                            {/* LAST UPDATE block */}
+                            <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column' }}>
+                                <span style={{ fontSize: '10px', color: '#8b949e', fontWeight: 600, letterSpacing: '0.05em' }}>LAST UPDATE</span>
+                                <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: '12px', color: '#e5e7eb', marginTop: '2px' }}>
+                                    {new Date().toLocaleTimeString('en-US', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })}
+                                </span>
+                            </div>
+
+                            {/* Session Button moved to header */}
+                            {!isStrategyConfigured ? (
+                                <button
+                                    onClick={() => handleActivateTradeSession(selectedStrategyTab.id)}
+                                    disabled={isActivatingSession || !selectedInstrument}
+                                    style={{
+                                        background: 'rgba(255,255,255,0.05)',
+                                        color: 'white',
+                                        border: '1px solid rgba(255,255,255,0.1)',
+                                        padding: '8px 16px',
+                                        borderRadius: '8px',
+                                        fontSize: '13px',
+                                        fontWeight: 500,
+                                        cursor: isActivatingSession ? 'not-allowed' : 'pointer',
+                                        opacity: isActivatingSession ? 0.7 : 1,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: '8px',
+                                        transition: 'all 0.2s',
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'; }}
+                                >
+                                    {isActivatingSession ? 'Adding...' : 'Add Trade Session'}
+                                </button>
+                            ) : !activeSessionForInstance ? (
+                                <button
+                                    onClick={() => handleStartTradeSession(selectedStrategyTab.id)}
+                                    disabled={isStartingSession || !selectedInstrument}
+                                    style={{
+                                        background: 'transparent',
+                                        color: '#10b981',
+                                        border: '1px solid rgba(16, 185, 129, 0.4)',
+                                        padding: '8px 16px',
+                                        borderRadius: '8px',
+                                        fontSize: '13px',
+                                        fontWeight: 500,
+                                        cursor: isStartingSession ? 'not-allowed' : 'pointer',
+                                        opacity: isStartingSession ? 0.7 : 1,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        transition: 'all 0.2s',
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(16,185,129,0.1)'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                                >
+                                    {isStartingSession ? 'Starting...' : 'Start Session'}
+                                </button>
+                            ) : (
+                                <button
+                                    onClick={() => handleStopTradeSession(activeSessionForInstance.id)}
+                                    disabled={isStoppingSession || !selectedInstrument}
+                                    style={{
+                                        background: 'transparent',
+                                        color: '#f87171',
+                                        border: '1px solid rgba(248, 113, 113, 0.4)',
+                                        padding: '8px 16px',
+                                        borderRadius: '8px',
+                                        fontSize: '13px',
+                                        fontWeight: 500,
+                                        cursor: isStoppingSession ? 'not-allowed' : 'pointer',
+                                        opacity: isStoppingSession ? 0.7 : 1,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        transition: 'all 0.2s',
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(248,113,113,0.1)'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                                >
+                                    {isStoppingSession ? 'Stopping...' : 'Stop Session'}
+                                </button>
+                            )}
+
+                            {/* Active Status System badge */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: isActive ? 'rgba(16, 185, 129, 0.08)' : isSessionStopped ? 'rgba(248, 113, 113, 0.08)' : 'rgba(255, 255, 255, 0.05)', border: `1px solid ${isActive ? 'rgba(16, 185, 129, 0.2)' : isSessionStopped ? 'rgba(248, 113, 113, 0.2)' : 'rgba(255,255,255,0.1)'}`, padding: '8px 16px', borderRadius: '24px', color: isActive ? '#10b981' : isSessionStopped ? '#f87171' : '#6e7681', fontSize: '13px', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: isActive ? '#10b981' : isSessionStopped ? '#f87171' : '#6e7681', boxShadow: isActive ? '0 0 8px rgba(16,185,129,0.8)' : isSessionStopped ? '0 0 8px rgba(248,113,113,0.8)' : 'none' }} />
+                                {isActive ? 'Session Active' : isSessionStopped ? 'Session Closed' : 'Session Idle'}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* PIPELINE / LIFECYCLE CARD */}
+                    <div style={{ background: '#12141a', border: '1px solid #1e222b', borderRadius: '16px', padding: '32px 0px', position: 'relative', marginTop: '16px', overflow: 'hidden' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', padding: '0 48px' }}>
+                            
+                            {/* Background Connecting Line */}
+                            <div style={{ position: 'absolute', top: '18px', left: '72px', right: '72px', height: '2px', display: 'flex', zIndex: 0 }}>
+                                {steps.map((step, index) => {
+                                    if (index === steps.length - 1) return null;
+                                    const nextStep = steps[index + 1];
+                                    const isGreen = step.status === 'completed' && nextStep.status !== 'pending';
+                                    return (
+                                        <div key={`line-${index}`} style={{ flex: 1, background: isGreen ? '#10b981' : '#2d333b', transition: 'background 0.3s' }} />
+                                    );
+                                })}
+                            </div>
+
+                            {/* Pipeline Nodes */}
+                            {steps.map((step, index) => {
+                                const isCompleted = step.status === 'completed';
+                                const isActiveNode = step.status === 'active';
+                                const isPending = step.status === 'pending';
+
+                                return (
+                                    <div key={index} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, width: '120px' }}>
+                                        <div style={{
+                                            width: '38px', height: '38px', borderRadius: '50%',
+                                            display: 'flex', justifyContent: 'center', alignItems: 'center',
+                                            background: isCompleted ? '#10b981' : isActiveNode ? '#3b82f6' : '#1e222b',
+                                            boxShadow: isActiveNode ? '0 0 0 6px rgba(59, 130, 246, 0.2), 0 0 16px rgba(59, 130, 246, 0.6)' : isCompleted ? '0 0 16px rgba(16, 185, 129, 0.4)' : 'none',
+                                            border: isPending ? '1.5px solid #2d333b' : 'none',
+                                            transition: 'all 0.3s ease'
+                                        }}>
+                                            {isCompleted && (
+                                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                    <polyline points="20 6 9 17 4 12" />
+                                                </svg>
+                                            )}
+                                            {isActiveNode && (
+                                                <svg className="spin-animation" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
+                                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19"/>
+                                                </svg>
+                                            )}
+                                            {isPending && (
+                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
+                                                </svg>
+                                            )}
+                                        </div>
+                                        <div style={{
+                                            marginTop: '16px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            letterSpacing: '0.05em',
+                                            color: isCompleted ? '#10b981' : isActiveNode ? '#3b82f6' : '#6e7681',
+                                            textAlign: 'center',
+                                            transition: 'color 0.3s',
+                                            maxWidth: '96px',
+                                            lineHeight: 1.3
+                                        }}>
+                                            {step.label}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                    {/* Inject spin animation globally block if it doesn't exist */}
+                    <style dangerouslySetInnerHTML={{__html: `
+                        @keyframes spin { 100% { transform: rotate(360deg); } }
+                    `}} />
+                </div>
+            );
+        }
+
         // Catch-all empty state for active strategies we haven't built out full UI for yet
+
         return (
             <div className="auto-header-row">
                 <div className="auto-header-titles">
@@ -787,9 +1076,9 @@ export default function AutomatePage() {
                         </div>
 
                         <div className="auto-sidebar-section">
-                            <p className="auto-section-label" style={{ marginTop: '16px' }}>ACTIVE STRATEGIES</p>
+                            <p className="auto-section-label" style={{ marginTop: '16px' }}>STRATEGIES</p>
                             <div className="auto-strategy-list">
-                                {activeStrategies.length > 0 ? activeStrategies.map((strategy: any, index: number) => {
+                                {availableStrategies.length > 0 ? availableStrategies.map((strategy: any, index: number) => {
                                     const isSelected = selectedStrategyTab?.id === strategy.id;
                                     
                                     // Determine icon background based on index to mock different strategies
@@ -839,7 +1128,7 @@ export default function AutomatePage() {
                                     );
                                 }) : (
                                     <div style={{ padding: '12px', fontSize: '13px', color: '#8b949e', textAlign: 'center' }}>
-                                        No active strategies
+                                        No available strategies
                                     </div>
                                 )}
                             </div>

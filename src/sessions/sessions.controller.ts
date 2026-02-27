@@ -1,7 +1,8 @@
-import { Controller, Post, Patch, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, UseGuards } from '@nestjs/common';
 import { SessionsService } from './sessions.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
+import { SkipCache } from '../common/decorators/cache.decorator.js';
 import { DhanHistoricalService } from '../services/dhan-historical.service.js';
 import { IntradayHistoricalRequestDto } from '../common/dto/intraday-historical-request.dto.js';
 
@@ -12,6 +13,12 @@ export class SessionsController {
         private readonly sessionsService: SessionsService,
         private readonly dhanHistoricalService: DhanHistoricalService,
     ) { }
+
+    @Get()
+    @SkipCache()
+    async getSessions(@CurrentUserId() userId: string) {
+        return this.sessionsService.getSessions(userId);
+    }
 
     @Post('start')
     async startSession(
