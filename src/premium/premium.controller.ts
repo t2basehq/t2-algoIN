@@ -1,11 +1,11 @@
 import { Controller, Post, Param, HttpException, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiParam } from '@nestjs/swagger';
-import { PremiumService } from './premium.service.js';
+import { PremiumFetchService } from './premium-fetch.service.js';
 
 @ApiTags('Premium')
 @Controller('api/v1/premium')
 export class PremiumController {
-  constructor(private readonly premiumService: PremiumService) {}
+  constructor(private readonly premiumService: PremiumFetchService) {}
 
   @Post('fetch/:zoneGroupId')
   @ApiOperation({ summary: 'Fetch and save option premium 5m candles for a zone group' })

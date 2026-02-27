@@ -2,8 +2,8 @@ import { Injectable, Logger, NotFoundException, InternalServerErrorException } f
 import { SupabaseService } from '../services/supabase.service.js';
 
 @Injectable()
-export class SlService {
-    private readonly logger = new Logger(SlService.name);
+export class SlCalculationService {
+    private readonly logger = new Logger(SlCalculationService.name);
 
     constructor(private readonly supabaseService: SupabaseService) {}
 
@@ -15,7 +15,7 @@ export class SlService {
         // 1. Fetch Zone Details to get timeframe boundaries
         const { data: zones, error: zoneError } = await client
             .from('zones')
-            .select('start_time, end_time')
+            .select('start_time, end_time, trading_session_id')
             .eq('zone_group_id', zoneGroupId)
             .limit(1);
 
@@ -25,6 +25,18 @@ export class SlService {
         }
 
         const zone = zones[0];
+        const sessionId = zone.trading_session_id;
+
+        // Audit Log: SL Start
+        await client.from('audit_logs').insert([{
+            session_id: sessionId || null,
+            zone_group_id: zoneGroupId,
+            event_type: 'SL_CALCULATION_START',
+            level: 'INFO',
+            message: `Starting SL computation for Zone Group: ${zoneGroupId}`,
+            context: {}
+        }]);
+
         if (!zone.start_time || !zone.end_time) {
             this.logger.error(`[SL-Engine] invalid zone times for: ${zoneGroupId}`);
             throw new InternalServerErrorException('Zone start and end times must be defined');
@@ -61,23 +73,43 @@ export class SlService {
         for (const strike of strikes) {
             const contractId = strike.option_contract_id;
             
-            // 4. Get MIN(low)
+            // 4. Get MIN(low) after validating exactly 2 candles exist
             const { data: candles, error: candleError } = await client
                 .from('option_candles_5m')
-                .select('low')
+                .select('low, time')
                 .eq('option_contract_id', contractId)
                 .gte('time', fromTimeIso)
                 .lte('time', toTimeIso)
-                .order('low', { ascending: true })
-                .limit(1);
+                .order('time', { ascending: true });
+                
 
-            if (candleError || !candles || candles.length === 0) {
-                this.logger.error(`[SL-Engine] No candles found for contract ${contractId} between ${fromTimeIso} and ${toTimeIso}`);
-                 // Based on specific instructions: If no candles found -> throw error
-                throw new InternalServerErrorException(`Missing candle data for SL calculation on contract ${contractId}`);
+            if (candleError) {
+                this.logger.error(`[SL-Engine] Error fetching candles for contract ${contractId}: ${candleError.message}`);
+                throw new InternalServerErrorException(`Database error fetching candles for SL computation on contract ${contractId}`);
             }
 
-            const lowestLow = Number(candles[0].low);
+            if (!candles || candles.length !== 2) {
+                const count = candles ? candles.length : 0;
+                const warnMsg = `[SL-Engine] Expected exactly 2 candles for SL calculation on contract ${contractId}, but found ${count}. Skipping SL computation.`;
+                this.logger.warn(warnMsg);
+                
+                // Insert WARN audit log
+                await client.from('audit_logs').insert([{
+                    session_id: sessionId || null,
+                    zone_group_id: zoneGroupId,
+                    option_contract_id: contractId,
+                    event_type: 'SL_CALCULATION_WARNING',
+                    level: 'WARN',
+                    message: warnMsg,
+                    context: { count, fromTimeIso, toTimeIso }
+                }]);
+
+                // Return controlled error for this strike
+                throw new InternalServerErrorException(`Invalid candle count (${count}) for SL calculation on contract ${contractId}`);
+            }
+
+            // Find the MIN(low) programmatically now that we have the 2 candles
+            const lowestLow = Math.min(Number(candles[0].low), Number(candles[1].low));
 
             // 5. Compute SL logic
             // SL = lowest_low - (lowest_low * 0.01) => lowest_low * 0.99
@@ -120,6 +152,16 @@ export class SlService {
         }
 
         this.logger.log(`[SL-Engine] Successfully calculated and saved SL for ${results.length} contracts.`);
+
+        // Audit Log: SL Success
+        await client.from('audit_logs').insert([{
+            session_id: sessionId || null,
+            zone_group_id: zoneGroupId,
+            event_type: 'SL_CALCULATION_SUCCESS',
+            level: 'INFO',
+            message: `Successfully calculated and saved SL for ${results.length} contracts.`,
+            context: { contractsProcessed: results.length }
+        }]);
 
         // 7. Return payload
         return {
