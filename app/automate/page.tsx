@@ -324,22 +324,41 @@ export default function AutomatePage() {
         return allSymbolsResponse?.data?.filter(s => s.automation_enabled) || [];
     }, [allSymbolsResponse]);
 
-    // Available strategies
-    const availableStrategies = useMemo(() => {
-        if (!strategies) return [];
-        return strategies;
-    }, [strategies]);
+    const { data: userInstancesData, mutate: mutateUserInstances } = useSWR<any>(
+        session?.access_token ? ['/api/v1/strategies/instances', session.access_token] : null,
+        authFetcher,
+        { revalidateOnFocus: true }
+    );
+    const userStrategyInstances = Array.isArray(userInstancesData) ? userInstancesData : (userInstancesData?.data || []);
 
     const [selectedStrategyTab, setSelectedStrategyTab] = useState<any>(null);
 
-    // Default the selected tab to the first strategy if not set
+    // Default the selected tab to the first strategy instance if not set
     useEffect(() => {
-        if (availableStrategies.length > 0 && (!selectedStrategyTab || !availableStrategies.find((s: any) => s.id === selectedStrategyTab.id))) {
-            setSelectedStrategyTab(availableStrategies[0]);
-        } else if (availableStrategies.length === 0) {
+        if (userStrategyInstances.length > 0 && (!selectedStrategyTab || !userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id))) {
+            setSelectedStrategyTab(userStrategyInstances[0]);
+        } else if (userStrategyInstances.length === 0) {
             setSelectedStrategyTab(null);
         }
-    }, [availableStrategies, selectedStrategyTab]);
+    }, [userStrategyInstances, selectedStrategyTab]);
+
+    // Derive selectedInstrument implicitly from the active tab symbol_id
+    const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
+        if (!selectedStrategyTab) return null;
+        return {
+            id: selectedStrategyTab.symbol_id,
+            symbol: selectedStrategyTab.symbol_name,
+            // Mock other necessary fields if required by existing UI handlers
+            exchange: 'NSE', 
+            automation_enabled: true
+        } as SymbolResult;
+    }, [selectedStrategyTab]);
+
+    useEffect(() => {
+        if (derivedSelectedInstrument) {
+            setSelectedInstrument(derivedSelectedInstrument);
+        }
+    }, [derivedSelectedInstrument]);
 
     const [isActivatingSession, setIsActivatingSession] = useState(false);
     const [isStartingSession, setIsStartingSession] = useState(false);
@@ -534,8 +553,27 @@ export default function AutomatePage() {
                         </div>
                     </div>
 
-                    {/* ── Controls Bar (Switch + Search) ── */}
-                    <div className="auto-controls-bar">
+                    {selectedStrategyTab.status !== 'ACTIVE' && (
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
+                            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <line x1="12" y1="8" x2="12" y2="12"></line>
+                                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                            </svg>
+                            <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>Strategy is Paused</h2>
+                            <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
+                                This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
+                            </p>
+                            <p style={{ marginTop: '16px', fontSize: '14px' }}>
+                                Head over to <strong style={{ color: 'white' }}>Profile → Active Strategies</strong> to reactivate it.
+                            </p>
+                        </div>
+                    )}
+
+                    {selectedStrategyTab.status === 'ACTIVE' && (
+                        <>
+                            {/* ── Controls Bar (Switch + Search) ── */}
+                            <div className="auto-controls-bar">
                         <button 
                             className={`auto-master-switch ${isCurrentEngineActive ? 'switch-running' : 'switch-stopped'} ${isTogglingEngine ? 'switch-processing' : ''}`}
                             onClick={handleToggleEngine}
@@ -663,10 +701,12 @@ export default function AutomatePage() {
                         )}
                     </div>
                 </>
-            );
-        }
+            )}
+            </>
+        );
+    }
 
-        if (tabName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
+    if (tabName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
             const instance = selectedStrategyTab.instances?.find((inst: any) => inst.symbol_id === selectedInstrument?.id);
             const isStrategyConfigured = instance?.status === 'ACTIVE';
 
@@ -1039,47 +1079,13 @@ export default function AutomatePage() {
                 <div className={`auto-root ${isKilled ? 'killswitch-active' : ''}`}>
                     {/* ── Left Sidebar ── */}
                     <aside className="auto-sidebar">
-                        <div className="auto-sidebar-section">
-                            <p className="auto-section-label">ACTIVE INSTRUMENT</p>
-                            <div className="auto-instrument-dropdown-container">
-                                <div 
-                                    className="auto-instrument-select"
-                                    onClick={() => setIsInstDropdownOpen(!isInstDropdownOpen)}
-                                >
-                                    <span>{selectedInstrument ? selectedInstrument.symbol : 'Loading...'}</span>
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.5, transform: isInstDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg>
-                                </div>
-                                {isInstDropdownOpen && (
-                                    <div className="auto-instrument-dropdown-menu">
-                                        {enabledSymbols.map(sym => (
-                                            <div 
-                                                key={sym.id} 
-                                                className={`auto-instrument-dropdown-item ${selectedInstrument?.id === sym.id ? 'active' : ''}`}
-                                                onClick={() => {
-                                                    setSelectedInstrument(sym);
-                                                    setIsInstDropdownOpen(false);
-                                                }}
-                                            >
-                                                {sym.symbol}
-                                            </div>
-                                        ))}
-                                        {enabledSymbols.length === 0 && (
-                                            <div className="auto-instrument-dropdown-item" style={{ color: '#6e7681', cursor: 'default' }}>
-                                                No active instruments
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
+                        {/* Hidden the Active Instrument Selector, left in DOM if needed later or removed completely */}
 
                         <div className="auto-sidebar-section">
                             <p className="auto-section-label" style={{ marginTop: '16px' }}>STRATEGIES</p>
                             <div className="auto-strategy-list">
-                                {availableStrategies.length > 0 ? availableStrategies.map((strategy: any, index: number) => {
-                                    const isSelected = selectedStrategyTab?.id === strategy.id;
+                                {userStrategyInstances.length > 0 ? userStrategyInstances.map((instance: any, index: number) => {
+                                    const isSelected = selectedStrategyTab?.id === instance.id;
                                     
                                     // Determine icon background based on index to mock different strategies
                                     let iconClass = 'icon-blue';
@@ -1107,22 +1113,35 @@ export default function AutomatePage() {
                                         );
                                     }
 
+                                    const isActive = instance.status === 'ACTIVE';
+
                                     return (
                                         <button 
-                                            key={strategy.id} 
+                                            key={instance.id} 
                                             className={`auto-strategy-item ${isSelected ? 'active' : ''}`}
                                             onClick={(e) => {
                                                 e.preventDefault();
-                                                setSelectedStrategyTab(strategy);
+                                                setSelectedStrategyTab(instance);
                                             }}
-                                            style={{ cursor: 'pointer', textAlign: 'left', background: isSelected ? 'rgba(255, 255, 255, 0.05)' : 'transparent' }}
+                                            style={{ cursor: 'pointer', textAlign: 'left', background: isSelected ? 'rgba(255, 255, 255, 0.05)' : 'transparent', display: 'flex', alignItems: 'center', width: '100%', position: 'relative' }}
                                         >
-                                            <div className={`auto-strategy-icon ${iconClass}`}>
-                                                {IconSvg}
-                                            </div>
-                                            <div className="auto-strategy-info">
-                                                <span className="auto-strategy-name">{strategy.name}</span>
-                                                <span className="auto-strategy-desc">{strategy.description || 'Automation Strategy'}</span>
+                                            <div className="auto-strategy-item-content" style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+                                                <div className={`auto-strategy-icon ${iconClass}`}>
+                                                    {IconSvg}
+                                                </div>
+                                                <div className="auto-strategy-info" style={{ flex: 1 }}>
+                                                    <span className="auto-strategy-name">{instance.strategy_name}</span>
+                                                    <span className="auto-strategy-desc">{instance.symbol_name}</span>
+                                                </div>
+                                                <div style={{
+                                                    width: '8px',
+                                                    height: '8px',
+                                                    borderRadius: '50%',
+                                                    background: isActive ? '#10b981' : '#f59e0b',
+                                                    boxShadow: isActive ? '0 0 8px rgba(16, 185, 129, 0.6)' : 'none',
+                                                    marginLeft: '12px',
+                                                    flexShrink: 0
+                                                }} title={isActive ? 'Active' : 'Paused'}></div>
                                             </div>
                                         </button>
                                     );
