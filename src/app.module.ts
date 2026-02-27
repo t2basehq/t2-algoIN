@@ -12,6 +12,10 @@ import { MarketWebSocketModule } from './websocket/market.module.js';
 import { SystemModule } from './system/system.module.js';
 import { ApiModule } from './api/api.module.js';
 import { PortfolioModule } from './portfolio/portfolio.module.js';
+import { ScheduleModule } from '@nestjs/schedule';
+import { DhanSyncService } from './services/dhan-sync.service.js';
+import { SyncCron } from './services/sync.cron.js';
+import { ZoneCalculationService } from './services/zone-calculation.service.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
@@ -44,6 +48,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
       },
     ]),
     EventEmitterModule.forRoot(),
+    ScheduleModule.forRoot(),
     MarketModule,
     MarketWebSocketModule, // WebSocket for real-time market data
     SystemModule,
@@ -74,6 +79,9 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
       provide: APP_FILTER,
       useClass: HttpExceptionFilter,
     },
+    DhanSyncService,
+    ZoneCalculationService,
+    SyncCron,
   ],
 })
 export class AppModule { }

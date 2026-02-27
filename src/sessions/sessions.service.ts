@@ -1,9 +1,15 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, NotFoundException, Logger } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
+import { DhanSyncService } from '../services/dhan-sync.service.js';
 
 @Injectable()
 export class SessionsService {
-    constructor(private readonly supabase: SupabaseService) { }
+    private readonly logger = new Logger(SessionsService.name);
+
+    constructor(
+        private readonly supabase: SupabaseService,
+        private readonly dhanSyncService: DhanSyncService,
+    ) { }
 
     async startSession(userId: string, strategyId: string, symbolId: string) {
         const client = this.supabase.getServiceRoleClient();
@@ -42,6 +48,13 @@ export class SessionsService {
         if (sessionError) {
             throw new InternalServerErrorException(sessionError.message);
         }
+
+        // 3. Automatically backfill historical structural data for this session to perfectly align with cron logic.
+        // We let this run asynchronously so it doesn't block the API return time.
+        this.dhanSyncService.backfillSessionCandles(session.id, new Date(session.started_at))
+            .catch(err => {
+                this.logger.error(`Background backfill failed for newly started session ${session.id}`, err);
+            });
 
         return session;
     }
