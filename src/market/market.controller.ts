@@ -239,6 +239,46 @@ export class MarketController {
     }
 
     /**
+     * POST /api/v1/market/instruments/:symbolId/sync-options
+     * Fetch from DhanHQ and store option contracts in database
+     */
+    @Post('instruments/:symbolId/sync-options')
+    @UseGuards(SupabaseAuthGuard)
+    @ApiBearerAuth()
+    @Throttle({ default: { limit: 10, ttl: 60000 } }) // 10 requests per minute
+    @ApiOperation({
+        summary: 'Sync Option Contracts',
+        description: 'Fetches active option contracts from DhanHQ and updates the database. Uses the underlying symbol derived from the provided symbol UUID.',
+    })
+    @ApiParam({
+        name: 'symbolId',
+        description: 'UUID of the underlying symbol from the symbols table',
+        example: '123e4567-e89b-12d3-a456-426614174000',
+    })
+    @ApiOkResponse({
+        description: 'Contracts synchronized successfully',
+    })
+    @ApiResponse({
+        status: 404,
+        description: 'Symbol not found',
+    })
+    async syncOptionContracts(
+        @CurrentUserId() userId: string,
+        @Param('symbolId') symbolId: string,
+    ) {
+        const result = await this.marketService.syncOptionContracts(
+            userId,
+            symbolId,
+        );
+
+        return {
+            success: true,
+            data: result,
+            timestamp: new Date().toISOString(),
+        };
+    }
+
+    /**
      * GET /api/v1/market/instruments/:symbolId/options
      * Fetch option contracts for UI with expiry filters
      */

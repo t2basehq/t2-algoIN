@@ -131,22 +131,45 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Bulk Upsert Option Contracts
+     * Ensures duplicates are not added by checking `security_id`
      */
     async saveOptionContracts(contracts: OptionContract[]): Promise<boolean> {
         if (!this.isDatabaseConnected() || contracts.length === 0) return false;
 
         try {
-            // Upsert records based on the unique combination of underlying, strike, expiry, and type
-            // Note: If you want upsert, you should have a unique constraint on these 4 fields in Postgres
-            // Otherwise it will just insert them. Using standard insert here for simplicity.
-
-            // To prevent large blocks from failing, chunk them
             const chunkSize = 500;
             for (let i = 0; i < contracts.length; i += chunkSize) {
                 const chunk = contracts.slice(i, i + chunkSize);
+                
+                // Get all security IDs in this chunk to prevent duplicates
+                const securityIds = chunk
+                    .map(c => c.security_id)
+                    .filter(id => id !== undefined && id !== null);
+
+                let filteredChunk = chunk;
+
+                if (securityIds.length > 0) {
+                    // Fetch existing ones from the database
+                    const { data: existingRecords } = await this.client
+                        .from('option_contracts')
+                        .select('security_id')
+                        .in('security_id', securityIds);
+
+                    const existingSet = new Set(existingRecords?.map(r => r.security_id) || []);
+
+                    // Filter out contracts that already exist in the database
+                    filteredChunk = chunk.filter(
+                        c => !c.security_id || !existingSet.has(c.security_id)
+                    );
+                }
+
+                if (filteredChunk.length === 0) {
+                    continue; // Skip the insertion if everything in this chunk already exists
+                }
+
                 const { error } = await this.client
                     .from('option_contracts')
-                    .insert(chunk); // Change to upsert if unique constraint is present
+                    .insert(filteredChunk); 
 
                 if (error) {
                     this.logger.error(`Error saving option contracts: ${error.message}`, error);
