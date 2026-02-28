@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMarketData } from '../hooks/useMarketData';
 import {
     useMarketDataForOrders,
@@ -294,6 +295,7 @@ export default function AutomatePage() {
     const [isTogglingEngine, setIsTogglingEngine] = useState(false);
 
     const { session } = useAuth();
+    const router = useRouter();
 
     // Dynamic Strategies hook
     const { data: strategiesData, mutate: mutateStrategies } = useSWR(
@@ -331,16 +333,31 @@ export default function AutomatePage() {
     );
     const userStrategyInstances = Array.isArray(userInstancesData) ? userInstancesData : (userInstancesData?.data || []);
 
+    const { data: allocatedStrategiesData } = useSWR<any[]>(
+        session?.access_token ? ['/api/v1/strategies/allocated', session.access_token] : null,
+        authFetcher,
+        { revalidateOnFocus: true }
+    );
+    const allocatedStrategies = Array.isArray(allocatedStrategiesData) ? allocatedStrategiesData : [];
+
     const [selectedStrategyTab, setSelectedStrategyTab] = useState<any>(null);
+    const [selectedTwinSymbolId, setSelectedTwinSymbolId] = useState<string | null>(null);
 
     // Default the selected tab to the first strategy instance if not set
     useEffect(() => {
         if (userStrategyInstances.length > 0 && (!selectedStrategyTab || !userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id))) {
             setSelectedStrategyTab(userStrategyInstances[0]);
+            setSelectedTwinSymbolId(null);
         } else if (userStrategyInstances.length === 0) {
             setSelectedStrategyTab(null);
+            setSelectedTwinSymbolId(null);
         }
     }, [userStrategyInstances, selectedStrategyTab]);
+
+    // Reset twin selected symbol when tab changes
+    useEffect(() => {
+        setSelectedTwinSymbolId(null);
+    }, [selectedStrategyTab?.id]);
 
     // Derive selectedInstrument implicitly from the active tab symbol_id
     const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
@@ -357,6 +374,39 @@ export default function AutomatePage() {
     useEffect(() => {
         if (derivedSelectedInstrument) {
             setSelectedInstrument(derivedSelectedInstrument);
+            
+            // Automatically push to activeInstruments so the UI (InstrumentCard) renders for BOF
+            const rawSegment = derivedSelectedInstrument.exchange_segment ?? derivedSelectedInstrument.exchangeSegment ?? '';
+            const exchangeSegment = rawSegment === 'MCX_COMM' || rawSegment === 'MCX_COM' ? 'MCX_COM' : rawSegment || 'NSE_EQ';
+            
+            const rawSecurityId = derivedSelectedInstrument.security_id ?? derivedSelectedInstrument.securityId ?? (derivedSelectedInstrument as any).securityid;
+            const securityId = rawSecurityId != null && rawSecurityId !== '' ? parseInt(String(rawSecurityId), 10) : undefined;
+            const hasMarketData = !!(exchangeSegment && securityId != null && !isNaN(securityId) && securityId > 0);
+
+            const activeInst: ActiveInstrument = {
+                id: derivedSelectedInstrument.id,
+                abbr: derivedSelectedInstrument.symbol.substring(0, 3).toUpperCase(),
+                name: derivedSelectedInstrument.symbol,
+                exchange: `${derivedSelectedInstrument.exchange} • ${derivedSelectedInstrument.exchange_segment || 'EQ'}`,
+                price: hasMarketData ? '…' : '…',
+                change: '–',
+                changeType: 'neutral',
+                status: derivedSelectedInstrument.automation_enabled ? 'Active' : 'Idle',
+                statusType: derivedSelectedInstrument.automation_enabled ? 'active' : 'idle',
+                vhZone: '+1.0%', // default mock value mapping
+                vlZone: '-1.0%', // default mock value mapping
+                vhPrice: '…',
+                vlPrice: '…',
+                position: 50,
+                action: 'Configure →',
+                securityId: hasMarketData ? securityId : undefined,
+                exchangeSegment: hasMarketData ? exchangeSegment : undefined,
+            };
+
+            // Set this as the only active instrument to keep the UI clean
+            setActiveInstruments([activeInst]);
+        } else {
+            setActiveInstruments([]);
         }
     }, [derivedSelectedInstrument]);
 
@@ -407,6 +457,7 @@ export default function AutomatePage() {
             if (res.ok) {
                 toast.success('Trade session started!');
                 mutateSessions(); // Refresh sessions data
+                router.push(`/automate/twin-pair/${selectedStrategyTab?.strategy_id}/${selectedInstrument.id}`);
             } else {
                 const err = await res.json();
                 toast.error(err.message || 'Failed to start trade session');
@@ -540,9 +591,10 @@ export default function AutomatePage() {
         }
 
         // Render actual BOF logic
-        const tabName = selectedStrategyTab.name?.toUpperCase() || '';
+        const tabName = (selectedStrategyTab.name || '').toUpperCase();
+        const strategyName = (selectedStrategyTab.strategy_name || '').toUpperCase();
 
-        if (tabName.includes('BOF') || tabName.includes('BREAKOUT')) {
+        if (tabName.includes('BOF') || tabName.includes('BREAKOUT') || strategyName.includes('BOF') || strategyName.includes('BREAKOUT')) {
             return (
                 <>
                     {/* ── Header Row (Title + Tabs) ── */}
@@ -706,198 +758,230 @@ export default function AutomatePage() {
         );
     }
 
-    if (tabName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
-            const instance = selectedStrategyTab.instances?.find((inst: any) => inst.symbol_id === selectedInstrument?.id);
-            const isStrategyConfigured = instance?.status === 'ACTIVE';
+        if (tabName.includes('TWIN') || strategyName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
+            const isStrategyConfigured = selectedStrategyTab.status === 'ACTIVE';
 
-            // Find an active session for this specific strategy instance
-            const activeSessionForInstance = sessionsData?.find((s: any) => 
-                s.strategy_instance_id === instance?.id && s.status === 'ACTIVE'
-            );
+            // Filter allocated symbols for the base strategy
+            const twinAllocations = allocatedStrategies.filter(a => a.strategy_id === selectedStrategyTab.strategy_id);
 
-            // Lifecycle logic real mapping based on an active session
-            // If activeSessionForInstance exists, it has started the zone creation, so first 3 steps are generally mapped to completed for the UI mockup
-            const isActive = !!activeSessionForInstance;
-            const isSessionStopped = sessionsData?.some((s: any) => s.strategy_instance_id === instance?.id && s.status === 'CLOSED');
-
-            const steps = [
-                { label: 'ZONE CREATED', status: isActive ? 'completed' : 'pending' },
-                { label: 'STRIKES PREPARED', status: isActive ? 'completed' : 'pending' },
-                { label: 'PREMIUM FETCHED', status: isActive ? 'completed' : 'pending' },
-                { label: 'SL COMPUTED', status: isActive ? 'active' : 'pending' },
-                { label: 'BREAKOUT WAITING', status: 'pending' },
-            ];
-
+            // Mock Data mappings for UI
+            const mockLotSizes: Record<string, string> = {
+                'NIFTY 50': '50',
+                'BANKNIFTY': '15',
+                'FINNIFTY': '40'
+            };
+            
             return (
-                <div style={{ padding: '24px' }}>
+                <div style={{ padding: '24px', display: 'flex', gap: '24px', height: '100%', alignItems: 'flex-start' }}>
                     
-                    {/* Header Row */}
-                    <div className="auto-header-row" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <div className="auto-header-titles">
-                            <h1 className="auto-title">{selectedStrategyTab.name || 'Twin Pair Strategy'}</h1>
-                            <p className="auto-subtitle">{selectedStrategyTab.description || 'Real-time zone monitoring and automated strike premium computation.'}</p>
+                    {/* LEFT PANEL: Allocated Symbols */}
+                    <div style={{ flex: '0 0 320px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                                <line x1="3" y1="9" x2="21" y2="9"/>
+                                <line x1="9" y1="21" x2="9" y2="9"/>
+                            </svg>
+                            <h2 style={{ fontSize: '15px', fontWeight: 600, color: 'white', letterSpacing: '0.02em', margin: 0 }}>Allocated Symbols</h2>
                         </div>
-                        
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                            {/* LAST UPDATE block */}
-                            <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ fontSize: '10px', color: '#8b949e', fontWeight: 600, letterSpacing: '0.05em' }}>LAST UPDATE</span>
-                                <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: '12px', color: '#e5e7eb', marginTop: '2px' }}>
-                                    {new Date().toLocaleTimeString('en-US', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                                </span>
+
+                        {twinAllocations.length === 0 ? (
+                            <div style={{ background: '#12141a', border: '1px solid #1e222b', borderRadius: '12px', padding: '24px', textAlign: 'center', color: '#8b949e', fontSize: '13px' }}>
+                                No symbols allocated to this strategy. Configure in Profile.
                             </div>
-
-                            {/* Session Button moved to header */}
-                            {!isStrategyConfigured ? (
-                                <button
-                                    onClick={() => handleActivateTradeSession(selectedStrategyTab.id)}
-                                    disabled={isActivatingSession || !selectedInstrument}
-                                    style={{
-                                        background: 'rgba(255,255,255,0.05)',
-                                        color: 'white',
-                                        border: '1px solid rgba(255,255,255,0.1)',
-                                        padding: '8px 16px',
-                                        borderRadius: '8px',
-                                        fontSize: '13px',
-                                        fontWeight: 500,
-                                        cursor: isActivatingSession ? 'not-allowed' : 'pointer',
-                                        opacity: isActivatingSession ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        gap: '8px',
-                                        transition: 'all 0.2s',
-                                        whiteSpace: 'nowrap'
-                                    }}
-                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)'; }}
-                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'; }}
-                                >
-                                    {isActivatingSession ? 'Adding...' : 'Add Trade Session'}
-                                </button>
-                            ) : !activeSessionForInstance ? (
-                                <button
-                                    onClick={() => handleStartTradeSession(selectedStrategyTab.id)}
-                                    disabled={isStartingSession || !selectedInstrument}
-                                    style={{
-                                        background: 'transparent',
-                                        color: '#10b981',
-                                        border: '1px solid rgba(16, 185, 129, 0.4)',
-                                        padding: '8px 16px',
-                                        borderRadius: '8px',
-                                        fontSize: '13px',
-                                        fontWeight: 500,
-                                        cursor: isStartingSession ? 'not-allowed' : 'pointer',
-                                        opacity: isStartingSession ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        transition: 'all 0.2s',
-                                        whiteSpace: 'nowrap'
-                                    }}
-                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(16,185,129,0.1)'; }}
-                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                                >
-                                    {isStartingSession ? 'Starting...' : 'Start Session'}
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={() => handleStopTradeSession(activeSessionForInstance.id)}
-                                    disabled={isStoppingSession || !selectedInstrument}
-                                    style={{
-                                        background: 'transparent',
-                                        color: '#f87171',
-                                        border: '1px solid rgba(248, 113, 113, 0.4)',
-                                        padding: '8px 16px',
-                                        borderRadius: '8px',
-                                        fontSize: '13px',
-                                        fontWeight: 500,
-                                        cursor: isStoppingSession ? 'not-allowed' : 'pointer',
-                                        opacity: isStoppingSession ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        transition: 'all 0.2s',
-                                        whiteSpace: 'nowrap'
-                                    }}
-                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(248,113,113,0.1)'; }}
-                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                                >
-                                    {isStoppingSession ? 'Stopping...' : 'Stop Session'}
-                                </button>
-                            )}
-
-                            {/* Active Status System badge */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: isActive ? 'rgba(16, 185, 129, 0.08)' : isSessionStopped ? 'rgba(248, 113, 113, 0.08)' : 'rgba(255, 255, 255, 0.05)', border: `1px solid ${isActive ? 'rgba(16, 185, 129, 0.2)' : isSessionStopped ? 'rgba(248, 113, 113, 0.2)' : 'rgba(255,255,255,0.1)'}`, padding: '8px 16px', borderRadius: '24px', color: isActive ? '#10b981' : isSessionStopped ? '#f87171' : '#6e7681', fontSize: '13px', fontWeight: 500, whiteSpace: 'nowrap' }}>
-                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: isActive ? '#10b981' : isSessionStopped ? '#f87171' : '#6e7681', boxShadow: isActive ? '0 0 8px rgba(16,185,129,0.8)' : isSessionStopped ? '0 0 8px rgba(248,113,113,0.8)' : 'none' }} />
-                                {isActive ? 'Session Active' : isSessionStopped ? 'Session Closed' : 'Session Idle'}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* PIPELINE / LIFECYCLE CARD */}
-                    <div style={{ background: '#12141a', border: '1px solid #1e222b', borderRadius: '16px', padding: '32px 0px', position: 'relative', marginTop: '16px', overflow: 'hidden' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', padding: '0 48px' }}>
-                            
-                            {/* Background Connecting Line */}
-                            <div style={{ position: 'absolute', top: '18px', left: '72px', right: '72px', height: '2px', display: 'flex', zIndex: 0 }}>
-                                {steps.map((step, index) => {
-                                    if (index === steps.length - 1) return null;
-                                    const nextStep = steps[index + 1];
-                                    const isGreen = step.status === 'completed' && nextStep.status !== 'pending';
-                                    return (
-                                        <div key={`line-${index}`} style={{ flex: 1, background: isGreen ? '#10b981' : '#2d333b', transition: 'background 0.3s' }} />
-                                    );
-                                })}
-                            </div>
-
-                            {/* Pipeline Nodes */}
-                            {steps.map((step, index) => {
-                                const isCompleted = step.status === 'completed';
-                                const isActiveNode = step.status === 'active';
-                                const isPending = step.status === 'pending';
-
-                                return (
-                                    <div key={index} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, width: '120px' }}>
-                                        <div style={{
-                                            width: '38px', height: '38px', borderRadius: '50%',
-                                            display: 'flex', justifyContent: 'center', alignItems: 'center',
-                                            background: isCompleted ? '#10b981' : isActiveNode ? '#3b82f6' : '#1e222b',
-                                            boxShadow: isActiveNode ? '0 0 0 6px rgba(59, 130, 246, 0.2), 0 0 16px rgba(59, 130, 246, 0.6)' : isCompleted ? '0 0 16px rgba(16, 185, 129, 0.4)' : 'none',
-                                            border: isPending ? '1.5px solid #2d333b' : 'none',
-                                            transition: 'all 0.3s ease'
-                                        }}>
-                                            {isCompleted && (
-                                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                    <polyline points="20 6 9 17 4 12" />
-                                                </svg>
-                                            )}
-                                            {isActiveNode && (
-                                                <svg className="spin-animation" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
-                                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19"/>
-                                                </svg>
-                                            )}
-                                            {isPending && (
-                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
-                                                </svg>
-                                            )}
+                        ) : (
+                            twinAllocations.map(alloc => (
+                                <div key={alloc.symbol_id} style={{
+                                    background: '#12141a',
+                                    border: selectedTwinSymbolId === alloc.symbol_id ? '1px solid #3b82f6' : '1px solid #1e222b',
+                                    borderRadius: '12px',
+                                    padding: '16px',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '16px',
+                                    transition: 'all 0.2s ease'
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                        <div>
+                                            <span style={{ fontSize: '10px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa', padding: '2px 6px', borderRadius: '4px', fontWeight: 600, marginBottom: '6px', display: 'inline-block' }}>
+                                                F&O
+                                            </span>
+                                            <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'white' }}>{alloc.symbol_name}</h3>
                                         </div>
-                                        <div style={{
-                                            marginTop: '16px',
-                                            fontSize: '11px',
-                                            fontWeight: 700,
-                                            letterSpacing: '0.05em',
-                                            color: isCompleted ? '#10b981' : isActiveNode ? '#3b82f6' : '#6e7681',
-                                            textAlign: 'center',
-                                            transition: 'color 0.3s',
-                                            maxWidth: '96px',
-                                            lineHeight: 1.3
-                                        }}>
-                                            {step.label}
+                                        <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/>
+                                                <polyline points="16 7 22 7 22 13"/>
+                                            </svg>
                                         </div>
                                     </div>
-                                );
-                            })}
+                                    
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                                        <div>
+                                            <div style={{ fontSize: '11px', color: '#8b949e', marginBottom: '2px' }}>Lot Size</div>
+                                            <div style={{ fontSize: '13px', color: '#e5e7eb', fontWeight: 500 }}>{mockLotSizes[alloc.symbol_name] || '10'}</div>
+                                        </div>
+                                        <div style={{ textAlign: 'right' }}>
+                                            <div style={{ fontSize: '11px', color: '#8b949e', marginBottom: '2px' }}>Margin Req.</div>
+                                            <div style={{ fontSize: '13px', color: '#e5e7eb', fontWeight: 500 }}>₹{((alloc.capital_allocated || 150000)/100000).toFixed(1)}L</div>
+                                        </div>
+                                    </div>
+                                    
+                                    <button 
+                                        onClick={(e) => {
+                                            e.preventDefault();
+                                            setSelectedTwinSymbolId(alloc.symbol_id);
+                                            // Pre-select the instrument context so 'handleStartTradeSession' has it
+                                            setSelectedInstrument({ id: alloc.symbol_id, symbol: alloc.symbol_name } as SymbolResult);
+                                        }}
+                                        style={{
+                                            background: selectedTwinSymbolId === alloc.symbol_id ? '#3b82f6' : '#232c3e',
+                                            color: 'white',
+                                            border: 'none',
+                                            padding: '10px 0',
+                                            borderRadius: '8px',
+                                            fontSize: '13px',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            gap: '6px',
+                                            transition: 'background 0.2s'
+                                        }}
+                                    >
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                            <polygon points="5 3 19 12 5 21 5 3"/>
+                                        </svg>
+                                        Start Session
+                                    </button>
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    {/* RIGHT PANEL: Live Session Panel */}
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '24px' }}>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                                <line x1="9" y1="3" x2="9" y2="21"/>
+                            </svg>
+                            <h2 style={{ fontSize: '15px', fontWeight: 600, color: 'white', letterSpacing: '0.02em', margin: 0 }}>Live Session Panel</h2>
+                        </div>
+
+                        <div style={{ background: '#12141a', border: '1px solid #1e222b', borderRadius: '16px', padding: '32px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+                            
+                            {!selectedTwinSymbolId || !isStrategyConfigured ? (
+                                /* EMPTY STATE Placeholder */
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e' }}>
+                                    <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '24px' }}>
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M10.5 4.5A7.5 7.5 0 0 0 3 12m10.5-7.5A7.5 7.5 0 0 1 21 12m-3 0a4.5 4.5 0 0 0-4.5-4.5m4.5 4.5A4.5 4.5 0 0 1 12 16.5m-3-4.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0ZM12 4.5V3m0 18v-1.5m7.5-7.5h1.5M3 12h1.5"/>
+                                            <line x1="2" y1="2" x2="22" y2="22"/>
+                                        </svg>
+                                    </div>
+                                    <h2 style={{ fontSize: '22px', fontWeight: 700, color: 'white', marginBottom: '12px' }}>No Active Session Today</h2>
+                                    <p style={{ maxWidth: '420px', textAlign: 'center', lineHeight: 1.5, marginBottom: '32px', fontSize: '14px' }}>
+                                        The trading engine is currently idle for {selectedTwinSymbolId ? 'this symbol' : 'the Breakout Master strategy'}. Initialize a session to begin real-time data processing and execute the strategy.
+                                    </p>
+                                    
+                                    <div style={{ display: 'flex', gap: '16px' }}>
+                                        <button 
+                                            onClick={() => {
+                                                if(selectedTwinSymbolId) handleStartTradeSession(selectedStrategyTab.strategy_id);
+                                            }}
+                                            style={{
+                                                background: '#1d4ed8',
+                                                color: 'white',
+                                                border: 'none',
+                                                padding: '12px 24px',
+                                                borderRadius: '8px',
+                                                fontSize: '14px',
+                                                fontWeight: 600,
+                                                cursor: selectedTwinSymbolId ? 'pointer' : 'not-allowed',
+                                                opacity: selectedTwinSymbolId ? 1 : 0.5,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                                boxShadow: '0 4px 12px rgba(29, 78, 216, 0.3)'
+                                            }}
+                                        >
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                                <polygon points="5 3 19 12 5 21 5 3"/>
+                                            </svg>
+                                            Start Trading Session
+                                        </button>
+                                        
+                                        <button style={{
+                                            background: 'transparent',
+                                            color: '#e5e7eb',
+                                            border: '1px solid #30363d',
+                                            padding: '12px 24px',
+                                            borderRadius: '8px',
+                                            fontSize: '14px',
+                                            fontWeight: 500,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px'
+                                        }}>
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                <circle cx="12" cy="12" r="10"/>
+                                                <polyline points="12 6 12 12 16 14"/>
+                                            </svg>
+                                            View Logs
+                                        </button>
+                                    </div>
+                                    
+                                    <div style={{ marginTop: '24px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#6e7681', background: 'rgba(255,255,255,0.02)', padding: '6px 12px', borderRadius: '16px' }}>
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <circle cx="12" cy="12" r="10"/>
+                                            <line x1="12" y1="8" x2="12" y2="12"/>
+                                            <line x1="12" y1="16" x2="12.01" y2="16"/>
+                                        </svg>
+                                        Last session closed yesterday at 15:30:00
+                                    </div>
+                                </div>
+                            ) : (
+                                /* SESSION ACTIVE STATE OVERVIEW */
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                                    <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'rgba(16, 185, 129, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '24px' }}>
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <polyline points="20 6 9 17 4 12"></polyline>
+                                        </svg>
+                                    </div>
+                                    <h2 style={{ fontSize: '22px', fontWeight: 700, color: 'white', marginBottom: '12px' }}>Trading Session is Active</h2>
+                                    <p style={{ maxWidth: '420px', textAlign: 'center', lineHeight: 1.5, marginBottom: '32px', fontSize: '14px', color: '#8b949e' }}>
+                                        The engine is currently calculating strike premiums and looking for breakout signals for {selectedTwinSymbolId}.
+                                    </p>
+                                    
+                                    <button 
+                                        onClick={() => router.push(`/automate/twin-pair/${selectedStrategyTab?.strategy_id}/${selectedTwinSymbolId}`)}
+                                        style={{
+                                            background: '#3b82f6',
+                                            color: 'white',
+                                            border: 'none',
+                                            padding: '12px 24px',
+                                            borderRadius: '8px',
+                                            fontSize: '14px',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                            boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)'
+                                        }}
+                                    >
+                                        View Pipeline Details
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                                            <polyline points="12 5 19 12 12 19"></polyline>
+                                        </svg>
+                                    </button>
+                                </div>
+                            )}
+
                         </div>
                     </div>
                     {/* Inject spin animation globally block if it doesn't exist */}
@@ -1125,7 +1209,7 @@ export default function AutomatePage() {
                                             }}
                                             style={{ cursor: 'pointer', textAlign: 'left', background: isSelected ? 'rgba(255, 255, 255, 0.05)' : 'transparent', display: 'flex', alignItems: 'center', width: '100%', position: 'relative' }}
                                         >
-                                            <div className="auto-strategy-item-content" style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+                                            <div className="auto-strategy-item-content" style={{ display: 'flex', alignItems: 'center', width: '100%', gap: '12px' }}>
                                                 <div className={`auto-strategy-icon ${iconClass}`}>
                                                     {IconSvg}
                                                 </div>

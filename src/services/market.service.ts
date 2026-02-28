@@ -208,7 +208,8 @@ export class MarketService {
 
     try {
       const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
-      logger.debug(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
+      console.log(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
+      
 
       const response = await dhanFetch(apiUrl, {
         method: 'GET',
