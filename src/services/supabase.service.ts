@@ -405,10 +405,21 @@ export class SupabaseService implements OnModuleInit {
     }
 
     /**
-     * Get service role client instance for administrative operations
+     * Get service role client instance for administrative operations (bypasses RLS)
+     * IMPORTANT:
+     * adminClient uses SUPABASE_SERVICE_ROLE_KEY
+     * Only for cron/system-level writes
+     * Never use in user-authenticated flows
+     */
+    getAdminClient(): SupabaseClient | null {
+        return this.serviceRoleClient || this.client || null;
+    }
+    
+    /**
+     * @deprecated Use `getAdminClient()` instead
      */
     getServiceRoleClient(): SupabaseClient | null {
-        return this.serviceRoleClient || this.client || null;
+        return this.getAdminClient();
     }
 
     /**
@@ -563,7 +574,10 @@ export class SupabaseService implements OnModuleInit {
         }
 
         try {
-            const { data, error } = await this.client
+            const client = this.getAdminClient();
+            if(!client) return null;
+
+            const { data, error } = await client
                 .from('system_events')
                 .insert([event])
                 .select()

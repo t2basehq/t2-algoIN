@@ -15,6 +15,7 @@ import { ZoneCalculationService } from '../services/zone-calculation.service.js'
 import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { CacheInterceptor } from '../common/interceptors/cache.interceptor.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
+import { DhanAuthService } from '../services/dhan-auth.service.js';
 
 @Global()
 @Module({
@@ -29,6 +30,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         TelegramNotificationService,
         DhanHistoricalService,
         ZoneCalculationService,
+        DhanAuthService,
         {
             provide: APP_INTERCEPTOR,
             useClass: CacheInterceptor,
@@ -44,6 +46,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
         TelegramNotificationService,
         DhanHistoricalService,
         ZoneCalculationService,
+        DhanAuthService,
     ],
 })
 export class CoreModule implements OnModuleInit {

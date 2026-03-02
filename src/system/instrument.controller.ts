@@ -34,10 +34,18 @@ export class InstrumentController {
         try {
             const client = this.supabaseService.getClient();
 
-            // Fetch last sync log
-            const { data: lastSync } = await client
+            // Fetch last cron global macro sync log
+            const { data: lastCronLog } = await client
                 .from('instrument_sync_logs')
                 .select('*')
+                .order('started_at', { ascending: false })
+                .limit(1)
+                .single();
+
+            // Fetch last granular log (mocking without symbol_id)
+            const { data: lastGranularLog } = await client
+                .from('instrument_sync_logs')
+                .select('id')
                 .order('started_at', { ascending: false })
                 .limit(1)
                 .single();
@@ -48,29 +56,26 @@ export class InstrumentController {
                 .select('*', { count: 'exact', head: true })
                 .eq('is_active', true);
 
-            // Fetch current (max) expiry date for active contracts
-            const { data: maxExpiryData } = await client
-                .from('option_contracts')
-                .select('expiry_date')
-                .eq('is_active', true)
-                .order('expiry_date', { ascending: false })
-                .limit(1)
-                .single();
+            const isRunning = this.instrumentSyncService.isSyncCurrentlyRunning();
 
             return {
-                lastSync: lastSync || null,
+                running: isRunning,
+                lastSync: lastCronLog?.started_at || null,
+                currentSymbol: isRunning ? 'SYNCING' : 'NONE',
+                totalSymbols: lastCronLog?.total_records_inserted || 0, // In success state this holds total processed
+                processedSymbols: lastCronLog?.total_records_inserted || 0, // Same for now since history represents finalized count
                 activeContractsCount: activeContractsCount || 0,
-                currentExpiry: maxExpiryData?.expiry_date || null,
-                running: this.instrumentSyncService.isSyncCurrentlyRunning()
             };
 
         } catch (error: any) {
             this.logger.error(`Error fetching instrument status: ${error.message}`);
             return {
-                lastSync: null,
-                activeContractsCount: 0,
-                currentExpiry: null,
                 running: this.instrumentSyncService.isSyncCurrentlyRunning(),
+                lastSync: null,
+                currentSymbol: 'ERROR',
+                totalSymbols: 0,
+                processedSymbols: 0,
+                activeContractsCount: 0,
                 error: error.message
             };
         }
@@ -112,5 +117,14 @@ export class InstrumentController {
                 error: error.message
             };
         }
+    }
+    @Get('debug-sync')
+    @ApiOperation({
+        summary: 'Force Trigger Global Instrument Sync (Unprotected)',
+        description: 'Bypasses Supabase Auth strictly for testing',
+    })
+    async debugSync() {
+        this.logger.log('Manually triggered debug sync!');
+        return this.instrumentSyncService.syncAllActiveSymbols();
     }
 }

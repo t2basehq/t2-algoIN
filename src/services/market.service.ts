@@ -13,6 +13,8 @@ import {
 import { dhanFetch } from '../utils/rate-limiter.js';
 import { OptionContract } from '../common/types/database.types.js';
 
+import { DhanAuthService } from './dhan-auth.service.js';
+
 @Injectable()
 export class MarketService {
   private marketConfig = config.market;
@@ -20,6 +22,7 @@ export class MarketService {
 
   constructor(
     private readonly supabaseService: SupabaseService,
+    private readonly dhanAuthService: DhanAuthService,
   ) {}
 
   /**
@@ -245,22 +248,16 @@ export class MarketService {
       }
       accessToken = profile.dhan_access_token;
     } else {
-      // Fetch system-level token
-      const client = this.supabaseService.getClient();
-      const { data: configData, error } = await client
-         .from('system_config')
-         .select('config_value')
-         .eq('config_key', 'dhan_system_token')
-         .single();
-
-      if (error || !configData?.config_value) {
-         logger.error('System Dhan token not found in system_config table under key "dhan_system_token"');
-         throw new HttpException(
-           'System-level DhanHQ access token not configured.',
-           HttpStatus.INTERNAL_SERVER_ERROR,
-         );
+      // Fetch system-level token dynamically from DhanAuthService
+      try {
+        accessToken = await this.dhanAuthService.getValidToken();
+      } catch (error) {
+        logger.error('Failed to retrieve system-level Dhan token for background task.', error);
+        throw new HttpException(
+          'System-level DhanHQ access token not available.',
+          HttpStatus.INTERNAL_SERVER_ERROR,
+        );
       }
-      accessToken = configData.config_value;
     }
 
     try {

@@ -37,48 +37,39 @@ export const config = {
         version: 'v1',
     },
 
-    // DhanHQ API configuration - uses getters to read at runtime
-    // NOTE: accessToken and clientId are now retrieved from user profiles, not environment variables
+    // DhanHQ API configuration
     dhan: {
         get baseUrl() {
             return getEnv('DHANHQ_API_BASE_URL') || 'https://api.dhan.co';
         },
-        // DEPRECATED: Access tokens are now retrieved from user profiles
-        // Kept for backward compatibility but will return empty string
-        get accessToken() {
-            // Return empty - tokens are now user-specific from profile table
-            return '';
+        // System-level authentication for automated sync jobs
+        auth: {
+            get clientId() {
+                return getEnv('DHAN_CLIENT_ID');
+            },
+            get pin() {
+                return getEnv('DHAN_PIN');
+            },
+            get totpSecret() {
+                return getEnv('DHAN_TOTP_SECRET');
+            }
         },
-        // DEPRECATED: Client IDs are now retrieved from user profiles
-        // Kept for backward compatibility but will return empty string
-        get clientId() {
-            // Return empty - client IDs are now user-specific from profile table
-            return '';
-        },
+        // DEPRECATED properties
+        get accessToken() { return ''; },
+        get clientId() { return ''; },
         websocket: {
             get url() {
-                return (
-                    getEnv('DHANHQ_WEBSOCKET_URL') || 'wss://api-feed.dhan.co'
-                );
+                return getEnv('DHANHQ_WEBSOCKET_URL') || 'wss://api-feed.dhan.co';
             },
             get version() {
                 return getEnv('DHANHQ_WEBSOCKET_VERSION') || '2';
             },
             get authType() {
-                // DhanHQ expects authType as number 2, not string
                 const authType = getEnv('DHANHQ_WEBSOCKET_AUTH_TYPE');
                 return authType ? String(authType) : '2';
             },
-            // DEPRECATED: Access tokens are now retrieved from user profiles
-            get accessToken() {
-                // Return empty - tokens are now user-specific from profile table
-                return '';
-            },
-            // DEPRECATED: Client IDs are now retrieved from user profiles
-            get clientId() {
-                // Return empty - client IDs are now user-specific from profile table
-                return '';
-            },
+            get accessToken() { return ''; },
+            get clientId() { return ''; },
         },
     },
 
