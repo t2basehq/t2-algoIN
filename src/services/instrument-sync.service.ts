@@ -6,6 +6,9 @@ import { SupabaseService } from './supabase.service.js';
 export class InstrumentSyncService {
     private readonly logger = new Logger(InstrumentSyncService.name);
     private isSyncRunning = false;
+    private currentSymbol = 'NONE';
+    private totalSymbols = 0;
+    private processedSymbols = 0;
 
     constructor(
         private readonly marketService: MarketService,
@@ -26,10 +29,11 @@ export class InstrumentSyncService {
         if (!client) throw new Error("Supabase admin client not initialized.");
         this.isSyncRunning = true;
         
-        let totalSymbols = 0;
-        let processedSymbols = 0;
-        let currentSymbol = 'STARTING';
+        this.totalSymbols = 0;
+        this.processedSymbols = 0;
+        this.currentSymbol = 'STARTING';
         const lastSync = new Date().toISOString();
+        const startTime = Date.now();
 
         try {
             // STEP 1: Check Global Lock before starting macro flow
@@ -51,6 +55,7 @@ export class InstrumentSyncService {
                     status: 'RUNNING',
                     started_at: lastSync,
                     exchange_segment: 'NSE_FNO', // default fallback
+                    triggered_by: 'CRON'
                 })
                 .select('id')
                 .single();
@@ -78,13 +83,13 @@ export class InstrumentSyncService {
             }
 
             const uniqueSymbolIds = [...new Set(symbolsData.map((s) => s.symbol_id))];
-            totalSymbols = uniqueSymbolIds.length;
-            this.logger.log(`Starting global cron sync for ${totalSymbols} unique active symbols.`);
+            this.totalSymbols = uniqueSymbolIds.length;
+            this.logger.log(`Starting global cron sync for ${this.totalSymbols} unique active symbols.`);
 
             // STEP 3: Sequentially sync symbols
             for (const symbolId of uniqueSymbolIds) {
-                currentSymbol = symbolId;
-                this.logger.debug(`[CRON] Syncing symbol ${symbolId} (${processedSymbols + 1}/${totalSymbols})`);
+                this.currentSymbol = symbolId;
+                this.logger.debug(`[CRON] Syncing symbol ${symbolId} (${this.processedSymbols + 1}/${this.totalSymbols})`);
                 
                 try {
                     // Pass true to bypass the memory lock since the macro itself holds it.
@@ -94,20 +99,22 @@ export class InstrumentSyncService {
                     // Continue with next instead of crashing entire cron loop
                 }
 
-                processedSymbols++;
+                this.processedSymbols++;
                 
                 // 1000ms delay to prevent burst limit 429 errors from Dhan
-                if (processedSymbols < totalSymbols) {
+                if (this.processedSymbols < this.totalSymbols) {
                     await new Promise(resolve => setTimeout(resolve, 1000));
                 }
             }
             
             // Mark CRON success
             if (macroLogId) {
+                 const durationMs = Date.now() - startTime;
                  await client.from('instrument_sync_logs').update({
                      status: 'SUCCESS', 
                      completed_at: new Date().toISOString(),
-                     total_records_inserted: processedSymbols 
+                     total_records_inserted: this.processedSymbols,
+                     duration_ms: durationMs
                  }).eq('id', macroLogId);
             }
 
@@ -115,8 +122,9 @@ export class InstrumentSyncService {
              this.logger.error(`CRON Macro Sync failed catastrophically: ${error.message}`);
              // Try to rescue the locked CRON log
              try {
+                const durationMs = Date.now() - startTime;
                 await client.from('instrument_sync_logs')
-                  .update({ status: 'FAILED', error_message: error.message, completed_at: new Date().toISOString() })
+                  .update({ status: 'FAILED', error_message: error.message, completed_at: new Date().toISOString(), duration_ms: durationMs })
                   .eq('status', 'RUNNING');
              } catch(e) {}
              
@@ -128,9 +136,9 @@ export class InstrumentSyncService {
         return {
             running: false,
             lastSync,
-            currentSymbol: 'COMPLETED',
-            totalSymbols,
-            processedSymbols
+            currentSymbol: this.currentSymbol,
+            totalSymbols: this.totalSymbols,
+            processedSymbols: this.processedSymbols
         };
     }
 
@@ -179,6 +187,7 @@ export class InstrumentSyncService {
                         status: 'RUNNING',
                         started_at: new Date().toISOString(),
                         exchange_segment: 'NSE_FNO',
+                        triggered_by: userId ? 'MANUAL' : 'CRON'
                     })
                     .select('id')
                     .single();
@@ -290,5 +299,16 @@ export class InstrumentSyncService {
      */
     isSyncCurrentlyRunning(): boolean {
         return this.isSyncRunning;
+    }
+
+    /**
+     * Returns the memory-mapped progress of the current active background sync
+     */
+    getGlobalSyncProgress() {
+        return {
+            currentSymbol: this.currentSymbol,
+            totalSymbols: this.totalSymbols,
+            processedSymbols: this.processedSymbols
+        };
     }
 }

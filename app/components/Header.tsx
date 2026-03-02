@@ -346,9 +346,15 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         </Link>
                         <Link
                             href="/automate"
-                            className={`nav-link ${pathname === '/automate' ? 'active' : ''}`}
+                            className={`nav-link ${pathname === '/automate' || pathname.startsWith('/automate/') ? 'active' : ''}`}
                         >
                             Automate
+                        </Link>
+                        <Link
+                            href="/instruments"
+                            className={`nav-link ${pathname === '/instruments' || pathname.startsWith('/instruments/') ? 'active' : ''}`}
+                        >
+                            Instruments
                         </Link>
                     </nav>
                 </div>

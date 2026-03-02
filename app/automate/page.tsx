@@ -1143,7 +1143,7 @@ export default function AutomatePage() {
                         {/* Hidden the Active Instrument Selector, left in DOM if needed later or removed completely */}
 
                         <div className="auto-sidebar-section">
-                            <p className="auto-section-label" style={{ marginTop: '16px' }}>STRATEGIES</p>
+                            <p className="auto-section-label" style={{ marginTop: '16px' }}>STRATEGIES ACTIVE</p>
                             <div className="auto-strategy-list">
                                 {userStrategyInstances.length > 0 ? userStrategyInstances.map((instance: any, index: number) => {
                                     const isSelected = selectedStrategyTab?.id === instance.id;

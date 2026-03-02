@@ -3,6 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { SupabaseService } from './supabase.service.js';
 import { InstrumentSyncService } from './instrument-sync.service.js';
 
+export const INSTRUMENT_SYNC_CRON_SCHEDULE = '05 16 * * *';
+
 @Injectable()
 export class InstrumentSyncCron {
     private readonly logger = new Logger(InstrumentSyncCron.name);
@@ -15,7 +17,7 @@ export class InstrumentSyncCron {
     /**
      * Runs daily at 08:00 AM IST to sync instrument options
      */
-    @Cron('52 12 * * *', { timeZone: 'Asia/Kolkata' })
+    @Cron(INSTRUMENT_SYNC_CRON_SCHEDULE, { timeZone: 'Asia/Kolkata' })
     async handleDailyInstrumentSync() {
         this.logger.log('Starting daily instrument sync cron job at 08:00 AM IST');
 
