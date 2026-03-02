@@ -29,21 +29,33 @@ export class ZoneCalculationService {
             return null;
         }
 
-        const { id: symbolId, symbol, started_at } = session;
+        const { id: symbolId, symbol, started_at, state } = session;
+
+        // 3. MASTER LOCK: Only ever calculate zones if the session is currently looking for them (INITIAL).
+        if (state !== 'INITIAL') {
+            this.logger.log(`Session ${sessionId} is in state ${state} (Not INITIAL). Skipping redundant zone scan.`);
+            return { zones: existingZones || [] }; // Return gracefully
+        }
+
         this.logger.log(`Session Started At: ${started_at} for symbol ${symbol} (ID: ${symbolId})`);
 
-        // 3. Fetch the last 2 candles for this session
-        // Using descending order limit 2 to avoid timezone mismatch issues and date filtering
-        const sessionCandles = await this.supabaseService.getLastNCandles(symbolId, 2);
+        // Get dynamic SL Limit for range bounding
+        const slLimit = await this.supabaseService.getStrategySLLimitForSession(sessionId);
+        this.logger.log(`Using SL Pair Bound Limit of ${slLimit} for Session ${sessionId}`);
 
-        this.logger.log(`Found ${sessionCandles.length} recent candles for zone evaluation`);
+        // 4. Fetch candles starting ON OR AFTER the session started_at time.
+        // In real-time this grabs the newest candles. In historical testing, it grabs the candles flowing forward from the start.
+        // We grab a healthy chunk (e.g. 100) and scan forward to simulate the passage of time until the FIRST valid reversal zone forms.
+        const sessionCandles = await this.supabaseService.getLastNCandles(symbolId, 100, '5', started_at);
+
+        this.logger.log(`Found ${sessionCandles.length} candles after ${started_at} for zone evaluation`);
 
         if (sessionCandles.length < 2) {
-            this.logger.warn(`Not enough candles (${sessionCandles.length}) to evaluate a reversal yet.`);
+            this.logger.warn(`Not enough candles (${sessionCandles.length}) to evaluate a reversal yet since ${started_at}.`);
             return null;
         }
 
-        // 4. Find the FIRST valid reversal and create zones
+        // 5. Find the FIRST valid reversal and create zones
         const zonesToStore: Zone[] = [];
 
         for (let i = 1; i < sessionCandles.length; i++) {
@@ -64,8 +76,8 @@ export class ZoneCalculationService {
                 const lowestLow = Math.min(prev.low, curr.low);
                 const range = highestHigh - lowestLow;
 
-                // 40-Point Range Filter
-                if (range > 40) {
+                // Dynamic Range Filter based on Strategy
+                if (range > slLimit) {
                     continue; // Skip, range too large
                 }
 
@@ -107,11 +119,11 @@ export class ZoneCalculationService {
         }
 
         if (zonesToStore.length === 0) {
-            this.logger.log(`No new valid color reversals (range <= 40) found in ${sessionCandles.length} candles for session ${sessionId}`);
+            this.logger.log(`No new valid color reversals (range <= ${slLimit}) found in ${sessionCandles.length} candles for session ${sessionId}`);
             return { zones: [] };
         }
 
-        // 5. Store the new zone pairs
+        // 6. Store the new zone pairs
         this.logger.log(`Storing ${zonesToStore.length} new zones (${zonesToStore.length / 2} pairs) to database...`);
         const storedZones = await this.supabaseService.storeZones(zonesToStore);
 
@@ -124,5 +136,78 @@ export class ZoneCalculationService {
         return {
             zones: storedZones || []
         };
+    }
+
+    /**
+     * Checks if new candles have broken out of an established zone pair 
+     * for a session currently in WAITING_BREAKOUT state.
+     */
+    async checkForBreakout(sessionId: string) {
+        this.logger.log(`[SIMPLIFIED] Checking for breakouts for session: ${sessionId}`);
+
+        // 1. Verify session state
+        const session = await this.supabaseService.getSymbolDataBySessionId(sessionId);
+        if (!session || session.state !== 'WAITING_BREAKOUT') {
+            this.logger.log(`Session ${sessionId} is not in WAITING_BREAKOUT state (current: ${session?.state}). Skipping breakout check.`);
+            return null;
+        }
+
+        // 2. Fetch the active zones for this session
+        const activeZones = await this.supabaseService.getZonesForSession(sessionId);
+        if (!activeZones || activeZones.length < 2) {
+            this.logger.warn(`Session ${sessionId} lacks a complete zone pair for breakout evaluation.`);
+            return null;
+        }
+
+        const highZone = activeZones.find(z => z.zone_type === 'HIGH');
+        const lowZone = activeZones.find(z => z.zone_type === 'LOW');
+
+        if (!highZone || !lowZone || highZone.high === null || lowZone.low === null) {
+            this.logger.warn(`Session ${sessionId} zone pair data is incomplete.`);
+            return null;
+        }
+
+        const highestHigh = highZone.high;
+        const lowestLow = lowZone.low;
+        const zoneEndTimeMs = new Date(highZone.end_time).getTime();
+
+        // 3. Fetch recent candles to scan
+        const sessionCandles = await this.supabaseService.getLastNCandles(session.id, 100, '5', session.started_at);
+
+        // Filter candles that occurred *after* the zone was completely formed
+        const subsequentCandles = sessionCandles.filter(c => new Date(c.timestamp).getTime() > zoneEndTimeMs);
+
+        if (subsequentCandles.length === 0) {
+            this.logger.log(`No new candles to evaluate for breakout since zone formation at ${highZone.end_time}.`);
+            return null;
+        }
+
+        // 4. Evaluate breakout logic
+        for (const candle of subsequentCandles) {
+            if (candle.close > highestHigh) {
+                this.logger.log(`🚀 BULLISH Breakout Detected! Candle closing at ${candle.close} breached highest high ${highestHigh}`);
+                return {
+                    sessionId,
+                    symbolId: session.id,
+                    zoneGroupId: highZone.zone_group_id,
+                    breakoutType: 'BULLISH',
+                    breakoutCandle: candle
+                };
+            }
+
+            if (candle.close < lowestLow) {
+                this.logger.log(`🩸 BEARISH Breakout Detected! Candle closing at ${candle.close} breached lowest low ${lowestLow}`);
+                return {
+                    sessionId,
+                    symbolId: session.id,
+                    zoneGroupId: lowZone.zone_group_id,
+                    breakoutType: 'BEARISH',
+                    breakoutCandle: candle
+                };
+            }
+        }
+
+        this.logger.log(`No breakout detected yet for session ${sessionId} across ${subsequentCandles.length} subsequent candles.`);
+        return null;
     }
 }

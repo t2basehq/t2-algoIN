@@ -3,7 +3,8 @@ import { SupabaseService } from './supabase.service.js';
 import { dhanFetch } from '../utils/rate-limiter.js';
 import { config } from '../config/config.js';
 import { Candle } from '../common/types/database.types.js';
-import { ZoneCalculationService } from './zone-calculation.service.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SessionEvents, CandlesSyncedEvent } from '../sessions/session.events.js';
 
 @Injectable()
 export class DhanSyncService {
@@ -11,7 +12,7 @@ export class DhanSyncService {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly zoneCalculationService: ZoneCalculationService,
+        private readonly eventEmitter: EventEmitter2,
     ) { }
 
     /**
@@ -204,10 +205,13 @@ export class DhanSyncService {
                     await this.supabaseService.storeCandles(candles);
 
                     try {
-                        this.logger.log(`Triggering automated zone calculation for session ${sessionId} post-sync`);
-                        await this.zoneCalculationService.calculateAndStoreZone(sessionId);
+                        this.logger.log(`Firing CANDLES_SYNCED event for session ${sessionId} post-sync`);
+                        this.eventEmitter.emit(SessionEvents.CANDLES_SYNCED, {
+                            sessionId: sessionId,
+                            symbolId: symbol_id
+                        } as CandlesSyncedEvent);
                     } catch (zoneError) {
-                        this.logger.error(`Error calculating zones for session ${sessionId} during sync:`, zoneError);
+                        this.logger.error(`Error delegating CANDLES_SYNCED event for session ${sessionId}:`, zoneError);
                     }
                 }
 
@@ -357,10 +361,13 @@ export class DhanSyncService {
                 await this.supabaseService.storeCandles(candles);
 
                 try {
-                    this.logger.log(`Triggering automated zone calculation for session ${sessionId} post-backfill`);
-                    await this.zoneCalculationService.calculateAndStoreZone(sessionId);
+                    this.logger.log(`Firing CANDLES_SYNCED event for session ${sessionId} post-backfill`);
+                    this.eventEmitter.emit(SessionEvents.CANDLES_SYNCED, {
+                        sessionId: sessionId,
+                        symbolId: symbolData.id
+                    } as CandlesSyncedEvent);
                 } catch (zoneError) {
-                    this.logger.error(`Error calculating zones for session ${sessionId} during backfill:`, zoneError);
+                    this.logger.error(`Error delegating CANDLES_SYNCED event for session ${sessionId} backfill:`, zoneError);
                 }
             } else {
                 this.logger.log(`No closed candles to backfill between ${fromDate} and ${toDate}`);

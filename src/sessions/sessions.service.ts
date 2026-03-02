@@ -1,6 +1,8 @@
 import { Injectable, InternalServerErrorException, NotFoundException, Logger } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
 import { DhanSyncService } from '../services/dhan-sync.service.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SessionEvents, SessionState, SessionStartedEvent } from './session.events.js';
 
 @Injectable()
 export class SessionsService {
@@ -9,6 +11,7 @@ export class SessionsService {
     constructor(
         private readonly supabase: SupabaseService,
         private readonly dhanSyncService: DhanSyncService,
+        private readonly eventEmitter: EventEmitter2,
     ) { }
 
     async getSessions(userId: string) {
@@ -82,6 +85,7 @@ export class SessionsService {
                 strategy_instance_id: instance.id,
                 symbol_id: symbolId,
                 status: 'ACTIVE',
+                state: SessionState.INITIAL,
                 opening_balance: instance.capital || 0,
                 started_at: new Date().toISOString(),
             })
@@ -92,7 +96,22 @@ export class SessionsService {
             throw new InternalServerErrorException(sessionError.message);
         }
 
-        // 3. Automatically backfill historical structural data for this session to perfectly align with cron logic.
+        // 3. Insert audit log
+        await client.from('audit_logs').insert({
+            trading_session_id: session.id,
+            level: 'INFO',
+            event_type: SessionEvents.SESSION_STARTED,
+            message: `Session started for symbol ${symbolId}`,
+            context: { strategyId }
+        });
+
+        // 4. Emit Event
+        this.eventEmitter.emit(SessionEvents.SESSION_STARTED, {
+            sessionId: session.id,
+            symbolId: symbolId
+        } as SessionStartedEvent);
+
+        // 5. Automatically backfill historical structural data for this session to perfectly align with cron logic.
         // We let this run asynchronously so it doesn't block the API return time.
         this.dhanSyncService.backfillSessionCandles(session.id, new Date(session.started_at))
             .catch(err => {

@@ -140,7 +140,7 @@ export class SupabaseService implements OnModuleInit {
             const chunkSize = 500;
             for (let i = 0; i < contracts.length; i += chunkSize) {
                 const chunk = contracts.slice(i, i + chunkSize);
-                
+
                 // Get all security IDs in this chunk to prevent duplicates
                 const securityIds = chunk
                     .map(c => c.security_id)
@@ -169,7 +169,7 @@ export class SupabaseService implements OnModuleInit {
 
                 const { error } = await this.client
                     .from('option_contracts')
-                    .insert(filteredChunk); 
+                    .insert(filteredChunk);
 
                 if (error) {
                     this.logger.error(`Error saving option contracts: ${error.message}`, error);
@@ -1826,8 +1826,9 @@ export class SupabaseService implements OnModuleInit {
 
     /**
      * Get the last N candles for a specific symbol sorted by timestamp descending
+     * @param sinceUtc - Optional timestamp filter. If provided, fetches candles strictly ON OR AFTER this time.
      */
-    async getLastNCandles(symbolId: string, limit: number, timeframe: string = '5'): Promise<Candle[]> {
+    async getLastNCandles(symbolId: string, limit: number, timeframe: string = '5', sinceUtc?: string): Promise<Candle[]> {
         if (!this.isDatabaseConnected()) {
             return [];
         }
@@ -1835,23 +1836,33 @@ export class SupabaseService implements OnModuleInit {
         const clientToUse = this.serviceRoleClient || this.client;
 
         try {
-            const { data, error } = await clientToUse
+            let query = clientToUse
                 .from('candles')
                 .select('*')
                 .eq('symbol_id', symbolId)
-                .eq('interval', timeframe)
-                .order('timestamp', { ascending: false })
-                .limit(limit);
+                .eq('interval', timeframe);
+
+            // Important: If sinceUtc is provided, ONLY look at candles from that point forward
+            // Because we still want chronological order matching, we flip the order logic when sinceUtc is present 
+            // to fetch the FIRST `n` candles after the start time, rather than the LAST `n` candles in the database.
+            if (sinceUtc) {
+                query = query.gte('timestamp', sinceUtc).order('timestamp', { ascending: true });
+            } else {
+                query = query.order('timestamp', { ascending: false });
+            }
+
+            const { data, error } = await query.limit(limit);
 
             if (error) {
-                this.logger.error('Failed to fetch last N candles:', error.message);
+                this.logger.error('Failed to fetch candles:', error.message);
                 return [];
             }
 
-            // Return in chronological order (ascending) for zone calculation logic
-            return (data || []).reverse();
+            // If we fetched descending (latest overall), reverse them to be chronological.
+            // If we fetched ascending (first after sinceUtc), they are already chronological.
+            return sinceUtc ? (data || []) : (data || []).reverse();
         } catch (error) {
-            this.logger.error('Error fetching last N candles:', error);
+            this.logger.error('Error fetching candles:', error);
             return [];
         }
     }
@@ -1859,7 +1870,7 @@ export class SupabaseService implements OnModuleInit {
     /**
      * Get symbol data and session details by session ID
      */
-    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null }) | null> {
+    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null }) | null> {
         if (!this.isDatabaseConnected()) {
             return null;
         }
@@ -1872,7 +1883,7 @@ export class SupabaseService implements OnModuleInit {
             // First get the session
             const { data: session, error: sessionError } = await clientToUse
                 .from('trading_sessions')
-                .select('symbol_id, user_id, started_at, ended_at')
+                .select('symbol_id, user_id, started_at, ended_at, state')
                 .eq('id', sessionId)
                 .single();
 
@@ -1898,10 +1909,58 @@ export class SupabaseService implements OnModuleInit {
                 user_id: session.user_id,
                 started_at: session.started_at,
                 ended_at: session.ended_at,
-            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null };
+                state: session.state,
+            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null };
         } catch (error) {
             this.logger.error('Error getting symbol data by session ID:', error);
             return null;
+        }
+    }
+
+    /**
+     * Get the SL Limit size defined in the strategies table for a specific session
+     */
+    async getStrategySLLimitForSession(sessionId: string): Promise<number> {
+        if (!this.isDatabaseConnected()) {
+            return 40; // Fallback
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            const { data: session, error: sessionError } = await clientToUse
+                .from('trading_sessions')
+                .select(`
+                    strategy_instance:strategy_instance_id (
+                        strategy:strategy_id (
+                            sl_limit
+                        )
+                    )
+                `)
+                .eq('id', sessionId)
+                .single();
+
+            if (sessionError || !session) {
+                this.logger.error(`Error fetching session strategy details: ${sessionError?.message}`);
+                return 40;
+            }
+
+            // Extract nested sl_limit correctly matching our schema shape
+            const instance = Array.isArray(session.strategy_instance) ? session.strategy_instance[0] : session.strategy_instance;
+            const strategy = instance ? (Array.isArray(instance.strategy) ? instance.strategy[0] : instance.strategy) : null;
+
+            const limit = strategy?.sl_limit;
+
+            if (typeof limit === 'number') {
+                return limit;
+            }
+
+            this.logger.warn(`sl_limit not found or invalid for session ${sessionId}, falling back to 40`);
+            return 40;
+
+        } catch (error) {
+            this.logger.error('Exception fetching strategy SL limit:', error);
+            return 40; // Fallback safe default
         }
     }
 
