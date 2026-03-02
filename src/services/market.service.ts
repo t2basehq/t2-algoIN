@@ -180,38 +180,95 @@ export class MarketService {
   }
 
   /**
-   * Search and filter instruments from DhanHQ using user's profile token
+   * Helper method to perform Dhan API request with retry logic
+   */
+  private async fetchWithRetry(url: string, options: any, maxRetries = 3): Promise<Response> {
+    let lastError: Error | null = null;
+    let attempt = 0;
+
+    // Exponential backoff base (1s, 2s, 4s)
+    const baseDelay = 1000;
+
+    while (attempt < maxRetries) {
+      try {
+        const response = await dhanFetch(url, options);
+
+        // 429 = Rate Limit, 5xx = Server/Gateway errors
+        if (response.status === 429 || response.status >= 500) {
+          const errorText = await response.text();
+          throw new Error(`HTTP ${response.status}: ${errorText}`);
+        }
+
+        // Return successful or expected client errors (400, 401, etc.)
+        return response;
+      } catch (error: any) {
+        lastError = error;
+        attempt++;
+        
+        if (attempt >= maxRetries) {
+          logger.error(`Dhan API request failed after ${maxRetries} attempts: ${url}`, error);
+          break;
+        }
+
+        const delay = baseDelay * Math.pow(2, attempt - 1);
+        logger.warn(`Dhan API request failed (Attempt ${attempt}/${maxRetries}). Retrying in ${delay}ms...`, error.message);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+
+    throw new HttpException(
+      `Dhan HQ API Error after ${maxRetries} retries: ${lastError?.message || 'Unknown error'}`,
+      HttpStatus.BAD_GATEWAY
+    );
+  }
+
+  /**
+   * Search and filter instruments from DhanHQ. Use user's profile token if user ID provided,
+   * else fallback to system level token.
    */
   async searchInstruments(
-    userId: string,
+    userId: string | null,
     exchangeSegment: string,
     filters: SearchInstrumentsRequestDto,
   ): Promise<InstrumentDataDto[]> {
-    if (!userId) {
-      throw new HttpException(
-        'User ID is required to fetch instruments.',
-        HttpStatus.UNAUTHORIZED,
-      );
+    let accessToken: string | null = null;
+
+    if (userId) {
+      // Get user's profile to retrieve access token
+      const profile = await this.supabaseService.getProfile(userId);
+
+      if (!profile || !profile.dhan_access_token) {
+        throw new HttpException(
+          'DhanHQ access token not found. Please set your credentials in the profile settings.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      accessToken = profile.dhan_access_token;
+    } else {
+      // Fetch system-level token
+      const client = this.supabaseService.getClient();
+      const { data: configData, error } = await client
+         .from('system_config')
+         .select('config_value')
+         .eq('config_key', 'dhan_system_token')
+         .single();
+
+      if (error || !configData?.config_value) {
+         logger.error('System Dhan token not found in system_config table under key "dhan_system_token"');
+         throw new HttpException(
+           'System-level DhanHQ access token not configured.',
+           HttpStatus.INTERNAL_SERVER_ERROR,
+         );
+      }
+      accessToken = configData.config_value;
     }
-
-    // Get user's profile to retrieve access token
-    const profile = await this.supabaseService.getProfile(userId);
-
-    if (!profile || !profile.dhan_access_token) {
-      throw new HttpException(
-        'DhanHQ access token not found. Please set your credentials in the profile settings.',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const accessToken = profile.dhan_access_token;
 
     try {
       const apiUrl = `${config.dhan.baseUrl}/v2/instrument/${exchangeSegment}`;
       console.log(`Fetching instruments from DhanHQ for user ${userId}: ${apiUrl}`);
       
 
-      const response = await dhanFetch(apiUrl, {
+      const response = await this.fetchWithRetry(apiUrl, {
         method: 'GET',
         headers: {
           'Accept': 'application/json',
@@ -219,17 +276,6 @@ export class MarketService {
           'access-token': accessToken,
         },
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        logger.error(
-          `DhanHQ API error: ${response.status} - ${errorText}`,
-        );
-        throw new HttpException(
-          `DhanHQ API error: ${response.status} - ${errorText}`,
-          HttpStatus.BAD_GATEWAY,
-        );
-      }
 
       // Check content type before parsing
       const contentType = response.headers.get('content-type') || '';
@@ -375,17 +421,25 @@ export class MarketService {
         });
       }
 
-      // Always filter out instruments that have already expired
+      // Always filter out instruments that have already expired and apply a 60-day max expiration window
       const today = new Date();
+      const maxExpiry = new Date();
+      maxExpiry.setDate(maxExpiry.getDate() + 60);
+
       const year = today.getFullYear();
       const month = String(today.getMonth() + 1).padStart(2, '0');
       const day = String(today.getDate()).padStart(2, '0');
       const todayStr = `${year}-${month}-${day}`;
 
+      const maxYear = maxExpiry.getFullYear();
+      const maxMonth = String(maxExpiry.getMonth() + 1).padStart(2, '0');
+      const maxDay = String(maxExpiry.getDate()).padStart(2, '0');
+      const maxExpiryStr = `${maxYear}-${maxMonth}-${maxDay}`;
+
       filteredInstruments = filteredInstruments.filter((inst) => {
         const expiryDate = (inst as any).smexpirydate || (inst as any).semexpirydate;
-        if (!expiryDate || expiryDate === 'NA') return true;
-        return expiryDate >= todayStr;
+        if (!expiryDate || expiryDate === 'NA') return true; // If no expiry, don't filter out based on time
+        return expiryDate >= todayStr && expiryDate <= maxExpiryStr;
       });
 
       logger.debug(

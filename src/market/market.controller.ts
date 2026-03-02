@@ -2,7 +2,7 @@
  * Market API Controller v1
  */
 
-import { Controller, Get, Post, Body, Param, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, UseGuards, Query, Logger } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
     ApiTags,
@@ -28,6 +28,7 @@ import { getPrimaryInstrument } from '../common/constants/instruments.constants.
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { InstrumentSyncService } from '../services/instrument-sync.service.js';
 
 import { DhanHistoricalService } from '../services/dhan-historical.service.js';
 import { IntradayHistoricalRequestDto } from '../common/dto/intraday-historical-request.dto.js';
@@ -35,8 +36,11 @@ import { IntradayHistoricalRequestDto } from '../common/dto/intraday-historical-
 @ApiTags('Market')
 @Controller('api/v1/market')
 export class MarketController {
+    private readonly logger = new Logger(MarketController.name);
+
     constructor(
         private readonly marketService: MarketService,
+        private readonly instrumentSyncService: InstrumentSyncService,
         private readonly supabaseService: SupabaseService,
         private readonly dhanHistoricalService: DhanHistoricalService,
     ) { }
@@ -266,16 +270,12 @@ export class MarketController {
         @CurrentUserId() userId: string,
         @Param('symbolId') symbolId: string,
     ) {
-        const result = await this.marketService.syncOptionContracts(
+        this.logger.log(`Sync option contracts request received for symbol ${symbolId}`);
+        const result = await this.instrumentSyncService.syncSymbolWithLogging(
             userId,
             symbolId,
         );
-
-        return {
-            success: true,
-            data: result,
-            timestamp: new Date().toISOString(),
-        };
+        return result;
     }
 
     /**
