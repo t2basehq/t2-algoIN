@@ -210,7 +210,7 @@ header {
     background: rgba(16, 185, 129, 0.15) !important;
     border-color: var(--success-color) !important;
     color: var(--success-color) !important;
-    box-shadow: 0 0 12px rgba(16, 185, 129, 0.3) !important;
+    box-shadow: 0 0 12px rgba(0, 224, 164, 0.4) !important;
 }
 
 .container.killswitch-active header .killswitch-power-button:hover,
@@ -494,12 +494,13 @@ header {
     align-items: center;
     margin: 0;
     padding: 0;
-    background: var(--bg-card);
-    backdrop-filter: blur(10px);
+    background: rgba(12, 18, 32, 0.85); /* Deep Navy Glass fallback #0C1220 */
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border-radius: 0;
     box-shadow: var(--shadow-lg);
     border: none;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     position: relative;
     overflow: visible;
     width: 100%;
@@ -531,9 +532,10 @@ header {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0;
-    background: transparent;
-    border: none;
+    padding: 4px 10px;
+    background: rgba(0, 224, 164, 0.12);
+    border: 1px solid rgba(0, 224, 164, 0.3);
+    border-radius: 6px;
 }
 
 .market-status-dot {
@@ -544,8 +546,8 @@ header {
 }
 
 .market-status-dot.market-open {
-    background: var(--success-color);
-    box-shadow: 0 0 8px var(--success-color);
+    background: #00E0A4;
+    box-shadow: 0 0 8px rgba(0, 224, 164, 0.4);
 }
 
 .market-status-dot.market-closed {
@@ -559,7 +561,7 @@ header {
 }
 
 .market-status-text {
-    color: var(--text-secondary);
+    color: #00E0A4;
     font-size: 0.85rem;
     font-weight: 500;
     white-space: nowrap;
@@ -583,7 +585,7 @@ header::before {
 
 .nav-link {
     padding: 8px 0;
-    color: var(--text-tertiary);
+    color: rgba(255, 255, 255, 0.65);
     font-size: 1rem;
     font-weight: 500;
     text-decoration: none;
@@ -594,11 +596,11 @@ header::before {
 }
 
 .nav-link:hover {
-    color: var(--text-secondary);
+    color: #4FD1C5;
 }
 
 .nav-link.active {
-    color: var(--success-color);
+    color: #00E0A4;
     font-weight: 600;
 }
 
@@ -606,10 +608,10 @@ header::before {
     content: '';
     position: absolute;
     bottom: -4px;
-    left: 0;
-    width: 100%;
-    height: 3px;
-    background: var(--success-color);
+    left: 20%;
+    width: 60%;
+    height: 2px;
+    background: #00E0A4;
     border-radius: 2px;
 }
 

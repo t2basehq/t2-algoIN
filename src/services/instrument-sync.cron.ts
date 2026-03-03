@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { SupabaseService } from './supabase.service.js';
 import { InstrumentSyncService } from './instrument-sync.service.js';
 
-export const INSTRUMENT_SYNC_CRON_SCHEDULE = '50 10 * * *';
+export const INSTRUMENT_SYNC_CRON_SCHEDULE = '00 08 * * *';
 
 @Injectable()
 export class InstrumentSyncCron implements OnModuleInit {
