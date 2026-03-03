@@ -4,6 +4,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import './instruments.css';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { useRouter } from 'next/navigation';
+import { useMarketData } from '../hooks/useMarketData';
+import Header from '../components/Header';
+import ConnectionBanner from '../components/ConnectionBanner';
 
 interface SyncStatus {
     running: boolean;
@@ -61,9 +65,8 @@ export default function InstrumentsPage() {
     const [symbolFilter, setSymbolFilter] = useState<string>('');
     const [isTriggering, setIsTriggering] = useState(false);
     const { session } = useAuth();
-
-    
-    
+    const router = useRouter();
+    const { connectionStatus } = useMarketData();
 
     const fetchWithToken = useCallback(async (url: string, options: RequestInit = {}) => {
         const headers = new Headers(options.headers || {});
@@ -161,8 +164,22 @@ export default function InstrumentsPage() {
     const displayedExpiries = summary?.expiries?.filter(e => symbolFilter ? e.symbol === symbolFilter : true) || [];
 
     return (
-        <div className="instruments-page-wrapper">
-            <div className="inst-root">
+        <>
+            <ConnectionBanner />
+            <Header connectionStatus={connectionStatus} />
+            <div className="instruments-page-wrapper">
+                <div className="inst-root">
+                    <button 
+                        onClick={() => router.back()} 
+                        style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px', background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', fontSize: '14px', padding: 0 }}
+                        className="hover:text-white transition-colors"
+                    >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="19" y1="12" x2="5" y2="12"></line>
+                            <polyline points="12 19 5 12 12 5"></polyline>
+                        </svg>
+                        Back
+                    </button>
                 
                 {/* 1. Header Row */}
                 <div className="inst-header-row">
@@ -210,12 +227,15 @@ export default function InstrumentsPage() {
                         {/* Left Side */}
                         <div className="inst-status-left" style={{ justifyContent: 'center' }}>
                             <div className="inst-progress-row" style={{ marginBottom: '8px' }}>
-                                <span className="inst-data-streams-label">OVERALL PROGRESS</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span className="inst-data-streams-label">OVERALL PROGRESS</span>
+                                    {status?.running && <span className="spinner" style={{ width: '12px', height: '12px', borderWidth: '2px' }}></span>}
+                                </div>
                                 <span className="inst-progress-percent">{Math.round(progressPercent)}%</span>
                             </div>
                             
                             <div className="inst-progress-bar-bg">
-                                <div className="inst-progress-fill" style={{ width: `${progressPercent}%` }}></div>
+                                <div className={`inst-progress-fill ${status?.running ? 'syncing' : ''}`} style={{ width: `${progressPercent}%` }}></div>
                             </div>
                             
                             <div className="inst-current-symbol">
@@ -395,5 +415,6 @@ export default function InstrumentsPage() {
 
             </div>
         </div>
+        </>
     );
 }
