@@ -135,53 +135,14 @@ export class SystemInstrumentsService {
                 .maybeSingle();
 
             // Tracked Symbols Check & Active Expiries Aggregation
-            // Must paginate to bypass 1000 row PostgREST limit for 12k+ Option Contracts.
-            let allActiveContracts: any[] = [];
-            let hasMore = true;
-            let page = 0;
-            const PAGE_SIZE = 1000;
-            while(hasMore) {
-                const { data, error } = await adminClient
-                    .from('option_contracts')
-                    .select('symbol_name, expiry_date, option_type')
-                    .eq('is_active', true)
-                    .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
-                
-                if (error || !data || data.length === 0) {
-                    hasMore = false;
-                } else {
-                    allActiveContracts.push(...data);
-                    if (data.length < PAGE_SIZE) hasMore = false;
-                    else page++;
-                }
+            const { data: rpcData, error: rpcError } = await adminClient.rpc('get_active_expiries');
+            if (rpcError) {
+                this.logger.error(`Error fetching aggregated expiries: ${rpcError.message}`);
+                throw new HttpException('Failed to calculate summary expiries.', HttpStatus.INTERNAL_SERVER_ERROR);
             }
 
-            let uniqueSymbols: string[] = [];
-            let expiriesList: any[] = [];
-            
-            if (allActiveContracts.length > 0) {
-               uniqueSymbols = [...new Set(allActiveContracts.map(s => s.symbol_name).filter(Boolean))];
-               
-               const groupedMap = new Map<string, any>();
-               allActiveContracts.forEach(row => {
-                    const key = `${row.symbol_name}_${row.expiry_date}`;
-                    if (!groupedMap.has(key)) {
-                        groupedMap.set(key, {
-                           symbol: row.symbol_name,
-                           expiry: row.expiry_date,
-                           ceCount: 0,
-                           peCount: 0,
-                           total: 0
-                        });
-                    }
-                    const entry = groupedMap.get(key);
-                    if (row.option_type === 'CE') entry.ceCount++;
-                    if (row.option_type === 'PE') entry.peCount++;
-                    entry.total++;
-               });
-               expiriesList = Array.from(groupedMap.values());
-               expiriesList.sort((a, b) => a.expiry.localeCompare(b.expiry));
-            }
+            const expiriesList = rpcData || [];
+            const uniqueSymbols = [...new Set(expiriesList.map((e: any) => e.symbol))].filter(Boolean) as string[];
 
             // Parse Cron expression to a readable string (e.g. "52 12 * * *" -> "12:52 PM IST (Daily)")
             const cronParts = INSTRUMENT_SYNC_CRON_SCHEDULE.split(' ');
@@ -219,53 +180,20 @@ export class SystemInstrumentsService {
         if (!adminClient) throw new HttpException('Admin Client unavailable', HttpStatus.INTERNAL_SERVER_ERROR);
 
         try {
-            // We use PostgREST raw select syntax to avoid creating a new RPC function, 
-            // since PostgREST natively doesn't do GROUP BY without RPC. We will pull down the data
-            // filtered to active to group it in memory if the payload is not enormous.
-            // To ensure performance on huge DBs, an RPC is typically better, but for these APIs
-            // filtering actively requested symbols works. Note that `option_contracts` is indexed.
-
-            let query = adminClient
-                .from('option_contracts')
-                .select('symbol_name, expiry_date, option_type')
-                .eq('is_active', true);
+            let query = adminClient.rpc('get_active_expiries');
 
             if (symbolFilter) {
-               query = query.eq('symbol_name', symbolFilter);     
+               query = query.eq('symbol', symbolFilter);     
             }
 
             const { data, error } = await query;
 
             if (error) {
-                this.logger.error(`Error fetching expiries: ${error.message}`);
+                this.logger.error(`Error fetching expiries from RPC: ${error.message}`);
                 throw new Error('Failed to fetch expiries');
             }
 
-            // In-Memory grouping.
-            const groupedMap = new Map<string, any>();
-
-            (data || []).forEach(row => {
-                const key = `${row.symbol_name}_${row.expiry_date}`;
-                if (!groupedMap.has(key)) {
-                    groupedMap.set(key, {
-                       symbol: row.symbol_name,
-                       expiry: row.expiry_date,
-                       ceCount: 0,
-                       peCount: 0,
-                       total: 0
-                    });
-                }
-                const entry = groupedMap.get(key);
-                if (row.option_type === 'CE') entry.ceCount++;
-                if (row.option_type === 'PE') entry.peCount++;
-                entry.total++;
-            });
-
-            const result = Array.from(groupedMap.values());
-            // Order by expiry date
-            result.sort((a, b) => a.expiry.localeCompare(b.expiry));
-
-            return result;
+            return data || [];
         } catch (error: any) {
             this.logger.error(`Exception rendering grouped expiries: ${error.message}`);
             throw new HttpException('Failed to group expiries.', HttpStatus.INTERNAL_SERVER_ERROR);

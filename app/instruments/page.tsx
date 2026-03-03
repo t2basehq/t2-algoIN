@@ -31,6 +31,8 @@ interface ExpiryData {
     ceCount: number;
     peCount: number;
     total: number;
+    lotSize: number;
+    status: string;
 }
 
 interface HistoryLog {
@@ -305,6 +307,7 @@ export default function InstrumentsPage() {
                                 <tr>
                                     <th>SYMBOL</th>
                                     <th>EXPIRY DATE</th>
+                                    <th>LOT SIZE</th>
                                     <th>CE COUNT</th>
                                     <th>PE COUNT</th>
                                     <th>TOTAL CONTRACTS</th>
@@ -314,18 +317,19 @@ export default function InstrumentsPage() {
                             <tbody>
                                 {displayedExpiries.length === 0 ? (
                                     <tr>
-                                        <td colSpan={6} className="table-empty-state">No active expiries tracked.</td>
+                                        <td colSpan={7} className="table-empty-state">No active expiries tracked.</td>
                                     </tr>
                                 ) : (
                                     displayedExpiries.map((item, idx) => (
                                         <tr key={idx}>
                                             <td style={{ fontWeight: 600 }}>{item.symbol}</td>
                                             <td>{item.expiry}</td>
+                                            <td style={{ color: '#8b949e' }}>{item.lotSize || '--'}</td>
                                             <td>{item.ceCount}</td>
                                             <td>{item.peCount}</td>
                                             <td className="td-blue">{item.total}</td>
                                             <td>
-                                                <span className="status-active-badge">ACTIVE</span>
+                                                <span className={`status-active-badge ${item.status === 'ACTIVE' ? 'bg-success' : 'bg-idle'}`}>{item.status}</span>
                                             </td>
                                         </tr>
                                     ))
