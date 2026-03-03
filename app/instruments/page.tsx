@@ -95,15 +95,12 @@ export default function InstrumentsPage() {
         };
 
         fetchStatus();
-
-        if (status?.running) {
-            pollInterval = setInterval(fetchStatus, 2000);
-        }
+        pollInterval = setInterval(fetchStatus, 3000);
 
         return () => {
             if (pollInterval) clearInterval(pollInterval);
         };
-    }, [status?.running, fetchWithToken]);
+    }, [session?.access_token, fetchWithToken]);
 
     // Data Loaders
     useEffect(() => {
