@@ -36,8 +36,8 @@ interface ExpiryData {
 }
 
 interface HistoryLog {
-    startedAt: string;
-    completedAt: string;
+    started_at: string;
+    completed_at: string;
     status: string;
     recordsFetched: number;
     recordsInserted: number;
@@ -46,6 +46,12 @@ interface HistoryLog {
     triggered_by: string;
     errorMessage: string | null;
 }
+
+const formatDate = (dateStr: string) => {
+    if (!dateStr) return '--';
+    const d = new Date(dateStr);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+};
 
 export default function InstrumentsPage() {
     const [status, setStatus] = useState<SyncStatus | null>(null);
@@ -331,6 +337,54 @@ export default function InstrumentsPage() {
                                             <td>
                                                 <span className={`status-active-badge ${item.status === 'ACTIVE' ? 'bg-success' : 'bg-idle'}`}>{item.status}</span>
                                             </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                {/* 5. Sync History Table */}
+                <div className="inst-table-section">
+                    <div className="inst-table-header">
+                        <span className="inst-table-title">SYNC HISTORY</span>
+                        <div className="inst-filter-wrap">
+                            <span className="inst-action-link" style={{ color: '#388bfd', fontSize: '11px', fontWeight: 600, cursor: 'pointer', letterSpacing: '0.05em', textTransform: 'uppercase' }}>VIEW ALL LOGS</span>
+                        </div>
+                    </div>
+                    <div className="inst-table-container">
+                        <table className="inst-table">
+                            <thead>
+                                <tr>
+                                    <th>STARTED AT</th>
+                                    <th>COMPLETED AT</th>
+                                    <th>STATUS</th>
+                                    <th style={{ textAlign: 'right' }}>FETCHED</th>
+                                    <th style={{ textAlign: 'right' }}>INSERTED</th>
+                                    <th style={{ textAlign: 'right' }}>UPDATED</th>
+                                    <th style={{ textAlign: 'right' }}>DURATION</th>
+                                    <th>TRIGGER</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {history.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={8} className="table-empty-state">No sync history available.</td>
+                                    </tr>
+                                ) : (
+                                    history.slice(0, 10).map((item, idx) => (
+                                        <tr key={idx}>
+                                            <td style={{ color: '#8b949e', fontFamily: 'monospace', fontSize: '13px' }}>{formatDate(item.started_at)}</td>
+                                            <td style={{ color: '#8b949e', fontFamily: 'monospace', fontSize: '13px' }}>{formatDate(item.completed_at)}</td>
+                                            <td>
+                                                <span className={`status-active-badge ${item.status === 'SUCCESS' || item.status === 'COMPLETED' ? 'bg-success' : 'bg-failed'}`}>{item.status}</span>
+                                            </td>
+                                            <td style={{ textAlign: 'right' }}>{item.recordsFetched?.toLocaleString() || '0'}</td>
+                                            <td style={{ textAlign: 'right' }}>{item.recordsInserted?.toLocaleString() || '0'}</td>
+                                            <td style={{ textAlign: 'right' }}>{item.recordsUpdated?.toLocaleString() || '0'}</td>
+                                            <td style={{ textAlign: 'right' }}>{item.duration_ms ? `${(item.duration_ms / 1000).toFixed(1)}s` : '--'}</td>
+                                            <td style={{ color: '#8b949e', textTransform: 'uppercase' }}>{item.triggered_by}</td>
                                         </tr>
                                     ))
                                 )}
