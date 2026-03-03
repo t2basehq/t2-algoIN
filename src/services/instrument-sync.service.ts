@@ -1,39 +1,32 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import { MarketService } from './market.service.js';
 import { SupabaseService } from './supabase.service.js';
+import { SyncStateService } from './sync-state.service.js';
 
 @Injectable()
 export class InstrumentSyncService {
     private readonly logger = new Logger(InstrumentSyncService.name);
-    private isSyncRunning = false;
-    private currentSymbol = 'NONE';
-    private totalSymbols = 0;
-    private processedSymbols = 0;
 
     constructor(
         private readonly marketService: MarketService,
         private readonly supabaseService: SupabaseService,
+        private readonly syncState: SyncStateService,
     ) { }
 
     /**
      * Executes a global sync process for all unique symbols associated with active strategies.
      * Sequentially calls syncOptionContracts with a forced 1000ms delay to respect Dhan API limits.
      */
-    async syncAllActiveSymbols(): Promise<{ running: boolean, lastSync: string, currentSymbol: string, totalSymbols: number, processedSymbols: number }> {
-        if (this.isSyncRunning) {
+    async syncAllActiveSymbols(triggeredBy: 'CRON' | 'MANUAL' = 'CRON'): Promise<{ running: boolean, currentSymbol: string | null, totalSymbols: number, processedSymbols: number }> {
+        if (this.syncState.getState().running) {
             this.logger.warn('Global sync is already running.');
             throw new HttpException('Global sync already in progress.', HttpStatus.CONFLICT);
         }
 
         const client = this.supabaseService.getAdminClient();
         if (!client) throw new Error("Supabase admin client not initialized.");
-        this.isSyncRunning = true;
         
-        this.totalSymbols = 0;
-        this.processedSymbols = 0;
-        this.currentSymbol = 'STARTING';
-        const lastSync = new Date().toISOString();
-        const startTime = Date.now();
+        let processedSymbols = 0;
 
         try {
             // STEP 1: Check Global Lock before starting macro flow
@@ -48,19 +41,26 @@ export class InstrumentSyncService {
                 throw new HttpException('Global CRON sync in progress (DB Lock).', HttpStatus.CONFLICT);
             }
 
-            // Insert macro CRON log
-            const { data: cronLog, error: logError } = await client
+            // Insert macro CRON/MANUAL log
+            this.logger.debug(`[CRON DB] Attempting to insert RUNNING log triggered_by: ${triggeredBy}`);
+            const { data: logEntry, error: logError } = await client
                 .from('instrument_sync_logs')
                 .insert({
                     status: 'RUNNING',
-                    started_at: lastSync,
-                    exchange_segment: 'NSE_FNO', // default fallback
-                    triggered_by: 'CRON'
+                    started_at: new Date().toISOString(),
+                    exchange_segment: 'NSE_FNO' // default fallback
                 })
                 .select('id')
                 .single();
 
-            const macroLogId = cronLog?.id;
+            if (logError) {
+                this.logger.error(`[CRON DB] Failed to insert initial RUNNING log: ${JSON.stringify(logError)}`);
+                // Force throw to abort if DB is malfunctioning to avoid silent fails
+                throw new Error(`Failed to log execution start: ${logError.message}`);
+            }
+
+            const macroLogId = logEntry?.id;
+            this.logger.debug(`[CRON DB] Successfully inserted RUNNING log: ${macroLogId}`);
             
             // STEP 2: Fetch unique symbol IDs from active strategies
             const { data: symbolsData, error: symbolsError } = await client
@@ -77,68 +77,78 @@ export class InstrumentSyncService {
                 this.logger.warn('No active symbols found. Aborting global sync.');
                 // Update CRON log
                 if (macroLogId) {
-                    await client.from('instrument_sync_logs').update({ status: 'SUCCESS', completed_at: new Date().toISOString() }).eq('id', macroLogId);
+                    await client.from('instrument_sync_logs').update({ 
+                        status: 'SUCCESS', 
+                        completed_at: new Date().toISOString(),
+                        duration_ms: 0,
+                        total_records_inserted: 0 
+                    }).eq('id', macroLogId);
                 }
-                return { running: false, lastSync, currentSymbol: 'NONE', totalSymbols: 0, processedSymbols: 0 };
+                return { running: false, currentSymbol: 'NONE', totalSymbols: 0, processedSymbols: 0 };
             }
 
             const uniqueSymbolIds = [...new Set(symbolsData.map((s) => s.symbol_id))];
-            this.totalSymbols = uniqueSymbolIds.length;
-            this.logger.log(`Starting global cron sync for ${this.totalSymbols} unique active symbols.`);
+            const totalSymbols = uniqueSymbolIds.length;
+            this.syncState.startSync(triggeredBy, totalSymbols);
+            this.logger.log(`Starting global sync for ${totalSymbols} unique active symbols.`);
 
             // STEP 3: Sequentially sync symbols
             for (const symbolId of uniqueSymbolIds) {
-                this.currentSymbol = symbolId;
-                this.logger.debug(`[CRON] Syncing symbol ${symbolId} (${this.processedSymbols + 1}/${this.totalSymbols})`);
+                this.syncState.updateProgress(symbolId, processedSymbols);
+                this.logger.debug(`[SYNC] Syncing symbol ${symbolId} (${processedSymbols + 1}/${totalSymbols})`);
                 
                 try {
                     // Pass true to bypass the memory lock since the macro itself holds it.
                     await this.syncSymbolWithLogging(null as any, symbolId, true);
                 } catch (err: any) {
-                    this.logger.error(`[CRON] Failed to sync symbol ${symbolId} inside loop. Skipping to next. Err: ${err.message}`);
+                    this.logger.error(`[SYNC] Failed to sync symbol ${symbolId} inside loop. Skipping to next. Err: ${err.message}`);
                     // Continue with next instead of crashing entire cron loop
                 }
 
-                this.processedSymbols++;
+                processedSymbols++;
+                this.syncState.updateProgress(symbolId, processedSymbols);
                 
                 // 1000ms delay to prevent burst limit 429 errors from Dhan
-                if (this.processedSymbols < this.totalSymbols) {
+                if (processedSymbols < totalSymbols) {
                     await new Promise(resolve => setTimeout(resolve, 1000));
                 }
             }
             
             // Mark CRON success
+            this.syncState.finishSync();
+            const state = this.syncState.getState();
+
             if (macroLogId) {
-                 const durationMs = Date.now() - startTime;
                  await client.from('instrument_sync_logs').update({
                      status: 'SUCCESS', 
-                     completed_at: new Date().toISOString(),
-                     total_records_inserted: this.processedSymbols,
-                     duration_ms: durationMs
+                     completed_at: state.completedAt?.toISOString(),
+                     total_records_inserted: processedSymbols,
+                     duration_ms: state.durationMs
                  }).eq('id', macroLogId);
             }
 
         } catch (error: any) {
-             this.logger.error(`CRON Macro Sync failed catastrophically: ${error.message}`);
+             this.logger.error(`Macro Sync failed catastrophically: ${error.message}`);
+             this.syncState.failSync();
+             const state = this.syncState.getState();
+             
              // Try to rescue the locked CRON log
              try {
-                const durationMs = Date.now() - startTime;
                 await client.from('instrument_sync_logs')
-                  .update({ status: 'FAILED', error_message: error.message, completed_at: new Date().toISOString(), duration_ms: durationMs })
+                  .update({ status: 'FAILED', error_message: error.message, completed_at: state.completedAt?.toISOString(), duration_ms: state.durationMs })
                   .eq('status', 'RUNNING');
              } catch(e) {}
              
              throw error;
-        } finally {
-            this.isSyncRunning = false;
         }
+
+        const state = this.syncState.getState();
 
         return {
             running: false,
-            lastSync,
-            currentSymbol: this.currentSymbol,
-            totalSymbols: this.totalSymbols,
-            processedSymbols: this.processedSymbols
+            currentSymbol: state.currentSymbol,
+            totalSymbols: state.totalSymbols,
+            processedSymbols: state.processedSymbols
         };
     }
 
@@ -151,12 +161,11 @@ export class InstrumentSyncService {
         syncLogId?: string;
         duration: number;
     }> {
-        if (!skipMemoryLock && this.isSyncRunning) {
+        if (!skipMemoryLock && this.syncState.getState().running) {
             this.logger.warn(`Sync already in progress. Rejecting request for symbol ${symbolId}`);
             throw new HttpException('Sync already in progress', HttpStatus.CONFLICT);
         }
 
-        this.isSyncRunning = true;
         const startTime = Date.now();
         let logId: string | undefined;
 
@@ -165,18 +174,19 @@ export class InstrumentSyncService {
             if (!client) throw new Error("Supabase admin client not initialized.");
 
             // STEP 0 - Check for Database-Level Lock (Global)
-            const { data: existingLog, error: checkError } = await client
-                .from('instrument_sync_logs')
-                .select('id')
-                .eq('status', 'RUNNING')
-                .maybeSingle();
+            if (!skipMemoryLock) {
+                const { data: existingLog, error: checkError } = await client
+                    .from('instrument_sync_logs')
+                    .select('id')
+                    .eq('status', 'RUNNING')
+                    .maybeSingle();
 
-            if (checkError) {
-                this.logger.error(`Error checking for existing RUNNING sync log: ${checkError.message}`);
-                // Proceed cautiously, but typically we want to fail safe or log. We'll proceed in case of transient DB read error.
-            } else if (existingLog && !skipMemoryLock) {
-                this.logger.warn(`Database lock active: Sync already RUNNING. Skipping.`);
-                throw new HttpException('Sync already in progress (DB Lock)', HttpStatus.CONFLICT);
+                if (checkError) {
+                    this.logger.error(`Error checking for existing RUNNING sync log: ${checkError.message}`);
+                } else if (existingLog) {
+                    this.logger.warn(`Database lock active: Sync already RUNNING. Skipping.`);
+                    throw new HttpException('Sync already in progress (DB Lock)', HttpStatus.CONFLICT);
+                }
             }
 
             // STEP 1 - Insert RUNNING log (If macro log not handling it)
@@ -186,8 +196,7 @@ export class InstrumentSyncService {
                     .insert({
                         status: 'RUNNING',
                         started_at: new Date().toISOString(),
-                        exchange_segment: 'NSE_FNO',
-                        triggered_by: userId ? 'MANUAL' : 'CRON'
+                        exchange_segment: 'NSE_FNO'
                     })
                     .select('id')
                     .single();
@@ -202,7 +211,8 @@ export class InstrumentSyncService {
 
             // STEP 2 - Call actual sync method
             this.logger.log(`Starting option contracts sync for symbol ${symbolId}`);
-            const result = await this.marketService.syncOptionContracts(userId, symbolId);
+            // syncOptionContracts returns void. We'll assume successful completion counts as 1 "record" for now, or just leave it null
+            await this.marketService.syncOptionContracts(userId, symbolId);
             
             // STEP 5 - Soft deactivate expired contracts (>= 60 days old)
             await this.deactivateExpiredContracts();
@@ -217,14 +227,14 @@ export class InstrumentSyncService {
                         status: 'SUCCESS',
                         completed_at: new Date().toISOString(),
                         duration_ms: durationMs,
-                        total_records_inserted: result.count, // Mapping to total for now
+                        total_records_inserted: 1, 
                     })
                     .eq('id', logId);
             }
 
             return {
-                success: result.success,
-                count: result.count,
+                success: true,
+                count: 1,
                 syncLogId: logId,
                 duration: durationMs,
             };
@@ -252,8 +262,6 @@ export class InstrumentSyncService {
                 error.message || 'Failed to sync option contracts',
                 error.status || HttpStatus.INTERNAL_SERVER_ERROR
             );
-        } finally {
-            this.isSyncRunning = false;
         }
     }
 
@@ -298,17 +306,18 @@ export class InstrumentSyncService {
      * Returns whether a sync is currently running globally mapping to memory state
      */
     isSyncCurrentlyRunning(): boolean {
-        return this.isSyncRunning;
+        return this.syncState.getState().running;
     }
 
     /**
      * Returns the memory-mapped progress of the current active background sync
      */
     getGlobalSyncProgress() {
+        const state = this.syncState.getState();
         return {
-            currentSymbol: this.currentSymbol,
-            totalSymbols: this.totalSymbols,
-            processedSymbols: this.processedSymbols
+            currentSymbol: state.currentSymbol,
+            totalSymbols: state.totalSymbols,
+            processedSymbols: state.processedSymbols
         };
     }
 }

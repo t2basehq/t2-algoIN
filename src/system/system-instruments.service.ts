@@ -1,6 +1,7 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
 import { InstrumentSyncService } from '../services/instrument-sync.service.js';
+import { SyncStateService } from '../services/sync-state.service.js';
 import { INSTRUMENT_SYNC_CRON_SCHEDULE } from '../services/instrument-sync.cron.js';
 
 @Injectable()
@@ -10,16 +11,21 @@ export class SystemInstrumentsService {
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly instrumentSyncService: InstrumentSyncService,
+        private readonly syncState: SyncStateService,
     ) {}
 
     /**
      * Trigger a background sync of all active symbols manually
      */
     async triggerSync() {
+        if (this.syncState.getState().running) {
+            throw new HttpException('Sync is already running', HttpStatus.CONFLICT);
+        }
+
         try {
             this.logger.log('Manually triggering global instrument sync via UI');
             // Execute asynchronously without blocking the API response
-            this.instrumentSyncService.syncAllActiveSymbols()
+            this.instrumentSyncService.syncAllActiveSymbols('MANUAL')
                 .catch(err => this.logger.error(`Manual sync failed in background: ${err.message}`));
             
             return {
@@ -36,6 +42,8 @@ export class SystemInstrumentsService {
      * Get real-time status of instrument sync including running stats and last completed log
      */
     async getStatus() {
+        const state = this.syncState.getState();
+
         const adminClient = this.supabaseService.getAdminClient();
         if (!adminClient) throw new HttpException('Admin Client unavailable', HttpStatus.INTERNAL_SERVER_ERROR);
 
@@ -51,10 +59,6 @@ export class SystemInstrumentsService {
             this.logger.error(`Error fetching instrument sync log: ${error.message}`);
         }
 
-        // Memory State
-        const isRunning = this.instrumentSyncService.isSyncCurrentlyRunning();
-        const progress = isRunning ? this.instrumentSyncService.getGlobalSyncProgress() : null;
-
         // Parse Cron expression to a readable string (e.g. "52 12 * * *" -> "12:52 PM IST (Daily)")
         const cronParts = INSTRUMENT_SYNC_CRON_SCHEDULE.split(' ');
         let formattedCron = 'Scheduled (Daily)';
@@ -68,25 +72,24 @@ export class SystemInstrumentsService {
             formattedCron = `${formattedHourStr}:${formattedMinute} ${ampm} IST (Daily)`;
         }
 
+        const totalSymbols = state.totalSymbols || 0;
+        const processedSymbols = state.processedSymbols || 0;
+        const percentage = totalSymbols > 0 ? (processedSymbols / totalSymbols) * 100 : 0;
+
         return {
-            running: isRunning || (latestLog?.status === 'RUNNING'),
-            triggeredBy: latestLog?.triggered_by || 'CRON',
+            running: state.running,
+            startedAt: state.startedAt?.toISOString() || null,
+            completedAt: state.completedAt?.toISOString() || null,
+            triggeredBy: state.triggeredBy || null,
+            progress: {
+                processedSymbols,
+                totalSymbols,
+                percentage
+            },
+            currentSymbol: state.currentSymbol || null,
+            durationMs: state.durationMs || null,
             nextCronRun: formattedCron,
-            startedAt: isRunning ? latestLog?.started_at || null : null,
-            currentSymbol: progress?.currentSymbol || null,
-            progress: progress ? {
-                processedSymbols: progress.processedSymbols,
-                totalSymbols: progress.totalSymbols
-            } : null,
-            lastSync: latestLog ? {
-                status: latestLog.status,
-                completedAt: latestLog.completed_at,
-                durationMs: latestLog.duration_ms,
-                recordsFetched: latestLog.total_records_inserted || 0,
-                recordsInserted: latestLog.total_records_inserted || 0,
-                recordsUpdated: 0,
-                triggeredBy: latestLog.triggered_by || 'CRON'
-            } : null
+            lastSyncLog: latestLog || null
         };
     }
 

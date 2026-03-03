@@ -7,23 +7,12 @@ import { useAuth } from '../contexts/AuthContext';
 
 interface SyncStatus {
     running: boolean;
-    triggeredBy: string;
-    nextCronRun?: string;
-    startedAt: string | null;
+    lastSync: string | null;
     currentSymbol: string | null;
-    progress: {
-        processedSymbols: number;
-        totalSymbols: number;
-    } | null;
-    lastSync: {
-        status: string;
-        completedAt: string;
-        durationMs: number | null;
-        recordsFetched: number;
-        recordsInserted: number;
-        recordsUpdated: number;
-        triggeredBy: string;
-    } | null;
+    totalSymbols: number;
+    processedSymbols: number;
+    activeContractsCount: number;
+    error?: string;
 }
 
 interface SummaryData {
@@ -59,6 +48,7 @@ interface HistoryLog {
 export default function InstrumentsPage() {
     const [status, setStatus] = useState<SyncStatus | null>(null);
     const [summary, setSummary] = useState<SummaryData | null>(null);
+    const [isLoadingSummary, setIsLoadingSummary] = useState(true);
     const [history, setHistory] = useState<HistoryLog[]>([]);
     const [symbolFilter, setSymbolFilter] = useState<string>('');
     const [isTriggering, setIsTriggering] = useState(false);
@@ -107,8 +97,12 @@ export default function InstrumentsPage() {
             if (!session?.access_token) return;
             try {
                 const res = await fetchWithToken('/api/v1/system/instruments/summary');
-                if (res.ok) setSummary(await res.json());
-            } catch (err) {}
+                if (res.ok) {
+                    setSummary(await res.json());
+                }
+            } catch (err) {} finally {
+                setIsLoadingSummary(false);
+            }
         };
         const fetchHistory = async () => {
             if (!session?.access_token) return;
@@ -138,7 +132,7 @@ export default function InstrumentsPage() {
             if (res.ok) {
                 toast.success('Sync successfully triggered.');
                 // Optimistically mark running
-                setStatus(prev => prev ? { ...prev, running: true, triggeredBy: 'MANUAL', currentSymbol: 'INITIALIZING' } : null);
+                setStatus(prev => prev ? { ...prev, running: true, currentSymbol: 'INITIALIZING' } : null);
             } else {
                 toast.error('Failed to trigger sync.');
             }
@@ -149,11 +143,8 @@ export default function InstrumentsPage() {
         }
     };
 
-    // Calculate percentage
-    let progressPercent = 0;
-    if (status?.running && status?.progress && status.progress.totalSymbols > 0) {
-        progressPercent = (status.progress.processedSymbols / status.progress.totalSymbols) * 100;
-    }
+    // Extract API percentage exactly without local assumptions
+    const progressPercent = status && status.totalSymbols > 0 ? (status.processedSymbols / status.totalSymbols) * 100 : 0;
 
     // Filter memory expiries
     const displayedExpiries = summary?.expiries?.filter(e => symbolFilter ? e.symbol === symbolFilter : true) || [];
@@ -207,11 +198,13 @@ export default function InstrumentsPage() {
                             </div>
                             
                             <div className="inst-progress-bar-bg">
-                                <div className="inst-progress-fill" style={{ width: `${status?.running ? progressPercent : 0}%` }}></div>
+                                <div className="inst-progress-fill" style={{ width: `${progressPercent}%` }}></div>
                             </div>
                             
                             <div className="inst-current-symbol">
-                                CURRENT SYMBOL: {status?.running ? status?.currentSymbol || 'INITIALIZING...' : 'IDLE'}
+                                CURRENT SYMBOL: {status?.running 
+                                    ? status?.currentSymbol || 'INITIALIZING...' 
+                                    : 'IDLE'}
                             </div>
                         </div>
 
@@ -220,8 +213,8 @@ export default function InstrumentsPage() {
                             <div className="inst-stat-col">
                                 <span className="inst-stat-label">LAST SYNC TIME</span>
                                 <span className="inst-stat-value">
-                                    {status?.lastSync?.completedAt ? (() => {
-                                        const d = new Date(status.lastSync.completedAt);
+                                    {status?.lastSync ? (() => {
+                                        const d = new Date(status.lastSync);
                                         return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}.${d.getMilliseconds().toString().padStart(3, '0')}`;
                                     })() : '--:--:--.---'}
                                 </span>
@@ -231,10 +224,8 @@ export default function InstrumentsPage() {
                                 <div>
                                     {status?.running ? (
                                         <span className="inst-status-badge bg-running">RUNNING</span>
-                                    ) : status?.lastSync?.status === 'SUCCESS' ? (
-                                        <span className="inst-status-badge bg-success">SUCCESS</span>
-                                    ) : status?.lastSync?.status === 'FAILED' ? (
-                                        <span className="inst-status-badge bg-failed">FAILED</span>
+                                    ) : status?.lastSync ? (
+                                        <span className="inst-status-badge bg-success">COMPLETED</span>
                                     ) : (
                                         <span className="inst-status-badge bg-idle">IDLE</span>
                                     )}
@@ -243,13 +234,13 @@ export default function InstrumentsPage() {
                             <div className="inst-stat-col">
                                 <span className="inst-stat-label">TRIGGERED BY</span>
                                 <span className="inst-stat-value" style={{ textTransform: 'uppercase' }}>
-                                    {status?.running ? status?.triggeredBy : status?.lastSync?.triggeredBy || '--'}
+                                    {status?.running ? 'MANUAL' : '--'}
                                 </span>
                             </div>
                             <div className="inst-stat-col">
-                                <span className="inst-stat-label">DURATION</span>
+                                <span className="inst-stat-label">TOTAL SYMBOLS</span>
                                 <span className="inst-stat-value">
-                                    {status?.lastSync?.durationMs ? `${(status.lastSync.durationMs / 1000).toFixed(1)}s` : '--'}
+                                    {status?.totalSymbols || '--'}
                                 </span>
                             </div>
                         </div>
@@ -260,23 +251,23 @@ export default function InstrumentsPage() {
                 <div className="inst-cards-grid">
                     <div className="inst-card">
                         <span className="inst-card-title">TOTAL ACTIVE CONTRACTS</span>
-                        <span className="inst-card-value">{summary?.totalActiveContracts?.toLocaleString() || '--'}</span>
+                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">{summary?.totalActiveContracts?.toLocaleString() || '--'}</span>}
                     </div>
                     <div className="inst-card">
                         <span className="inst-card-title">CURRENT WEEKLY EXPIRY</span>
-                        <span className="inst-card-value val-blue">{summary?.currentWeeklyExpiry ? new Date(summary.currentWeeklyExpiry).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).toUpperCase().replace(/ /g, '-') : '--'}</span>
+                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value val-blue">{summary?.currentWeeklyExpiry ? new Date(summary.currentWeeklyExpiry).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).toUpperCase().replace(/ /g, '-') : '--'}</span>}
                     </div>
                     <div className="inst-card">
                         <span className="inst-card-title">SYMBOLS SYNCED</span>
-                        <span className="inst-card-value">{summary?.symbols?.length || 0}</span>
+                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">{summary?.symbols?.length || 0}</span>}
                     </div>
                     <div className="inst-card">
                         <span className="inst-card-title">INACTIVE CONTRACTS</span>
-                        <span className="inst-card-value">{summary?.inactiveContracts?.toLocaleString() || '--'}</span>
+                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">{summary?.inactiveContracts?.toLocaleString() || '--'}</span>}
                     </div>
                     <div className="inst-card">
                         <span className="inst-card-title">LAST SYNC DURATION</span>
-                        <span className="inst-card-value">{status?.lastSync?.durationMs ? `${Math.round(status.lastSync.durationMs / 1000)}s` : '--'}</span>
+                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">--</span>}
                     </div>
                 </div>
 
