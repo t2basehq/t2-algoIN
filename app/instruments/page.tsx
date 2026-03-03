@@ -166,17 +166,18 @@ export default function InstrumentsPage() {
             <Header connectionStatus={connectionStatus} />
             <div className="instruments-page-wrapper">
                 <div className="inst-root">
-                    <button 
-                        onClick={() => router.back()} 
-                        style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px', background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', fontSize: '14px', padding: 0 }}
-                        className="hover:text-white transition-colors"
-                    >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="19" y1="12" x2="5" y2="12"></line>
-                            <polyline points="12 19 5 12 12 5"></polyline>
-                        </svg>
-                        Back
-                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                        <button 
+                            onClick={() => router.back()} 
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', fontSize: '14px', padding: 0, width: 'fit-content' }}
+                            className="hover:text-white transition-colors"
+                        >
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <line x1="19" y1="12" x2="5" y2="12"></line>
+                                <polyline points="12 19 5 12 12 5"></polyline>
+                            </svg>
+                            Back
+                        </button>
                 
                 {/* 1. Header Row */}
                 <div className="inst-header-row">
@@ -209,6 +210,7 @@ export default function InstrumentsPage() {
                             {status?.running ? 'SYNCING...' : 'REFRESH INSTRUMENTS'}
                         </button>
                     </div>
+                </div>
                 </div>
 
                 {/* 2. Sync Status Panel */}

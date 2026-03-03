@@ -12,7 +12,7 @@
     display: flex;
     flex-direction: column;
     min-height: calc(100vh - 56px);
-    background: #0d1117; /* Very dark background */
+    background: radial-gradient(120% 100% at 50% -10%, #1e2642 0%, #111526 50%, #080a14 100%);
     color: #e6edf3;
     font-family: 'Inter', 'Google Sans', system-ui, sans-serif;
     padding: 32px 40px;
