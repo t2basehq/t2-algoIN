@@ -2,6 +2,7 @@ import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import { MarketService } from './market.service.js';
 import { SupabaseService } from './supabase.service.js';
 import { SyncStateService } from './sync-state.service.js';
+import { TelegramNotificationService } from './telegram-notification.service.js';
 
 @Injectable()
 export class InstrumentSyncService {
@@ -11,6 +12,7 @@ export class InstrumentSyncService {
         private readonly marketService: MarketService,
         private readonly supabaseService: SupabaseService,
         private readonly syncState: SyncStateService,
+        private readonly telegramService: TelegramNotificationService,
     ) { }
 
     /**
@@ -119,6 +121,10 @@ export class InstrumentSyncService {
             this.syncState.finishSync();
             const state = this.syncState.getState();
 
+            // Perform expired contracts cleanup on the global level during macro sync
+            // so we don't do it per-symbol and we can count it.
+            const deactivatedCount = await this.deactivateExpiredContracts();
+
             if (macroLogId) {
                  await client.from('instrument_sync_logs').update({
                      status: 'SUCCESS', 
@@ -126,6 +132,38 @@ export class InstrumentSyncService {
                      total_records_inserted: processedSymbols,
                      duration_ms: state.durationMs
                  }).eq('id', macroLogId);
+            }
+
+            // Telegram Notification (SUCCESS)
+            if (triggeredBy === 'CRON') {
+                try {
+                    const eligibleUsers = await this.getEligibleTelegramUsers();
+                    if (eligibleUsers.length > 0) {
+                        const durationSec = ((state.durationMs || 0) / 1000).toFixed(1);
+                        const completionTimeIST = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+                        const message = `📊 <b>Instrument Sync: SUCCESS</b>
+
+Symbols: ${totalSymbols}
+Contracts: ${processedSymbols} /* Using symbols processed as proxy for success */
+Expired Cleaned: ${deactivatedCount}
+Duration: ${durationSec}s
+Triggered: CRON
+Time: ${completionTimeIST}
+
+System Ready For Trading.`;
+
+                        for (const user of eligibleUsers) {
+                            try {
+                                await this.telegramService.sendNotification(user.userId, message);
+                            } catch (telegramErr: any) {
+                                this.logger.error(`Failed to send SUCCESS telegram to ${user.userId}: ${telegramErr.message}`);
+                            }
+                        }
+                    }
+                } catch (telegramCatchErr: any) {
+                    this.logger.error(`Error in SUCCESS telegram logic: ${telegramCatchErr.message}`);
+                }
             }
 
         } catch (error: any) {
@@ -140,6 +178,37 @@ export class InstrumentSyncService {
                   .eq('status', 'RUNNING');
              } catch(e) {}
              
+             // Telegram Notification (FAILURE)
+             if (triggeredBy === 'CRON') {
+                 try {
+                     const eligibleUsers = await this.getEligibleTelegramUsers();
+                     if (eligibleUsers.length > 0) {
+                         const durationSec = ((state.durationMs || 0) / 1000).toFixed(1);
+                         const failureTimeIST = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+                         const message = `❌ <b>Instrument Sync: FAILED</b>
+
+Stage: Macro Cron Sync
+Error: ${error.message || 'Unknown Error'}
+Duration: ${durationSec}s
+Triggered: CRON
+Time: ${failureTimeIST}
+
+Action Required.`;
+
+                         for (const user of eligibleUsers) {
+                             try {
+                                 await this.telegramService.sendNotification(user.userId, message);
+                             } catch (telegramErr: any) {
+                                 this.logger.error(`Failed to send FAILURE telegram to ${user.userId}: ${telegramErr.message}`);
+                             }
+                         }
+                     }
+                 } catch (telegramCatchErr: any) {
+                     this.logger.error(`Error in FAILURE telegram logic: ${telegramCatchErr.message}`);
+                 }
+             }
+
              throw error;
         }
 
@@ -215,9 +284,6 @@ export class InstrumentSyncService {
             this.logger.log(`Starting option contracts sync for symbol ${symbolId}`);
             // syncOptionContracts returns void. We'll assume successful completion counts as 1 "record" for now, or just leave it null
             await this.marketService.syncOptionContracts(userId, symbolId);
-            
-            // STEP 5 - Soft deactivate expired contracts (>= 60 days old)
-            await this.deactivateExpiredContracts();
 
             const durationMs = Date.now() - startTime;
 
@@ -270,7 +336,7 @@ export class InstrumentSyncService {
     /**
      * Soft deactivates option contracts that have expired more than 60 days ago.
      */
-    private async deactivateExpiredContracts(): Promise<void> {
+    private async deactivateExpiredContracts(): Promise<number> {
         try {
             const client = this.supabaseService.getAdminClient();
             if (!client) throw new Error("Supabase admin client not initialized.");
@@ -292,15 +358,28 @@ export class InstrumentSyncService {
                 .lt('expiry_date', cutoffDateStr)
                 .eq('is_active', true); // Only update those currently active
 
+            // Supabase JS update doesn't return count directly with head: true without returning data
+            // Since we need count, we can just select id and count the returned array length, or just use the returned array lengths.
+            // A more exact count approach without fetching all rows for update:
+            const { data } = await client
+                .from('option_contracts')
+                .select('id')
+                .lt('expiry_date', cutoffDateStr)
+                .eq('is_active', false); // Since we just updated them to false
+
+            const deactivatedCount = data ? data.length : 0;
+
             if (deactivateError) {
                 this.logger.error(`Failed to deactivate expired contracts: ${deactivateError.message}`);
-                return;
+                return 0;
             }
             
-            this.logger.log(`Deactivation complete.`);
+            this.logger.log(`Deactivation complete. Deactivated ${count || 0} contracts.`);
+            return count || 0;
             
         } catch (err: any) {
             this.logger.error(`Error deactivating expired option contracts: ${err.message}`);
+            return 0;
         }
     }
     
@@ -321,5 +400,59 @@ export class InstrumentSyncService {
             totalSymbols: state.totalSymbols,
             processedSymbols: state.processedSymbols
         };
+    }
+
+    /**
+     * Gets eligible Telegram users who have active strategies and configured chat IDs.
+     */
+    private async getEligibleTelegramUsers(): Promise<{ userId: string, chatId: string }[]> {
+        try {
+            const client = this.supabaseService.getAdminClient();
+            if (!client) throw new Error("Supabase admin client not initialized.");
+
+            // Find all active strategies first to be safe with joins
+            const { data: activeStrategies, error: stratError } = await client
+                .from('strategies')
+                .select('id')
+                .eq('is_active', true);
+            
+            if (stratError || !activeStrategies || activeStrategies.length === 0) {
+                return []; // No active strategies, so no one gets notified per requirements
+            }
+            
+            const activeStrategyIds = activeStrategies.map(s => s.id);
+
+            // Now find users who have active strategy instances for those strategies
+            const { data: instances, error: instError } = await client
+                .from('strategy_instances')
+                .select('user_id')
+                .in('strategy_id', activeStrategyIds);
+                
+            if (instError || !instances || instances.length === 0) {
+                return [];
+            }
+            
+            const uniqueUserIds = [...new Set(instances.map(i => i.user_id))];
+
+            // Finally, get their telegram chat IDs from profiles
+            const { data: profiles, error: profError } = await client
+                .from('profiles')
+                .select('id, telegram_chat_id')
+                .in('id', uniqueUserIds)
+                .not('telegram_chat_id', 'is', null)
+                .neq('telegram_chat_id', '');
+
+            if (profError || !profiles) {
+                return [];
+            }
+
+            return profiles.map(p => ({
+                userId: p.id,
+                chatId: p.telegram_chat_id
+            }));
+        } catch (error) {
+            this.logger.error(`Error fetching eligible Telegram users: ${error}`);
+            return [];
+        }
     }
 }
