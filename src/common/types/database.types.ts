@@ -34,23 +34,23 @@ export interface SystemEvent {
 }
 
 export interface OptionContract {
-    id?: string;
-    underlying_symbol_id: string;
-    strike_price: number;
-    option_type: 'CE' | 'PE';
-    expiry_date: string;
-    security_id?: string;
-    exchange_token?: string;
-    lot_size?: number;
-    symbol_name?: string;
-    display_name?: string;
-    instrument?: string;
-    underlying_symbol?: string;
-    instrument_type?: string;
-    expiry_flag?: string;
-    is_active?: boolean;
-    created_at?: string;
-    last_refreshed_at?: string;
+  id?: string;
+  underlying_symbol_id: string;
+  strike_price: number;
+  option_type: 'CE' | 'PE';
+  expiry_date: string;
+  security_id?: string;
+  exchange_token?: string;
+  lot_size?: number;
+  symbol_name?: string;
+  display_name?: string;
+  instrument?: string;
+  underlying_symbol?: string;
+  instrument_type?: string;
+  expiry_flag?: string;
+  is_active?: boolean;
+  created_at?: string;
+  last_refreshed_at?: string;
 }
 
 export interface UserSettings {
@@ -118,6 +118,7 @@ export interface TradingSession {
   strategy_instance_id: string;
   symbol_id: string;
   status: 'ACTIVE' | 'CLOSED';
+  state?: string; // e.g. INITIAL, ZONE_FOUND, STRIKE_SELECTED, PREMIUM_FETCHED, SL_CALCULATED, WAITING_BREAKOUT, FAILED
   opening_balance: number;
   closing_balance: number | null;
   started_at: string;

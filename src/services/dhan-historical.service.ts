@@ -4,6 +4,8 @@ import { ZoneCalculationService } from './zone-calculation.service.js';
 import { dhanFetch } from '../utils/rate-limiter.js';
 import { config } from '../config/config.js';
 import { Candle } from '../common/types/database.types.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SessionEvents, CandlesSyncedEvent } from '../sessions/session.events.js';
 
 @Injectable()
 export class DhanHistoricalService {
@@ -11,7 +13,7 @@ export class DhanHistoricalService {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly zonesService: ZoneCalculationService,
+        private readonly eventEmitter: EventEmitter2,
     ) { }
 
     /**
@@ -136,27 +138,27 @@ export class DhanHistoricalService {
             }
 
             // 7. Store candles in database
-            let zoneResult = null;
             if (candles.length > 0) {
                 this.logger.log(`Storing ${candles.length} candles for ${symbol}`);
                 await this.supabaseService.storeCandles(candles);
 
-                // 8. IMPORTANT: Calculate Zones after successful candle storage
+                // 8. IMPORTANT: Delegate Zone finding to background event queue
                 try {
-                    this.logger.log(`Triggering zone calculation for session ${sessionId}`);
-                    zoneResult = await this.zonesService.calculateAndStoreZone(sessionId);
-                } catch (zoneError) {
-                    this.logger.error(`Error calculating zones for session ${sessionId}:`, zoneError);
-                    // We don't throw here to ensure the historical fetch response still returns success 
-                    // since candles were saved.
+                    this.logger.log(`Firing CANDLES_SYNCED event for session ${sessionId}`);
+                    this.eventEmitter.emit(SessionEvents.CANDLES_SYNCED, {
+                        sessionId: sessionId,
+                        symbolId: security_id
+                    } as CandlesSyncedEvent);
+                } catch (engineError) {
+                    this.logger.error(`Error passing state block to session engine for ${sessionId}:`, engineError);
                 }
             }
 
             return {
                 success: true,
-                message: `Successfully fetched and stored ${candles.length} candles and calculated zones`,
+                message: `Successfully fetched and stored ${candles.length} candles and delegated to engine.`,
                 count: candles.length,
-                data: zoneResult
+                data: null
             };
 
         } catch (error) {
