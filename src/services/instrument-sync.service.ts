@@ -48,7 +48,8 @@ export class InstrumentSyncService {
                 .insert({
                     status: 'RUNNING',
                     started_at: new Date().toISOString(),
-                    exchange_segment: 'NSE_FNO' // default fallback
+                    exchange_segment: 'NSE_FNO', // default fallback
+                    triggered_by: triggeredBy
                 })
                 .select('id')
                 .single();
@@ -196,7 +197,8 @@ export class InstrumentSyncService {
                     .insert({
                         status: 'RUNNING',
                         started_at: new Date().toISOString(),
-                        exchange_segment: 'NSE_FNO'
+                        exchange_segment: 'NSE_FNO',
+                        triggered_by: 'MANUAL'
                     })
                     .select('id')
                     .single();

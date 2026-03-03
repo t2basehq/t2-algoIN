@@ -7,7 +7,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InstrumentSyncService } from '../services/instrument-sync.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
-import { CacheTTL } from '../common/decorators/cache.decorator.js';
+import { CacheTTL, SkipCache } from '../common/decorators/cache.decorator.js';
 
 @ApiTags('System Instruments')
 @Controller('api/v1/system/instruments')
@@ -26,6 +26,7 @@ export class InstrumentController {
     @Get('status')
     @UseGuards(SupabaseAuthGuard)
     @ApiBearerAuth()
+    @SkipCache()
     @ApiOperation({
         summary: 'Get Instrument Sync Status',
         description: 'Returns the sync status, active contracts count, and current expiry date.',
@@ -88,6 +89,7 @@ export class InstrumentController {
     @Get('history')
     @UseGuards(SupabaseAuthGuard)
     @ApiBearerAuth()
+    @SkipCache()
     @ApiOperation({
         summary: 'Get Instrument Sync History',
         description: 'Returns the last N sync logs.',

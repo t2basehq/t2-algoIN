@@ -40,8 +40,8 @@ interface HistoryLog {
     recordsFetched: number;
     recordsInserted: number;
     recordsUpdated: number;
-    durationMs: number;
-    triggeredBy: string;
+    duration_ms: number;
+    triggered_by: string;
     errorMessage: string | null;
 }
 
@@ -53,6 +53,9 @@ export default function InstrumentsPage() {
     const [symbolFilter, setSymbolFilter] = useState<string>('');
     const [isTriggering, setIsTriggering] = useState(false);
     const { session } = useAuth();
+
+    
+    
 
     const fetchWithToken = useCallback(async (url: string, options: RequestInit = {}) => {
         const headers = new Headers(options.headers || {});
@@ -240,7 +243,7 @@ export default function InstrumentsPage() {
                             <div className="inst-stat-col">
                                 <span className="inst-stat-label">TRIGGERED BY</span>
                                 <span className="inst-stat-value" style={{ textTransform: 'uppercase' }}>
-                                    {status?.running ? 'MANUAL' : '--'}
+                                    {status?.running ? 'MANUAL' : (history.at(-1)?.triggered_by || '--')}
                                 </span>
                             </div>
                             <div className="inst-stat-col">
@@ -273,9 +276,10 @@ export default function InstrumentsPage() {
                     </div>
                     <div className="inst-card">
                         <span className="inst-card-title">LAST SYNC DURATION</span>
-                        {isLoadingSummary ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">--</span>}
+                        {isLoadingSummary || history.length === 0 ? <div className="skeleton skeleton-value"></div> : <span className="inst-card-value">{history.at(-1)?.duration_ms ? `${Math.round(history.at(-1)?.duration_ms / 1000)}s` : '--'}</span>}
                     </div>
                 </div>
+                
 
                 {/* 4. Active Expiries Table */}
                 <div className="inst-table-section">
