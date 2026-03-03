@@ -160,7 +160,13 @@ export default function InstrumentsPage() {
                         <p className="inst-subtitle">Real-time symbol synchronization and derivatives lifecycle tracking</p>
                     </div>
                     
-                    <div className="inst-header-actions">
+                    <div className="inst-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                        {!isLoadingSummary && summary?.nextCronRun && (
+                            <div style={{ fontSize: '13px', color: '#8b949e', textAlign: 'right' }}>
+                                Next Run: <br/>
+                                <strong style={{ color: '#e2e8f0' }}>{summary.nextCronRun}</strong>
+                            </div>
+                        )}
                         <button 
                             className="inst-sync-btn"
                             disabled={status?.running || isTriggering}
