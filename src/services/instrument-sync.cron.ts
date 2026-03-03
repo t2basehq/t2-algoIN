@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { SupabaseService } from './supabase.service.js';
 import { InstrumentSyncService } from './instrument-sync.service.js';
 
-export const INSTRUMENT_SYNC_CRON_SCHEDULE = '06 08 * * *';
+export const INSTRUMENT_SYNC_CRON_SCHEDULE = '50 10 * * *';
 
 @Injectable()
 export class InstrumentSyncCron implements OnModuleInit {
@@ -15,10 +15,7 @@ export class InstrumentSyncCron implements OnModuleInit {
     ) { }
 
     async onModuleInit() {
-        this.logger.log('DEV OVERRIDE: Forcing CRON execution in 5 seconds to trace DB lock logs...');
-        setTimeout(() => {
-            this.handleDailyInstrumentSync();
-        }, 5000);
+        // Cron automatically scheduled via @Cron decorator
     }
 
     /**
