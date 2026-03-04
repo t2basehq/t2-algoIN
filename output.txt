@@ -1,0 +1,210 @@
+src/strategies/strategies.service.ts-100-    }));
+src/strategies/strategies.service.ts-101-  }
+src/strategies/strategies.service.ts-102-
+src/strategies/strategies.service.ts:103:  async activateStrategy(userId: string, strategyId: string, symbolId: string) {
+src/strategies/strategies.service.ts-104-    const client = this.supabase.getClient();
+src/strategies/strategies.service.ts-105-    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+src/strategies/strategies.service.ts-106-
+--
+src/strategies/strategies.controller.ts-27-    return this.strategiesService.getStrategies(userId);
+src/strategies/strategies.controller.ts-28-  }
+src/strategies/strategies.controller.ts-29-
+src/strategies/strategies.controller.ts:30:  @Post(':strategyId/activate')
+src/strategies/strategies.controller.ts-31-  @SkipCache()
+src/strategies/strategies.controller.ts:32:  async activateStrategy(
+src/strategies/strategies.controller.ts-33-    @Param('strategyId') strategyId: string,
+src/strategies/strategies.controller.ts-34-    @Body('symbol_id') symbolId: string,
+src/strategies/strategies.controller.ts-35-    @CurrentUserId() userId: string,
+src/strategies/strategies.controller.ts-36-  ) {
+src/strategies/strategies.controller.ts:37:    return this.strategiesService.activateStrategy(userId, strategyId, symbolId);
+src/strategies/strategies.controller.ts-38-  }
+src/strategies/strategies.controller.ts-39-
+src/strategies/strategies.controller.ts-40-  @Post('instance/:instanceId/pause')
+--
+src/common/guards/supabase-auth.guard.ts-8-
+src/common/guards/supabase-auth.guard.ts-9-import {
+src/common/guards/supabase-auth.guard.ts-10-    Injectable,
+src/common/guards/supabase-auth.guard.ts:11:    CanActivate,
+src/common/guards/supabase-auth.guard.ts-12-    ExecutionContext,
+src/common/guards/supabase-auth.guard.ts-13-    UnauthorizedException,
+src/common/guards/supabase-auth.guard.ts-14-    Logger,
+--
+src/common/guards/supabase-auth.guard.ts-18-import { config } from '../../config/config.js';
+src/common/guards/supabase-auth.guard.ts-19-
+src/common/guards/supabase-auth.guard.ts-20-@Injectable()
+src/common/guards/supabase-auth.guard.ts:21:export class SupabaseAuthGuard implements CanActivate {
+src/common/guards/supabase-auth.guard.ts-22-    private readonly logger = new Logger(SupabaseAuthGuard.name);
+src/common/guards/supabase-auth.guard.ts-23-    private supabaseClient: SupabaseClient | null = null;
+src/common/guards/supabase-auth.guard.ts-24-
+--
+src/common/guards/supabase-auth.guard.ts-79-        }
+src/common/guards/supabase-auth.guard.ts-80-    }
+src/common/guards/supabase-auth.guard.ts-81-
+src/common/guards/supabase-auth.guard.ts:82:    async canActivate(context: ExecutionContext): Promise<boolean> {
+src/common/guards/supabase-auth.guard.ts-83-        if (!this.supabaseClient) {
+src/common/guards/supabase-auth.guard.ts-84-            this.logger.error('Supabase client not initialized');
+src/common/guards/supabase-auth.guard.ts-85-            throw new UnauthorizedException(
+--
+src/common/guards/throttler.guard.ts-7-
+src/common/guards/throttler.guard.ts-8-@Injectable()
+src/common/guards/throttler.guard.ts-9-export class CustomThrottlerGuard extends ThrottlerGuard {
+src/common/guards/throttler.guard.ts:10:  async canActivate(context: ExecutionContext): Promise<boolean> {
+src/common/guards/throttler.guard.ts-11-    const request = context.switchToHttp().getRequest();
+src/common/guards/throttler.guard.ts-12-    
+src/common/guards/throttler.guard.ts-13-    // Skip rate limiting for localhost in development
+--
+src/common/guards/throttler.guard.ts-24-      }
+src/common/guards/throttler.guard.ts-25-    }
+src/common/guards/throttler.guard.ts-26-    
+src/common/guards/throttler.guard.ts:27:    return super.canActivate(context);
+src/common/guards/throttler.guard.ts-28-  }
+src/common/guards/throttler.guard.ts-29-}
+src/common/guards/throttler.guard.ts-30-
+--
+src/sessions/sessions.controller.ts:1:import { Controller, Get, Post, Patch, Param, Body, UseGuards } from '@nestjs/common';
+src/sessions/sessions.controller.ts-2-import { SessionsService } from './sessions.service.js';
+src/sessions/sessions.controller.ts-3-import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
+src/sessions/sessions.controller.ts-4-import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
+--
+src/sessions/sessions.controller.ts-29-        return this.sessionsService.startSession(userId, strategyId, symbolId);
+src/sessions/sessions.controller.ts-30-    }
+src/sessions/sessions.controller.ts-31-
+src/sessions/sessions.controller.ts:32:    @Patch('stop/:id')
+src/sessions/sessions.controller.ts-33-    async stopSession(@Param('id') sessionId: string) {
+src/sessions/sessions.controller.ts-34-        return this.sessionsService.stopSession(sessionId);
+src/sessions/sessions.controller.ts-35-    }
+--
+src/profile/profile.controller.ts-7-    Controller,
+src/profile/profile.controller.ts-8-    Get,
+src/profile/profile.controller.ts-9-    Put,
+src/profile/profile.controller.ts:10:    Patch,
+src/profile/profile.controller.ts-11-    Body,
+src/profile/profile.controller.ts-12-    HttpException,
+src/profile/profile.controller.ts-13-    HttpStatus,
+--
+src/profile/profile.controller.ts-142-    }
+src/profile/profile.controller.ts-143-
+src/profile/profile.controller.ts-144-    /**
+src/profile/profile.controller.ts:145:     * PATCH /api/v1/profile
+src/profile/profile.controller.ts-146-     * Update current user's profile (including telegram_chat_id)
+src/profile/profile.controller.ts-147-     */
+src/profile/profile.controller.ts:148:    @Patch()
+src/profile/profile.controller.ts-149-    @Throttle({ default: { limit: 30, ttl: 60000 } })
+src/profile/profile.controller.ts-150-    @ApiOperation({
+src/profile/profile.controller.ts-151-        summary: 'Update user profile',
+--
+src/orders/orders.controller.ts-2- * Orders API Controller
+src/orders/orders.controller.ts-3- */
+src/orders/orders.controller.ts-4-
+src/orders/orders.controller.ts:5:import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
+src/orders/orders.controller.ts-6-import { Throttle } from '@nestjs/throttler';
+src/orders/orders.controller.ts-7-import {
+src/orders/orders.controller.ts-8-    ApiTags,
+--
+src/orders/orders.controller.ts-153-    }
+src/orders/orders.controller.ts-154-
+src/orders/orders.controller.ts-155-    /**
+src/orders/orders.controller.ts:156:     * PATCH /api/v1/orders/:orderId
+src/orders/orders.controller.ts-157-     * Update swing data for a specific order
+src/orders/orders.controller.ts-158-     */
+src/orders/orders.controller.ts:159:    @Patch(':orderId')
+src/orders/orders.controller.ts-160-    @Throttle({ default: { limit: 30, ttl: 60000 } }) // 30 requests per minute
+src/orders/orders.controller.ts-161-    @ApiOperation({
+src/orders/orders.controller.ts-162-        summary: 'Update order swing data',
+--
+src/services/instrument-sync.service.ts-123-
+src/services/instrument-sync.service.ts-124-            // Perform expired contracts cleanup on the global level during macro sync
+src/services/instrument-sync.service.ts-125-            // so we don't do it per-symbol and we can count it.
+src/services/instrument-sync.service.ts:126:            const deactivatedCount = await this.deactivateExpiredContracts();
+src/services/instrument-sync.service.ts-127-
+src/services/instrument-sync.service.ts-128-            if (macroLogId) {
+src/services/instrument-sync.service.ts-129-                 await client.from('instrument_sync_logs').update({
+--
+src/services/instrument-sync.service.ts-146-
+src/services/instrument-sync.service.ts-147-Symbols: ${totalSymbols}
+src/services/instrument-sync.service.ts-148-Contracts: ${processedSymbols} /* Using symbols processed as proxy for success */
+src/services/instrument-sync.service.ts:149:Expired Cleaned: ${deactivatedCount}
+src/services/instrument-sync.service.ts-150-Duration: ${durationSec}s
+src/services/instrument-sync.service.ts-151-Triggered: CRON
+src/services/instrument-sync.service.ts-152-Time: ${completionTimeIST}
+--
+src/services/instrument-sync.service.ts-334-    }
+src/services/instrument-sync.service.ts-335-
+src/services/instrument-sync.service.ts-336-    /**
+src/services/instrument-sync.service.ts:337:     * Soft deactivates option contracts that have expired more than 60 days ago.
+src/services/instrument-sync.service.ts-338-     */
+src/services/instrument-sync.service.ts:339:    private async deactivateExpiredContracts(): Promise<number> {
+src/services/instrument-sync.service.ts-340-        try {
+src/services/instrument-sync.service.ts-341-            const client = this.supabaseService.getAdminClient();
+src/services/instrument-sync.service.ts-342-            if (!client) throw new Error("Supabase admin client not initialized.");
+--
+src/services/instrument-sync.service.ts-352-            this.logger.debug(`Soft deactivating contracts older than ${cutoffDateStr}`);
+src/services/instrument-sync.service.ts-353-
+src/services/instrument-sync.service.ts-354-            // UPDATE option_contracts SET is_active = false WHERE expiry_date < CURRENT_DATE - INTERVAL '60 days';
+src/services/instrument-sync.service.ts:355:            const { error: deactivateError, count } = await client
+src/services/instrument-sync.service.ts-356-                .from('option_contracts')
+src/services/instrument-sync.service.ts-357-                .update({ is_active: false })
+src/services/instrument-sync.service.ts-358-                .lt('expiry_date', cutoffDateStr)
+--
+src/services/instrument-sync.service.ts-367-                .lt('expiry_date', cutoffDateStr)
+src/services/instrument-sync.service.ts-368-                .eq('is_active', false); // Since we just updated them to false
+src/services/instrument-sync.service.ts-369-
+src/services/instrument-sync.service.ts:370:            const deactivatedCount = data ? data.length : 0;
+src/services/instrument-sync.service.ts-371-
+src/services/instrument-sync.service.ts:372:            if (deactivateError) {
+src/services/instrument-sync.service.ts:373:                this.logger.error(`Failed to deactivate expired contracts: ${deactivateError.message}`);
+src/services/instrument-sync.service.ts-374-                return 0;
+src/services/instrument-sync.service.ts-375-            }
+src/services/instrument-sync.service.ts-376-            
+src/services/instrument-sync.service.ts:377:            this.logger.log(`Deactivation complete. Deactivated ${count || 0} contracts.`);
+src/services/instrument-sync.service.ts-378-            return count || 0;
+src/services/instrument-sync.service.ts-379-            
+src/services/instrument-sync.service.ts-380-        } catch (err: any) {
+src/zones/dto/zones.dto.ts:26:    symbol_id: string;
+src/zones/zones.service.ts:48:                    if (symbolBuffers.has(zone.symbol_id)) {
+src/zones/zones.service.ts:49:                        breakoutPercent = symbolBuffers.get(zone.symbol_id)!;
+src/zones/zones.service.ts:55:                            .eq('symbol_id', zone.symbol_id)
+src/zones/zones.service.ts:62:                        symbolBuffers.set(zone.symbol_id, breakoutPercent);
+src/zones/zones.service.ts:80:                            symbol_id: zone.symbol_id,
+src/zones/zones.service.ts:102:                        this.lifecycleEmitter.emitLifecycleEvent(zone.symbol_id, {
+src/zones/zones.service.ts:104:                            symbol_id: zone.symbol_id,
+src/zones/zones.service.ts:114:                            symbolId: zone.symbol_id,
+src/zones/zones.service.ts:151:                .eq('symbol_id', decodedSymbolId)
+src/zones/zones.service.ts:186:                .eq('symbol_id', decodedSymbolId)
+src/zones/zones.service.ts:241:                symbolId: data[0].symbol_id
+src/strategies/strategies.service.ts:42:          symbol_id: inst.symbol_id,
+src/strategies/strategies.service.ts:61:        symbol_id,
+src/strategies/strategies.service.ts:74:    const symbolIds = [...new Set(instances.map(i => i.symbol_id).filter(Boolean))];
+src/strategies/strategies.service.ts:98:      symbol_id: inst.symbol_id,
+src/strategies/strategies.service.ts:99:      symbol_name: symbolMap.get(inst.symbol_id) || 'Unknown',
+src/strategies/strategies.service.ts:113:      .eq('symbol_id', symbolId)
+src/strategies/strategies.service.ts:139:          symbol_id: symbolId,
+src/strategies/strategies.service.ts:181:        symbol:symbol_id(symbol)
+src/strategies/strategies.service.ts:193:      .select('strategy_id, symbol_id, status, mode, id')
+src/strategies/strategies.service.ts:201:      (instances || []).map(inst => [`${inst.strategy_id}_${inst.symbol_id}`, inst])
+src/strategies/strategies.service.ts:207:      const syId = a.symbol_id;
+src/strategies/strategies.service.ts:216:        symbol_id: syId,
+src/strategies/strategies.service.ts:248:      .select('symbol_id, capital_allocated')
+src/strategies/strategies.service.ts:255:    const symbolIds = allocations.map(a => a.symbol_id);
+src/strategies/strategies.service.ts:269:      symbol_id: a.symbol_id,
+src/strategies/strategies.service.ts:270:      symbol_name: symbolMap.get(a.symbol_id) || null,
+src/strategies/strategies.service.ts:292:      symbol_id: symbolId,
+src/strategies/strategies.service.ts:298:      .upsert(records, { onConflict: 'strategy_id,symbol_id' });
+src/strategies/strategies.service.ts:313:      .eq('symbol_id', symbolId);
+src/strategies/strategies.service.ts:349:        symbol_id: symbolId,
+src/strategies/strategies.controller.ts:34:    @Body('symbol_id') symbolId: string,
+src/system/instrument.controller.ts:46:            // Fetch last granular log (mocking without symbol_id)
+src/sessions/sessions.service.ts:38:        const symbolIds = [...new Set(sessions.map(s => s.symbol_id).filter(Boolean))];
+src/sessions/sessions.service.ts:53:                enrichedSession.strategy_instance.symbols = symbolMap.get(session.symbol_id) || null;
+src/sessions/sessions.service.ts:70:            .eq('symbol_id', symbolId)
+src/sessions/sessions.service.ts:86:                symbol_id: symbolId,
+src/sessions/sessions.controller.ts:27:        @Body('symbol_id') symbolId: string,
+src/mock-price/mock-price.controller.ts:12:    symbol_id: string;
+src/sessions/session.engine.listener.ts:60:                .update({ state: newState })
+src/sessions/session.engine.listener.ts:204:                this.logger.debug(`[Engine] Session ${sessionId} ignores CANDLES_SYNCED in state: ${state}`);
+src/sessions/sessions.service.ts:88:                state: SessionState.INITIAL,
+src/engine/bof.engine.ts:8:    private state: EngineState = EngineState.IDLE;
+src/services/sync-state.service.ts:18:    private state: InstrumentSyncState = {
+src/services/supabase.service.ts:1887:    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null }) | null> {
+src/services/supabase.service.ts:1926:                state: session.state,
+src/services/supabase.service.ts:1927:            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null };

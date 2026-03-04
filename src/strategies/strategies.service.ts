@@ -41,7 +41,9 @@ export class StrategiesService {
           id: inst.id,
           symbol_id: inst.symbol_id,
           status: inst.status,
+          state: inst.state,
           mode: inst.mode,
+          config: inst.config,
         })),
       };
     });
@@ -56,6 +58,8 @@ export class StrategiesService {
       .select(`
         id,
         status,
+        state,
+        config,
         mode,
         started_at,
         symbol_id,
@@ -88,7 +92,9 @@ export class StrategiesService {
     return instances.map(inst => ({
       id: inst.id,
       status: inst.status,
+      state: inst.state,
       mode: inst.mode,
+      config: inst.config,
       started_at: inst.started_at,
       strategy_id: (inst.strategy as any)?.id,
       strategy_name: (inst.strategy as any)?.name,
@@ -100,11 +106,22 @@ export class StrategiesService {
     }));
   }
 
-  async activateStrategy(userId: string, strategyId: string, symbolId: string) {
+  async activateStrategy(userId: string, strategyId: string, symbolId: string, lotsPerTrade: number) {
     const client = this.supabase.getClient();
     if (!client) throw new InternalServerErrorException('Supabase client not initialized');
 
-    // Check if instance exists
+    // 1. Validate symbol exists
+    const { data: symbolObj, error: symError } = await client
+      .from('symbols')
+      .select('id')
+      .eq('id', symbolId)
+      .single();
+
+    if (symError || !symbolObj) {
+      throw new InternalServerErrorException('Symbol not found');
+    }
+
+    // 2. Check if instance exists
     const { data: existingInstance, error: checkError } = await client
       .from('strategy_instances')
       .select('*')
@@ -119,10 +136,23 @@ export class StrategiesService {
     }
 
     if (existingInstance) {
-      // Update status to ACTIVE
+      // Validate no duplicate RUNNING/ACTIVE instance conflicts
+      if (existingInstance.status === 'RUNNING' || existingInstance.status === 'ACTIVE') {
+        throw new InternalServerErrorException('Strategy instance is already running or active for this symbol.');
+      }
+      
+      // Update config and status
+      const updatedConfig = { ...existingInstance.config, lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1 };
+      
       const { data, error } = await client
         .from('strategy_instances')
-        .update({ status: 'ACTIVE', started_at: new Date().toISOString() })
+        .update({ 
+          status: 'ACTIVE',
+          state: 'DRAFT',
+          started_at: new Date().toISOString(),
+          config: updatedConfig,
+          lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1
+        })
         .eq('id', existingInstance.id)
         .select()
         .single();
@@ -138,8 +168,10 @@ export class StrategiesService {
           strategy_id: strategyId,
           symbol_id: symbolId,
           status: 'ACTIVE',
+          state: 'DRAFT',
           mode: 'MOCK',
-          config: {},
+          config: { lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1 },
+          lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1,
           started_at: new Date().toISOString(),
         })
         .select()
@@ -167,6 +199,47 @@ export class StrategiesService {
     return data;
   }
 
+  async updateStrategyInstance(userId: string, instanceId: string, lotsPerTrade: number) {
+    const client = this.supabase.getClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Fetch existing instance to check status
+    const { data: existingInstance, error: fetchError } = await client
+      .from('strategy_instances')
+      .select('status, config')
+      .eq('id', instanceId)
+      .eq('user_id', userId)
+      .single();
+
+    if (fetchError || !existingInstance) {
+      throw new InternalServerErrorException(fetchError?.message || 'Instance not found');
+    }
+
+    if (existingInstance.status === 'RUNNING' || existingInstance.status === 'ACTIVE') {
+      throw new InternalServerErrorException('Lot size cannot be modified after session start');
+    }
+
+    // Usually state = 'DRAFT' allows update.
+    const updatedConfig = { ...existingInstance.config, lots_per_trade: lotsPerTrade };
+    
+    const { data, error } = await client
+      .from('strategy_instances')
+      .update({ 
+        config: updatedConfig,
+        lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1
+      })
+      .eq('id', instanceId)
+      .eq('user_id', userId)
+      .select()
+
+    if (error) {
+      throw new InternalServerErrorException(error.message);
+    }
+    
+    // Return the updated instance or default to the config if PostgREST RLS blocks the return
+    return data && data.length > 0 ? data[0] : { ...existingInstance, config: updatedConfig, id: instanceId };
+  }
+
   // Fetch all globally allocated strategies linked to user instances
   async getAllocatedStrategies(userId: string) {
     const client = this.supabase.getServiceRoleClient();
@@ -190,7 +263,7 @@ export class StrategiesService {
     // 2. Fetch user's active configuration strategy instances
     const { data: instances, error: instancesError } = await client
       .from('strategy_instances')
-      .select('strategy_id, symbol_id, status, mode, id')
+      .select('strategy_id, symbol_id, status, state, config, mode, id')
       .eq('user_id', userId);
 
     if (instancesError) {
@@ -219,6 +292,8 @@ export class StrategiesService {
         // Status checks
         instance_id: userInstance?.id || null,
         status: userInstance?.status || 'INACTIVE', // INACTIVE, ACTIVE, PAUSED
+        state: userInstance?.state || null,
+        config: userInstance?.config || null,
         mode: userInstance?.mode || 'MOCK',       // MOCK, LIVE
       };
     });
