@@ -32,6 +32,9 @@ import { SessionsModule } from './sessions/sessions.module.js';
 import { AppController } from './app.controller.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
+import { RedisModule } from './redis/redis.module.js';
+import { ExecutionModule } from './execution/execution.module.js';
+import { EngineModule } from './engine/engine.module.js';
 
 @Module({
   imports: [
@@ -65,6 +68,9 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
     PremiumModule, // Premium Candle Fetch Engine
     SlModule, // Stop Loss Computation Engine
     SessionsModule, // Trading Session Management API
+    RedisModule, // Global Redis Integration
+    ExecutionModule, // Engine Precomputation API
+    EngineModule, // Breakout Execution API
     ...(process.env.PRICE_MODE === 'MOCK' ? [MockPriceModule] : [])
   ],
   controllers: [AppController],

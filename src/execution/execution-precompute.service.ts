@@ -1,0 +1,173 @@
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { SupabaseService } from '../services/supabase.service.js';
+import { RedisService } from '../redis/redis.service.js';
+
+export interface ExecutionPlan {
+    zone_group_id: string;
+    strategy_instance_id: string;
+    option_contract_id: string;
+    breakout_side: 'HIGH' | 'LOW';
+    option_type: 'CE' | 'PE';
+    security_id: string;
+    exchange_segment: string;
+    quantity: number;
+    sl_price: number;
+    capital_used: number;
+    transaction_type: 'BUY' | 'SELL';
+    order_type: 'MARKET' | 'LIMIt';
+    dhan_client_id: string;
+    computed_at: string;
+}
+
+@Injectable()
+export class ExecutionPrecomputeService {
+    private readonly logger = new Logger(ExecutionPrecomputeService.name);
+
+    constructor(
+        private readonly supabase: SupabaseService,
+        private readonly redisService: RedisService
+    ) {}
+
+    async prepareExecutionPlan(zoneGroupId: string): Promise<{ success: boolean; redis_key: string }> {
+        // 1. Fetch Zone Group (need symbol_id and to verify existence)
+        const { data: zoneGroup, error: zoneError } = await this.supabase.getClient()
+            .from('zones')
+            .select('*')
+            .eq('zone_group_id', zoneGroupId)
+            .limit(1)
+            .single();
+
+        if (zoneError || !zoneGroup) {
+            throw new NotFoundException(`Zone group ${zoneGroupId} not found`);
+        }
+
+        // 2. Fetch Strategy Instance tracking this symbol
+        const { data: strategies, error: strategyError } = await this.supabase.getClient()
+            .from('strategy_instances')
+            .select('*')
+            .eq('symbol_id', zoneGroup.symbol_id)
+            .eq('status', 'ACTIVE');
+
+        if (strategyError || !strategies || strategies.length === 0) {
+            throw new BadRequestException('No ACTIVE strategy instance tracking this symbol');
+        }
+
+        // Assuming first active strategy for the symbol (could be updated for multiplexing)
+        const strategy = strategies[0];
+        const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
+
+        console.log("strategy.user_id",strategy.user_id);
+        
+
+        // Fetch User Profile for Dhan Client ID
+        const clientToUse = this.supabase.getServiceRoleClient() || this.supabase.getClient();
+        const { data: profile, error: profileError } = await clientToUse
+            .from('profiles')
+            .select('dhan_client_id')
+            .eq('id', strategy.user_id)
+            .single();
+
+        if (profileError || !profile?.dhan_client_id) {
+            throw new BadRequestException('User profile not found or Missing Dhan Client ID');
+        }
+        const dhanClientId = profile.dhan_client_id;
+
+        // 3. Fetch Strike Selections (contains the required CE/PE strike IDs and their calculated SLs)
+        const { data: strikeSelections, error: strikeError } = await this.supabase.getClient()
+            .from('strike_selections')
+            .select(`
+                *,
+                option_contract:option_contract_id (*)
+            `)
+            .eq('zone_group_id', zoneGroupId);
+
+        if (strikeError || !strikeSelections || strikeSelections.length === 0) {
+            this.logger.error(`Failed to fetch strike selections: ${strikeError?.message}`);
+            throw new BadRequestException('Missing strike selections for this zone group');
+        }
+
+        const highSelection = strikeSelections.find(s => s.breakout_side === 'HIGH');
+        const lowSelection = strikeSelections.find(s => s.breakout_side === 'LOW');
+
+        if (!highSelection || !lowSelection) {
+            throw new BadRequestException('Incomplete strike selections retrieved for this zone group (requires both HIGH and LOW)');
+        }
+
+        // 4. Fetch SL Prices from zone_sl_levels
+        const { data: slLevels, error: slError } = await this.supabase.getClient()
+            .from('zone_sl_levels')
+            .select('*')
+            .eq('zone_group_id', zoneGroupId);
+
+        if (slError) {
+            this.logger.warn(`Failed to fetch SL levels for zone_group_id ${zoneGroupId}: ${slError.message}`);
+        }
+
+        const getSlPrice = (contractId: string) => {
+            const level = slLevels?.find(l => l.option_contract_id === contractId);
+            return level?.sl_price || 0;
+        };
+
+        // 5. Calculate Quantities & Build Plans
+        // HIGH Breakout -> CE Trade (buying the Call Option)
+        const highContract = highSelection.option_contract;
+        const highQuantity = lotSizePerTrade * (highContract?.lot_size || 1);
+        
+        const highPlan: ExecutionPlan = {
+            zone_group_id: zoneGroupId,
+            strategy_instance_id: strategy.id,
+            option_contract_id: highSelection.option_contract_id,
+            breakout_side: 'HIGH',
+            option_type: 'CE',
+            security_id: highContract?.security_id || '',
+            exchange_segment: highContract?.exchange_segment || 'NFO_OPT',
+            quantity: highQuantity,
+            sl_price: getSlPrice(highSelection.option_contract_id),
+            capital_used: 0, // Fill accurately if premium is known at precompute time, else 0
+            transaction_type: strategy.transaction_type , 
+            order_type: strategy.order_type,
+            dhan_client_id: dhanClientId,
+            computed_at: new Date().toISOString()
+        };
+
+        // LOW Breakout -> PE Trade (buying the Put Option)
+        const lowContract = lowSelection.option_contract;
+        const lowQuantity = lotSizePerTrade * (lowContract?.lot_size || 1);
+
+        const lowPlan: ExecutionPlan = {
+            zone_group_id: zoneGroupId,
+            strategy_instance_id: strategy.id,
+            option_contract_id: lowSelection.option_contract_id,
+            breakout_side: 'LOW',
+            option_type: 'PE',
+            security_id: lowContract?.security_id || '',
+            exchange_segment: lowContract?.exchange_segment || 'NFO_OPT',
+            quantity: lowQuantity,
+            sl_price: getSlPrice(lowSelection.option_contract_id),
+            capital_used: 0,
+            transaction_type: strategy.transaction_type, 
+            order_type: strategy.order_type,
+            dhan_client_id: dhanClientId,
+            computed_at: new Date().toISOString()
+        };
+
+        // 5. Store Execution Plans in Redis
+        const redisKey = `execution_plan:${zoneGroupId}`;
+        const payload = {
+            high_breakout: highPlan,
+            low_breakout: lowPlan
+        };
+
+        // Store with 24 hours TTL (86400 seconds)
+        await this.redisService.set(redisKey, payload, 86400);
+
+        this.logger.log(`Execution plan prepared for zone_group_id: ${zoneGroupId}`);
+        this.logger.log(` > HIGH Plan: Contract ${highPlan.option_contract_id}, QTY ${highPlan.quantity}`);
+        this.logger.log(` > LOW Plan: Contract ${lowPlan.option_contract_id}, QTY ${lowPlan.quantity}`);
+
+        return {
+            success: true,
+            redis_key: redisKey
+        };
+    }
+}
