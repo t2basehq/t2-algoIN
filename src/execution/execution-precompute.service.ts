@@ -13,8 +13,9 @@ export interface ExecutionPlan {
     quantity: number;
     sl_price: number;
     capital_used: number;
-    transaction_type: 'B' | 'S';
-    order_type: 'MKT' | 'LMT';
+    transaction_type: 'BUY' | 'SELL';
+    order_type: 'MARKET' | 'LIMIt';
+    dhan_client_id: string;
     computed_at: string;
 }
 
@@ -51,9 +52,23 @@ export class ExecutionPrecomputeService {
             throw new BadRequestException('No ACTIVE strategy instance tracking this symbol');
         }
 
+        }
+
         // Assuming first active strategy for the symbol (could be updated for multiplexing)
         const strategy = strategies[0];
         const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
+
+        // Fetch User Profile for Dhan Client ID
+        const { data: profile, error: profileError } = await this.supabase.getClient()
+            .from('profiles')
+            .select('dhan_client_id')
+            .eq('id', strategy.user_id)
+            .single();
+
+        if (profileError || !profile?.dhan_client_id) {
+            throw new BadRequestException('User profile not found or Missing Dhan Client ID');
+        }
+        const dhanClientId = profile.dhan_client_id;
 
         // 3. Fetch Strike Selections (contains the required CE/PE strike IDs and their calculated SLs)
         const { data: strikeSelections, error: strikeError } = await this.supabase.getClient()
@@ -109,6 +124,7 @@ export class ExecutionPrecomputeService {
             capital_used: 0, // Fill accurately if premium is known at precompute time, else 0
             transaction_type: strategy.transaction_type , 
             order_type: strategy.order_type,
+            dhan_client_id: dhanClientId,
             computed_at: new Date().toISOString()
         };
 
@@ -129,6 +145,7 @@ export class ExecutionPrecomputeService {
             capital_used: 0,
             transaction_type: strategy.transaction_type, 
             order_type: strategy.order_type,
+            dhan_client_id: dhanClientId,
             computed_at: new Date().toISOString()
         };
 
