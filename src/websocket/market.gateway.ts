@@ -13,7 +13,7 @@ import {
     ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger, Optional } from '@nestjs/common';
+import { Logger, Optional, Inject, forwardRef } from '@nestjs/common';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import {
     FeedRequestCode,
@@ -57,7 +57,10 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // OrdersPollingService will be injected via setter to avoid circular dependency
     private ordersPollingService: any;
 
-    constructor(private readonly dhanWebSocketService: DhanHQWebSocketService) {
+    constructor(
+        @Inject(forwardRef(() => DhanHQWebSocketService))
+        private readonly dhanWebSocketService: DhanHQWebSocketService
+    ) {
         // Subscribe to DhanHQ market data events
         this.setupDhanDataListener();
         this.setupDhanConnectionListener();
