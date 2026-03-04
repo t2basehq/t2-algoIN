@@ -52,14 +52,16 @@ export class ExecutionPrecomputeService {
             throw new BadRequestException('No ACTIVE strategy instance tracking this symbol');
         }
 
-        }
-
         // Assuming first active strategy for the symbol (could be updated for multiplexing)
         const strategy = strategies[0];
         const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
 
+        console.log("strategy.user_id",strategy.user_id);
+        
+
         // Fetch User Profile for Dhan Client ID
-        const { data: profile, error: profileError } = await this.supabase.getClient()
+        const clientToUse = this.supabase.getServiceRoleClient() || this.supabase.getClient();
+        const { data: profile, error: profileError } = await clientToUse
             .from('profiles')
             .select('dhan_client_id')
             .eq('id', strategy.user_id)

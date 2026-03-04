@@ -30,6 +30,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Returns the underlying ioredis client.
+   */
+  getClient(): Redis {
+    return this.redisClient;
+  }
+
+  /**
    * Automatically serializes objects to JSON before storing
    */
   async set(key: string, value: any, ttlSeconds?: number): Promise<void> {

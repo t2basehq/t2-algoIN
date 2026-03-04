@@ -1,0 +1,238 @@
+import { Injectable, Logger, BadRequestException, InternalServerErrorException } from '@nestjs/common';
+import { CreateBreakoutDto, BreakoutSide } from './dto/create-breakout.dto.js';
+import { SupabaseService } from '../services/supabase.service.js';
+import { RedisService } from '../redis/redis.service.js';
+
+@Injectable()
+export class BreakoutService {
+  private readonly logger = new Logger(BreakoutService.name);
+
+  constructor(
+    private readonly supabaseService: SupabaseService,
+    private readonly redis: RedisService
+  ) {}
+
+  async handleBreakout(dto: CreateBreakoutDto) {
+    const startTime = performance.now();
+    this.logger.log(`[BREAKOUT EVENT] Received: ${JSON.stringify(dto)}`);
+
+    try {
+      const client = this.supabaseService.getAdminClient();
+      if (!client) {
+         throw new InternalServerErrorException('Database client not available');
+      }
+
+      // Step 1: Validation Query
+      const { data: strategyData, error: strategyError } = await client
+        .from('strategy_instances')
+        .select(`
+           id, status, state, morning_start_time, morning_end_time,
+           afternoon_start_time, afternoon_end_time, session_close_time,
+           ignore_time_rules, mode, user_id, symbol_id
+        `)
+        .eq('id', dto.strategy_instance_id)
+        .single();
+
+      if (strategyError || !strategyData) {
+        this.logger.warn(`Strategy instance ${dto.strategy_instance_id} not found: ${strategyError?.message}`);
+        throw new BadRequestException('Strategy not found');
+      }
+
+      // Step 1.5: Fetch Active Trading Session
+      const { data: sessionData, error: sessionError } = await client
+        .from('trading_sessions')
+        .select('id, status')
+        .eq('user_id', strategyData.user_id)
+        .eq('strategy_instance_id', dto.strategy_instance_id)
+        .eq('status', 'ACTIVE')
+        .limit(1)
+        .single();
+
+      if (sessionError && sessionError.code !== 'PGRST116') {
+         this.logger.error(`Error fetching trading session: ${sessionError.message}`);
+      }
+
+      const strategy = {
+          strategy_instance_id: strategyData.id,
+          strategy_state: strategyData.state,
+          strategy_status: strategyData.status,
+          morning_start_time: strategyData.morning_start_time,
+          morning_end_time: strategyData.morning_end_time,
+          afternoon_start_time: strategyData.afternoon_start_time,
+          afternoon_end_time: strategyData.afternoon_end_time,
+          session_close_time: strategyData.session_close_time,
+          ignore_time_rules: strategyData.ignore_time_rules,
+          strategy_mode: strategyData.mode,
+          trading_session_id: sessionData?.id,
+          session_status: sessionData?.status
+      };
+
+      console.log("strategy",strategy);
+      
+
+      if (strategy.strategy_state !== 'RUNNING') {
+        this.logger.warn(`Strategy ${dto.strategy_instance_id} state is ${strategy.strategy_state}, discarding.`);
+        throw new BadRequestException('Strategy not running');
+      }
+
+      if (strategy.session_status !== 'ACTIVE') {
+        this.logger.warn(`Session status is ${strategy.session_status}, discarding.`);
+        throw new BadRequestException('Session inactive');
+      }
+
+      // Step 2: Time Window Validation
+      if (!strategy.ignore_time_rules) {
+        const now = new Date();
+        const currentHours = now.getHours();
+        const currentMinutes = now.getMinutes();
+        const currentTimeInt = currentHours * 100 + currentMinutes; // e.g. 10:30 -> 1030
+        
+        // Parse "HH:mm" strings
+        const p = (timeStr: string) => parseInt(timeStr.replace(':', ''), 10);
+        
+        const mStart = p(strategy.morning_start_time);
+        const mEnd = p(strategy.morning_end_time);
+        const aStart = p(strategy.afternoon_start_time);
+        const aEnd = p(strategy.afternoon_end_time);
+
+        const isMorning = currentTimeInt >= mStart && currentTimeInt <= mEnd;
+        const isAfternoon = currentTimeInt >= aStart && currentTimeInt <= aEnd;
+
+        if (!isMorning && !isAfternoon) {
+           this.logger.warn(`Breakout rejected outside valid time windows. Current: ${currentTimeInt}`);
+           throw new BadRequestException('Outside trading hours');
+        }
+      }
+
+      // Step 3: Check Active Trade
+      const { data: activeTradeData, error: activeTradeError } = await client
+        .from('trades')
+        .select('id')
+        .eq('strategy_instance_id', dto.strategy_instance_id)
+        .eq('status', 'ACTIVE')
+        .limit(1);
+      
+      if (activeTradeData && activeTradeData.length > 0) {
+        this.logger.warn(`Trade already active for strategy ${dto.strategy_instance_id}. Ignoring.`);
+        return { message: 'Trade already active' };
+      }
+
+      // Step 4: Fetch Execution Plan From Redis
+      const planKey = `execution_plan:${dto.zone_group_id}`;
+      console.log("planKey", planKey);
+      
+      const executionPlanRaw = await this.redis.get(planKey);
+
+      if (!executionPlanRaw) {
+        this.logger.error(`Execution plan not found in Redis: ${planKey}`);
+        throw new BadRequestException('Execution plan missing');
+      }
+
+      const executionPlan = dto.breakout_side === BreakoutSide.HIGH 
+        ? executionPlanRaw.high_breakout 
+        : executionPlanRaw.low_breakout;
+
+      if (!executionPlan) {
+        this.logger.error(`Execution plan missing for side ${dto.breakout_side} in key ${planKey}`);
+        throw new BadRequestException('Execution plan incomplete');
+      }
+
+      this.logger.log(`[EXECUTION PLAN FETCHED] ${JSON.stringify(executionPlan)}`);
+
+      // Step 5: Redis Trade Lock
+      const lockKey = `trade_lock:${dto.strategy_instance_id}`;
+      const lockAcquired = await this.redis.getClient().set(lockKey, 'true', 'EX', 5, 'NX');
+      
+      if (!lockAcquired) {
+         this.logger.warn(`Redis lock exists for ${dto.strategy_instance_id}. Duplicate event blocked.`);
+         return { message: 'Duplicate event blocked by lock' };
+      }
+
+      // Step 6: Create Trade Record
+      const { data: insertTradeData, error: insertTradeError } = await client
+        .from('trades')
+        .insert([{
+          trading_session_id: strategy.trading_session_id,
+          strategy_instance_id: dto.strategy_instance_id,
+          zone_group_id: dto.zone_group_id,
+          option_contract_id: executionPlan.option_contract_id,
+          breakout_side: dto.breakout_side,
+          option_type: executionPlan.option_type,
+          quantity: executionPlan.quantity,
+          sl_price: executionPlan.sl_price,
+          capital_used: executionPlan.capital_used,
+          status: 'PENDING'
+        }])
+        .select('id')
+        .single();
+        
+      if (insertTradeError || !insertTradeData) {
+         this.logger.error(`Error inserting trade: ${insertTradeError?.message}`);
+         throw new InternalServerErrorException('Failed to create trade');
+      }
+
+      const tradeId = insertTradeData.id;
+      this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
+
+      // Step 7: Generate Correlation ID
+      const correlationId = `trade_${tradeId}`;
+      await client
+        .from('trades')
+        .update({ correlation_id: correlationId })
+        .eq('id', tradeId);
+        
+      this.logger.log(`[UPDATE] Set correlationId: ${correlationId}`);
+
+      let entryPrice = null;
+
+      // Step 8: Execute Order
+      if (strategy.strategy_mode === 'MOCK') {
+        // Fetch premium from Redis
+        const priceKey = `price:${executionPlan.option_contract_security_id}`;
+        const priceStr = await this.redis.get(priceKey);
+        if (priceStr) {
+           const priceData = JSON.parse(priceStr);
+           entryPrice = priceData.ltp;
+           this.logger.log(`[ORDER SENT] Strategy Mode: MOCK. Mocking entry at ltp: ${entryPrice}`);
+        } else {
+           this.logger.warn(`[ORDER WARNING] No price data found in redis at key ${priceKey}`);
+           entryPrice = 0; // Fallback
+        }
+      } else if (strategy.strategy_mode === 'LIVE') {
+        this.logger.log(`[ORDER SENT] Strategy Mode: LIVE. Doing nothing (placeholder).`);
+        // for now do nothing
+      }
+
+      // Step 9: Update Trade Status
+      if (strategy.strategy_mode === 'MOCK' && entryPrice !== null) {
+          await client
+            .from('trades')
+            .update({
+                entry_price: entryPrice,
+                entry_time: new Date().toISOString(),
+                status: 'ACTIVE'
+            })
+            .eq('id', tradeId);
+            
+          this.logger.log(`[TRADE ACTIVATED] Trade ${tradeId} is now ACTIVE at price ${entryPrice}`);
+      }
+
+      const endTime = performance.now();
+      this.logger.log(`[PERFORMANCE] Execution completed in ${Math.round(endTime - startTime)}ms`);
+      const latency = Math.round(endTime - startTime);
+      this.logger.log(`[BREAKOUT COMPLETE] Strategy: ${dto.strategy_instance_id} | Side: ${dto.breakout_side} | Latency: ${latency}ms`);
+
+      return {
+        message: 'Breakout pending execution',
+        tradeId,
+        latencyMs: latency
+      };
+
+    } catch (error: any) {
+        const endTime = performance.now();
+        const latency = Math.round(endTime - startTime);
+        this.logger.error(`[BREAKOUT ERROR] Latency: ${latency}ms | Message: ${error.message}`, error.stack);
+        throw error;
+    }
+  }
+}
