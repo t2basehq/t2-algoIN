@@ -349,6 +349,11 @@ export default function AutomatePage() {
     const [selectedStrategyTab, setSelectedStrategyTab] = useState<any>(null);
     const [selectedTwinSymbolId, setSelectedTwinSymbolId] = useState<string | null>(null);
 
+    // Lot size edit states
+    const [isEditingLots, setIsEditingLots] = useState(false);
+    const [editLotSize, setEditLotSize] = useState<number>(1);
+    const [isSavingLots, setIsSavingLots] = useState(false);
+
     // Default the selected tab to the first strategy instance if not set
     useEffect(() => {
         if (userStrategyInstances.length > 0 && (!selectedStrategyTab || !userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id))) {
@@ -360,10 +365,16 @@ export default function AutomatePage() {
         }
     }, [userStrategyInstances, selectedStrategyTab]);
 
-    // Reset twin selected symbol when tab changes
+    // Reset twin selected symbol and edit state when tab changes
     useEffect(() => {
         setSelectedTwinSymbolId(null);
-    }, [selectedStrategyTab?.id]);
+        setIsEditingLots(false);
+        if (selectedStrategyTab?.config?.lots_per_trade !== undefined) {
+             setEditLotSize(selectedStrategyTab.config.lots_per_trade);
+        } else {
+             setEditLotSize(1);
+        }
+    }, [selectedStrategyTab]);
 
     // Derive selectedInstrument implicitly from the active tab symbol_id
     const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
@@ -496,6 +507,36 @@ export default function AutomatePage() {
             toast.error('Error stopping trade session');
         } finally {
             setIsStoppingSession(false);
+        }
+    };
+
+    const handleSaveLots = async () => {
+        if (!selectedStrategyTab) return;
+        setIsSavingLots(true);
+        try {
+            const res = await fetch(`/api/v1/strategies/instance/${selectedStrategyTab.instance_id}`, {
+                method: 'PATCH',
+                headers: {
+                    Authorization: `Bearer ${session?.access_token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ 
+                    config: { ...selectedStrategyTab.config, lots_per_trade: editLotSize }
+                })
+            });
+
+            if (res.ok) {
+                toast.success('Lot size updated!');
+                setIsEditingLots(false);
+                mutateUserInstances();
+            } else {
+                const err = await res.json();
+                toast.error(err.message || 'Failed to update lot size');
+            }
+        } catch (e) {
+            toast.error('Error updating lot size');
+        } finally {
+            setIsSavingLots(false);
         }
     };
 
@@ -797,8 +838,72 @@ export default function AutomatePage() {
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
                         </div>
-
                         <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LOT SIZE</span>
+                                {isEditingLots && selectedStrategyTab.state === 'DRAFT' ? (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <input 
+                                            type="number"
+                                            min="1"
+                                            value={editLotSize}
+                                            onChange={(e) => setEditLotSize(parseInt(e.target.value) || 1)}
+                                            style={{
+                                                width: '50px',
+                                                background: '#0d1117',
+                                                border: '1px solid #58a6ff',
+                                                borderRadius: '4px',
+                                                color: '#fff',
+                                                fontSize: '13px',
+                                                padding: '2px 6px',
+                                                outline: 'none',
+                                                textAlign: 'right'
+                                            }}
+                                            autoFocus
+                                        />
+                                        <button 
+                                            onClick={handleSaveLots} 
+                                            disabled={isSavingLots}
+                                            style={{ background: 'transparent', border: 'none', color: '#10b981', cursor: isSavingLots ? 'not-allowed' : 'pointer', padding: '0' }}
+                                            title="Save"
+                                        >
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                        </button>
+                                        <button 
+                                            onClick={() => {
+                                                setIsEditingLots(false);
+                                                setEditLotSize(selectedStrategyTab.config?.lots_per_trade || 1);
+                                            }}
+                                            style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: '0' }}
+                                            title="Cancel"
+                                        >
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ fontSize: '13px', fontFamily: 'monospace', color: '#c9d1d9', fontWeight: 500 }}>
+                                            {selectedStrategyTab.config?.lots_per_trade || 1}
+                                        </span>
+                                        {selectedStrategyTab.state === 'DRAFT' && !isActive ? (
+                                            <button 
+                                                onClick={() => setIsEditingLots(true)}
+                                                style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '0', display: 'flex' }}
+                                                title="Edit Lot Size"
+                                            >
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                            </button>
+                                        ) : (
+                                            <span title="Read-only when session is active or not in draft" style={{ color: '#6e7681', display: 'flex' }}>
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            
+                            <div style={{ width: '1px', height: '24px', background: '#30363d' }}></div>
+
                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
                                 <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LAST UPDATE</span>
                                 <span style={{ fontSize: '13px', fontFamily: 'monospace', color: '#c9d1d9', fontWeight: 500 }}>

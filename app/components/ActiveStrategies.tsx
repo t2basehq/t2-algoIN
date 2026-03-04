@@ -13,6 +13,12 @@ const authFetcher = ([url, token]: [string, string]) =>
 
 export default function ActiveStrategies() {
     const { session } = useAuth();
+    
+    // Modal State
+    const [showActivationModal, setShowActivationModal] = React.useState(false);
+    const [activationData, setActivationData] = React.useState<{strategyId: string, symbolId: string} | null>(null);
+    const [lotSize, setLotSize] = React.useState<number>(1);
+    const [isActivating, setIsActivating] = React.useState(false);
 
     // Fetch Global Allocated Strategies
     const { data: allocatedStrategiesRes, mutate: mutateAllocatedStrategies } = useSWR(
@@ -25,22 +31,10 @@ export default function ActiveStrategies() {
     const handleToggleStrategy = async (strategyId: string, symbolId: string, currentStatus: string, instanceId: string | null) => {
         try {
             if (currentStatus === 'INACTIVE' || currentStatus === 'PAUSED') {
-                 // Activate it
-                 const res = await fetch(`/api/v1/strategies/${strategyId}/activate`, {
-                    method: 'POST',
-                    headers: {
-                        Authorization: `Bearer ${session?.access_token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ symbol_id: symbolId })
-                });
-                if (res.ok) {
-                    toast.success('Strategy Activated');
-                    mutateAllocatedStrategies();
-                } else {
-                    const err = await res.json();
-                    toast.error(err.message || 'Failed to activate strategy');
-                }
+                 // Open Activation Modal instead of activating directly
+                 setActivationData({ strategyId, symbolId });
+                 setLotSize(1);
+                 setShowActivationModal(true);
             } else if (instanceId) {
                 // Pause it
                 const res = await fetch(`/api/v1/strategies/instance/${instanceId}/pause`, {
@@ -60,6 +54,40 @@ export default function ActiveStrategies() {
             }
         } catch (error) {
             toast.error('Network error modifying strategy status');
+        }
+    };
+
+    const confirmActivation = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!activationData) return;
+        
+        setIsActivating(true);
+        try {
+            const res = await fetch(`/api/v1/strategies/${activationData.strategyId}/activate`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${session?.access_token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ 
+                    symbol_id: activationData.symbolId,
+                    lots_per_trade: lotSize
+                })
+            });
+            
+            if (res.ok) {
+                toast.success('Strategy Activated successfully');
+                setShowActivationModal(false);
+                setActivationData(null);
+                mutateAllocatedStrategies();
+            } else {
+                const err = await res.json();
+                toast.error(err.message || 'Failed to activate strategy');
+            }
+        } catch (error) {
+            toast.error('Network error during activation');
+        } finally {
+            setIsActivating(false);
         }
     };
 
@@ -236,6 +264,115 @@ export default function ActiveStrategies() {
                     </div>
                 )}
             </div>
+
+            {/* Strategy Activation Modal */}
+            {showActivationModal && (
+                <div style={{
+                    position: 'fixed',
+                    top: 0, left: 0, right: 0, bottom: 0,
+                    background: 'rgba(0,0,0,0.6)',
+                    backdropFilter: 'blur(4px)',
+                    zIndex: 1000,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    animation: 'fadeIn 0.2s ease-out'
+                }}>
+                    <div style={{
+                        background: '#161b22',
+                        border: '1px solid #30363d',
+                        borderRadius: '16px',
+                        width: '100%',
+                        maxWidth: '420px',
+                        padding: '32px',
+                        boxShadow: '0 20px 40px rgba(0,0,0,0.4)'
+                    }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+                            <h2 style={{ margin: 0, fontSize: '20px', color: '#fff' }}>Configure Strategy</h2>
+                            <button 
+                                onClick={() => setShowActivationModal(false)}
+                                style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer' }}
+                            >
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            </button>
+                        </div>
+                        
+                        <form onSubmit={confirmActivation}>
+                            <div style={{ marginBottom: '24px' }}>
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#c9d1d9', marginBottom: '8px' }}>
+                                    Lot Size Per Trade
+                                </label>
+                                <input 
+                                    type="number" 
+                                    min="1" 
+                                    required 
+                                    value={lotSize}
+                                    onChange={(e) => setLotSize(parseInt(e.target.value) || 1)}
+                                    style={{
+                                        width: '100%',
+                                        background: '#0d1117',
+                                        border: '1px solid #30363d',
+                                        borderRadius: '8px',
+                                        padding: '12px 16px',
+                                        color: '#fff',
+                                        fontSize: '15px',
+                                        outline: 'none',
+                                        transition: 'border-color 0.2s'
+                                    }}
+                                    onFocus={e => e.target.style.borderColor = '#58a6ff'}
+                                    onBlur={e => e.target.style.borderColor = '#30363d'}
+                                />
+                                <p style={{ fontSize: '12px', color: '#8b949e', marginTop: '8px', lineHeight: 1.4 }}>
+                                    Number of lots to buy/sell per breakout/breakdown. E.g. 1 lot implies 25 qty for BankNifty.
+                                </p>
+                            </div>
+                            
+                            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+                                <button 
+                                    type="button"
+                                    onClick={() => setShowActivationModal(false)}
+                                    style={{
+                                        background: 'transparent',
+                                        border: '1px solid #30363d',
+                                        color: '#c9d1d9',
+                                        padding: '10px 20px',
+                                        borderRadius: '8px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        transition: 'background 0.2s'
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                                >
+                                    Cancel
+                                </button>
+                                <button 
+                                    type="submit"
+                                    disabled={isActivating}
+                                    style={{
+                                        background: '#10b981',
+                                        border: 'none',
+                                        color: '#fff',
+                                        padding: '10px 20px',
+                                        borderRadius: '8px',
+                                        fontWeight: 600,
+                                        cursor: isActivating ? 'not-allowed' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        opacity: isActivating ? 0.7 : 1,
+                                        transition: 'background 0.2s'
+                                    }}
+                                    onMouseEnter={e => !isActivating && (e.currentTarget.style.background = '#059669')}
+                                    onMouseLeave={e => !isActivating && (e.currentTarget.style.background = '#10b981')}
+                                >
+                                    {isActivating ? 'Starting...' : 'Start Strategy'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
