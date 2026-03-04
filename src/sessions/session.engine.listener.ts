@@ -60,6 +60,22 @@ export class SessionEngineListener {
                 .update({ state: newState })
                 .eq('id', sessionId);
 
+            // Deduplication Check: Do not log if the *very last* log for this session is identically the same event
+            if (event === 'ZONE_WAITING' || event === 'ENGINE_ERROR') {
+                const { data: lastLog } = await client
+                    .from('audit_logs')
+                    .select('event_type')
+                    .eq('trading_session_id', sessionId)
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .single();
+
+                if (lastLog && lastLog.event_type === event) {
+                    this.logger.debug(`Skipped duplicate audit log for event ${event} on session ${sessionId}`);
+                    return true;
+                }
+            }
+
             // Audit log
             await client.from('audit_logs').insert({
                 trading_session_id: sessionId,
@@ -148,7 +164,21 @@ export class SessionEngineListener {
             const state = data.state;
 
             if (state === SessionState.INITIAL) {
-                // Business Logic: Run zone detection
+                // ATOMIC DISTRIBUTED LOCK: Claim exclusive rights to calculate zones by moving state to ZONE_CALCULATING
+                // This completely prevents multiple backend instances from calculating and duplicating zones simultaneously
+                const { data: claimData, error: claimError } = await client
+                    .from('trading_sessions')
+                    .update({ state: 'ZONE_CALCULATING' })
+                    .eq('id', sessionId)
+                    .eq('state', SessionState.INITIAL)
+                    .select('id');
+
+                if (claimError || !claimData || claimData.length === 0) {
+                    this.logger.debug(`[Engine] Session ${sessionId} already claimed by another process or state changed. Ignoring concurrent CANDLES_SYNCED.`);
+                    return; // Another process won the race. Silently exit and let the winner handle the rest.
+                }
+
+                // Business Logic: Run zone detection (We now have exclusive rights)
                 const result = await this.zoneCalculationService.calculateAndStoreZone(sessionId);
 
                 // Verify a zone was actually found and saved
@@ -184,22 +214,8 @@ export class SessionEngineListener {
                     );
                 }
             } else if (state === SessionState.WAITING_BREAKOUT) {
-                // Business Logic: Check for breakout
-                const breakout = await this.zoneCalculationService.checkForBreakout(sessionId);
-
-                if (breakout) {
-                    await this.updateStateAndLog(
-                        sessionId,
-                        SessionState.BREAKOUT_DETECTED,
-                        SessionEvents.BREAKOUT_DETECTED,
-                        'SUCCESS',
-                        `Breakout detected on ${breakout.breakoutType} side at candle close ${breakout.breakoutCandle.close}.`,
-                        breakout,
-                        { zoneGroupId: breakout.zoneGroupId }
-                    );
-
-                    this.eventEmitter.emit(SessionEvents.BREAKOUT_DETECTED, breakout);
-                }
+                // Breakout checking is now handled by the real-time BreakoutEngineService
+                this.logger.debug(`[Engine] Session ${sessionId} is in WAITING_BREAKOUT. Waiting for real-time tick breakout detection.`);
             } else {
                 this.logger.debug(`[Engine] Session ${sessionId} ignores CANDLES_SYNCED in state: ${state}`);
             }
