@@ -77,7 +77,23 @@ export class SessionsService {
             throw new InternalServerErrorException(instanceError.message);
         }
 
-        // 2. Create new trading session
+        // 2. Check if there's already an active/initial session for this instance
+        const { data: existingSession, error: existingError } = await client
+            .from('trading_sessions')
+            .select('id')
+            .eq('strategy_instance_id', instance.id)
+            .eq('status', 'ACTIVE')
+            .maybeSingle();
+
+        if (existingError) {
+            this.logger.error('Error checking existing sessions', existingError);
+        }
+
+        if (existingSession) {
+            throw new InternalServerErrorException('An active trading session already exists for this instrument and strategy.');
+        }
+
+        // 3. Create new trading session
         const { data: session, error: sessionError } = await client
             .from('trading_sessions')
             .insert({

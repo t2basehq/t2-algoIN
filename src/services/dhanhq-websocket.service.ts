@@ -117,7 +117,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly telegramNotificationService: TelegramNotificationService,
-    ) {}
+    ) { }
 
     async onModuleInit() {
         // Service initialized - logs removed for cleaner output
@@ -160,7 +160,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             if (waitTime > 0) {
                 throw new Error(
                     `Rate limited by DhanHQ. Please wait ${waitTime} seconds before trying again. ` +
-                        `Too many connection attempts were made.`,
+                    `Too many connection attempts were made.`,
                 );
             } else {
                 // Rate limit period expired
@@ -181,7 +181,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
             throw new Error(
                 `DhanHQ credentials not found in profile. Missing: ${missing.join(', ')}. ` +
-                    `Please set your credentials in the profile settings.`,
+                `Please set your credentials in the profile settings.`,
             );
         }
 
@@ -214,7 +214,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 );
                 this.notifyConnectionStatus('connected');
                 this.startPingPong();
-                
+
                 // Send Telegram notification when WebSocket connects
                 // The notification service has a flag to prevent spam, so it will only send once per connection session
                 if (this.currentUserId) {
@@ -259,7 +259,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     setTimeout(() => {
                         this.isRateLimited = false;
                         this.rateLimitResetTime = null;
-                    // Rate limit expired
+                        // Rate limit expired
                     }, 120000); // 2 minutes
 
                     this.notifyConnectionStatus(
@@ -283,7 +283,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.isConnecting = false;
                 this.stopPingPong();
                 this.notifyConnectionStatus('disconnected');
-                
+
                 // Note: We do NOT reset the notification flag here because this close event
                 // triggers automatic reconnection. The flag should only be reset on manual disconnect.
                 // This prevents spam notifications during automatic reconnection attempts.
@@ -330,6 +330,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
      * Disconnect WebSocket connection
      */
     async disconnect(): Promise<void> {
+        this.logger.warn(`[DEBUG] disconnect() triggered, tracing caller...`);
+        this.logger.warn(new Error('Manual disconnect stack trace').stack);
+
         // Clear stored credentials on disconnect
         this.currentUserId = null;
         this.currentAccessToken = null;
@@ -353,7 +356,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.isConnected = false;
         this.stopPingPong();
         this.clearReconnectTimer();
-        
+
         // Reset WebSocket connected notification flag so it can send again on next connect
         this.telegramNotificationService.resetWebSocketConnectedNotification();
     }
@@ -393,7 +396,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 const key = `${inst.ExchangeSegment}:${inst.SecurityId}`;
                 const isNew = !this.subscribedInstruments.has(key);
                 this.subscribedInstruments.add(key);
-                
+
                 // Logs removed
             });
 
@@ -767,11 +770,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         const now = Date.now();
         const key = `${data.exchangeSegment}:${data.securityId}`;
         const lastEmit = this.lastEmitTimes.get(key) || 0;
-        
+
         if (now - lastEmit < this.THROTTLE_MS) {
             return; // Skip this tick
         }
-        
+
         this.lastEmitTimes.set(key, now);
 
         this.marketDataCallbacks.forEach((callback) => {

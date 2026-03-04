@@ -133,7 +133,7 @@ export default function DhanAPIDashboard() {
             if (success) {
                 // Show success message
                 alert('Access token updated successfully!');
-                
+
                 // Note: Telegram notification "TOKEN UPDATED" is sent automatically by backend
                 // when the token is updated via the API
 
@@ -368,7 +368,7 @@ export default function DhanAPIDashboard() {
         if (profileData?.tokenValidity) {
             return (
                 calculateTimeToExpiry(profileData.tokenValidity) ===
-                    'Expired' ||
+                'Expired' ||
                 getTokenStatus(profileData.tokenValidity) === 'Expired'
             );
         }
@@ -473,8 +473,8 @@ export default function DhanAPIDashboard() {
                                 </thead>
                                 <tbody>
                                     {credentials?.dhan_access_token &&
-                                    credentials.dhan_access_token.trim()
-                                        .length > 0 ? (
+                                        credentials.dhan_access_token.trim()
+                                            .length > 0 ? (
                                         <tr>
                                             <td className="dhan-app-name">
                                                 {credentials?.dhan_client_id ||
@@ -491,7 +491,7 @@ export default function DhanAPIDashboard() {
                                                     onClick={() =>
                                                         handleCopyToken(
                                                             credentials?.dhan_access_token ||
-                                                                '',
+                                                            '',
                                                         )
                                                     }
                                                     title={
@@ -536,10 +536,10 @@ export default function DhanAPIDashboard() {
                                             <td className="dhan-expiry">
                                                 {profileData?.tokenValidity
                                                     ? calculateTimeToExpiry(
-                                                          profileData.tokenValidity,
-                                                      )
+                                                        profileData.tokenValidity,
+                                                    )
                                                     : profileData?.timeToExpiry ||
-                                                      'N/A'}
+                                                    'N/A'}
                                             </td>
                                             <td>
                                                 <span
