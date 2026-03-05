@@ -3,7 +3,7 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { SessionEvents, SessionState, EngineEvents } from './session.events.js';
-import type { SlCalculatedEvent } from './session.events.js';
+import type { ExecutionPrecomputedEvent } from './session.events.js';
 
 interface BreakoutSessionState {
     sessionId: string;
@@ -43,11 +43,11 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
-     * Hook into SL_CALCULATED event: the session is now ready to wait for breakouts.
+     * Hook into EXECUTION_PRECOMPUTED (ENGINE_READY) event: the session is now ready to wait for breakouts.
      * We calculate the thresholds and add it to our in-memory map.
      */
-    @OnEvent(SessionEvents.SL_CALCULATED)
-    async handleSessionArmedForBreakout(payload: SlCalculatedEvent) {
+    @OnEvent(SessionEvents.EXECUTION_PRECOMPUTED)
+    async handleSessionArmedForBreakout(payload: ExecutionPrecomputedEvent) {
         const { sessionId, symbolId, zoneGroupId } = payload;
         this.logger.log(`[Breakout Engine] Armed for session ${sessionId}. Fetching zones to calculate thresholds...`);
 
@@ -100,7 +100,8 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
                 thresholdLow
             });
 
-            this.logger.log(`[Breakout Engine] Successfully armed session ${sessionId} for symbol ${session.id}`);
+            this.logger.log(`[Engine] Tick monitoring activated for session ${sessionId}`);
+            this.logger.log(`[Engine] Watching breakout zones: HIGH=${thresholdHigh.toFixed(2)}, LOW=${thresholdLow.toFixed(2)}`);
 
             // 4. Connect WebSocket if not connected and forcibly subscribe to this symbol so ticks flow
             try {
@@ -178,10 +179,10 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
 
         if (currentPrice >= thresholdHigh) {
             breakoutDirection = 'BULLISH';
-            this.logger.log(`🚀 [Breakout Engine] BULLISH Breakout Detected for ${sessionId}! Price ${currentPrice} >= ${thresholdHigh}`);
+            this.logger.log(`[Engine] Breakout detected (BULLISH) for ${sessionId}! Price ${currentPrice} >= ${thresholdHigh}`);
         } else if (currentPrice <= thresholdLow) {
             breakoutDirection = 'BEARISH';
-            this.logger.log(`🩸 [Breakout Engine] BEARISH Breakout Detected for ${sessionId}! Price ${currentPrice} <= ${thresholdLow}`);
+            this.logger.log(`[Engine] Breakout detected (BEARISH) for ${sessionId}! Price ${currentPrice} <= ${thresholdLow}`);
         }
 
         if (breakoutDirection) {
