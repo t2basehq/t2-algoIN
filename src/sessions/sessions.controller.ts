@@ -21,9 +21,13 @@ export class SessionsController {
     }
 
     @Post('start')
-    async startSession(@Body() body: { strategyId: string, symbolId: string }, @Request() req: any) {
-        const userId = req.user?.id || '29eb51e0-6e1e-4361-bd80-2a54b38dcd37';
-        const { strategyId, symbolId } = body;
+    async startSession(
+        @CurrentUserId() userId: string,
+        @Body('strategy_id') strategyId: string,
+        @Body('symbol_id') symbolId: string,
+    ) {
+        // Because decorators look for snake_case but DTO expects camelCase,
+        // we map them manually to ensure they are not undefined
         return this.sessionsService.startSession({ userId, strategyId, symbolId });
     }
 

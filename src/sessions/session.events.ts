@@ -34,7 +34,7 @@ export type SessionEventType = typeof SessionEvents[keyof typeof SessionEvents];
 
 // --- Engine Events (Execution Layer) ---
 export const EngineEvents = {
-    BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
+    BREAKOUT_DETECTED: 'ENGINE_BREAKOUT_DETECTED',
 } as const;
 
 export type EngineEventType = typeof EngineEvents[keyof typeof EngineEvents];

@@ -2,13 +2,14 @@ import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/commo
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
-import { SessionEvents, SessionState } from './session.events.js';
+import { SessionEvents, SessionState, EngineEvents } from './session.events.js';
 import type { SlCalculatedEvent } from './session.events.js';
 
 interface BreakoutSessionState {
     sessionId: string;
     symbolId: string;
     zoneGroupId: string;
+    strategyInstanceId: string;
     thresholdHigh: number;
     thresholdLow: number;
 }
@@ -86,10 +87,15 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
                 return;
             }
 
+            // Fetch strategy instance ID and user ID
+            const userSession = await this.supabaseService.getServiceRoleClient()?.from('trading_sessions').select('user_id, strategy_instance_id').eq('id', sessionId).single();
+            const strategyInstanceId = userSession?.data?.strategy_instance_id || 'unknown';
+
             this.activeSessions.set(session.security_id, {
                 sessionId,
                 symbolId: session.id,
                 zoneGroupId,
+                strategyInstanceId,
                 thresholdHigh,
                 thresholdLow
             });
@@ -98,7 +104,6 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
 
             // 4. Connect WebSocket if not connected and forcibly subscribe to this symbol so ticks flow
             try {
-                const userSession = await this.supabaseService.getServiceRoleClient()?.from('trading_sessions').select('user_id').eq('id', sessionId).single();
                 if (userSession?.data?.user_id) {
                     await this.dhanWs.connect(userSession.data.user_id);
                     this.dhanWs.subscribe([{ ExchangeSegment: session.exchange_segment, SecurityId: Number(session.security_id) }]);
@@ -228,8 +233,19 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
                 }
             });
 
-            // We don't have a "candle" right now because it's real-time ticks.
-            // We can emit a mocked up object or structure it accordingly for the system downstream.
+            // Use the isolated Execution Engine Event
+            // Required by BreakoutService via EngineBreakoutDetectedPayload
+            const executionPayload = {
+                strategy_instance_id: state.strategyInstanceId,
+                zone_group_id: zoneGroupId,
+                breakout_side: direction === 'BULLISH' ? 'HIGH' : 'LOW' as 'HIGH' | 'LOW',
+                spot_price: price,
+                timestamp: new Date().toISOString()
+            };
+
+            this.eventEmitter.emit(EngineEvents.BREAKOUT_DETECTED, executionPayload);
+
+            // Emit the native session payload for UI logic and standard analytics
             const breakoutPayload = {
                 sessionId,
                 symbolId,

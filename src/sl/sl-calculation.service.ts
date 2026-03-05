@@ -29,6 +29,13 @@ export class SlCalculationService {
         const zone = zones[0];
         const sessionId = zone.trading_session_id;
 
+        // Fetch session details for symbolId and strategyId
+        const { data: sessionData } = await client
+            .from('trading_sessions')
+            .select('symbol_id, strategy_instance_id')
+            .eq('id', sessionId)
+            .single();
+
         // Audit Log: SL Start
         await client.from('audit_logs').insert([{
             session_id: sessionId || null,
@@ -169,6 +176,9 @@ export class SlCalculationService {
 
         // 7. Return payload
         return {
+            sessionId,
+            symbolId: sessionData?.symbol_id,
+            strategyInstanceId: sessionData?.strategy_instance_id,
             zoneGroupId,
             results
         };
