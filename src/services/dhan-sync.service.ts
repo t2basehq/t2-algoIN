@@ -5,6 +5,7 @@ import { config } from '../config/config.js';
 import { Candle } from '../common/types/database.types.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { SessionEvents, CandlesSyncedEvent } from '../sessions/session.events.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 @Injectable()
 export class DhanSyncService {
@@ -228,6 +229,8 @@ export class DhanSyncService {
      * Prevents empty gaps on the active chart between the Session Start and the first Cron tick.
      */
     async backfillSessionCandles(sessionId: string, startedAtDate: Date) {
+        const startTimeMs = Date.now();
+        TradingLogger.logStepStart('CANDLE_SYNC_STARTED', { session_id: sessionId });
         this.logger.log(`Starting instantaneous historical backfill for newly created session: ${sessionId}`);
 
         if (!this.supabaseService.isDatabaseConnected()) {
@@ -310,6 +313,7 @@ export class DhanSyncService {
             const responseData = (await response.json()) as any;
 
             if (!responseData.open || !responseData.timestamp) {
+                TradingLogger.logStepError('CANDLE_SYNC_FAILED', `Dhan API returned empty/invalid backfill data for ${symbol}`, { session_id: sessionId, symbol });
                 this.logger.warn(`Dhan API returned empty/invalid backfill data for ${symbol}`);
                 return;
             }
@@ -361,19 +365,23 @@ export class DhanSyncService {
                 await this.supabaseService.storeCandles(candles);
 
                 try {
+                    TradingLogger.logStepSuccess('CANDLE_SYNC_COMPLETED', { session_id: sessionId, symbol, candle_count: candles.length, duration_ms: Date.now() - startTimeMs });
                     this.logger.log(`Firing CANDLES_SYNCED event for session ${sessionId} post-backfill`);
                     this.eventEmitter.emit(SessionEvents.CANDLES_SYNCED, {
                         sessionId: sessionId,
                         symbolId: symbolData.id
                     } as CandlesSyncedEvent);
                 } catch (zoneError) {
+                    TradingLogger.logStepError('CANDLE_SYNC_DISPATCH_FAILED', zoneError, { session_id: sessionId });
                     this.logger.error(`Error delegating CANDLES_SYNCED event for session ${sessionId} backfill:`, zoneError);
                 }
             } else {
+                TradingLogger.logStepSuccess('CANDLE_SYNC_COMPLETED', { session_id: sessionId, symbol, candle_count: 0, notes: 'No closed candles to backfill', duration_ms: Date.now() - startTimeMs });
                 this.logger.log(`No closed candles to backfill between ${fromDate} and ${toDate}`);
             }
 
         } catch (error) {
+            TradingLogger.logStepError('CANDLE_SYNC_FAILED', error, { session_id: sessionId });
             this.logger.error(`Error backfilling candles for session ${sessionId}:`, error);
         }
     }

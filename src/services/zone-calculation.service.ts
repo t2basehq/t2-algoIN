@@ -2,6 +2,7 @@ import { Injectable, Logger, HttpException, HttpStatus } from "@nestjs/common";
 import { SupabaseService } from "./supabase.service.js";
 import { Candle, Zone } from "../common/types/database.types.js";
 import { randomUUID } from "crypto";
+import { TradingLogger } from "../common/logger/trading.logger.js";
 
 @Injectable()
 export class ZoneCalculationService {
@@ -26,6 +27,7 @@ export class ZoneCalculationService {
     this.activeCalculations.add(sessionId);
 
     try {
+      TradingLogger.logStepStart('ZONE_CALCULATION_STARTED', { session_id: sessionId });
       this.logger.log(
         `[SIMPLIFIED] Calculating zones for session: ${sessionId}`,
       );
@@ -34,6 +36,7 @@ export class ZoneCalculationService {
       const existingZones =
         await this.supabaseService.getZonesForSession(sessionId);
       if (existingZones && existingZones.length > 0) {
+        TradingLogger.logStepSuccess('ZONE_CALCULATION_BYPASSED', { session_id: sessionId, reason: 'Session already has active zone' });
         this.logger.log(
           `Session ${sessionId} already has an active zone. Exiting calculation.`,
         );
@@ -118,6 +121,8 @@ export class ZoneCalculationService {
 
           // If we reach here, we found the FIRST valid new reversal in real-time!
           const groupId = randomUUID();
+          TradingLogger.logStepSuccess('ZONE_IDENTIFIED', { session_id: sessionId, zone_group_id: groupId, high_price: highestHigh, low_price: lowestLow, range: range });
+
           this.logger.log(
             `✅ SUCCESS: Found first valid reversal with range ${range.toFixed(2)} at ${prev.timestamp} -> ${curr.timestamp}. Preparing to store...`,
           );
@@ -169,10 +174,12 @@ export class ZoneCalculationService {
       const storedZones = await this.supabaseService.storeZones(zonesToStore);
 
       if (storedZones && storedZones.length > 0) {
+        TradingLogger.logStepSuccess('ZONE_SAVED', { session_id: sessionId, zone_count: storedZones.length });
         this.logger.log(
           `✅ SUCCESS: ${storedZones.length} zones successfully persisted to the database.`,
         );
       } else {
+        TradingLogger.logStepError('ZONE_SAVE_FAILED', new Error('Failed to persist zones'), { session_id: sessionId });
         this.logger.error(
           `❌ ERROR: Zone creation triggered but failed to persist to database.`,
         );
@@ -181,6 +188,9 @@ export class ZoneCalculationService {
       return {
         zones: storedZones || [],
       };
+    } catch (e: any) {
+      TradingLogger.logStepError('ZONE_CALCULATION_FAILED', e, { session_id: sessionId });
+      throw e;
     } finally {
       this.activeCalculations.delete(sessionId);
     }

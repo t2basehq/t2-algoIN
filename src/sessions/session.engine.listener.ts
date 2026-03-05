@@ -6,6 +6,7 @@ import { StrikeSelectionService } from '../strike-selection/strike-selection.ser
 import { PremiumFetchService } from '../premium/premium-fetch.service.js';
 import { SlCalculationService } from '../sl/sl-calculation.service.js';
 import { ExecutionPrecomputeService } from '../execution/execution-precompute.service.js';
+import { EngineGateway } from '../websocket/engine.gateway.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type {
     SessionStartedEvent,
@@ -35,7 +36,8 @@ export class SessionEngineListener {
         private readonly premiumFetchService: PremiumFetchService,
         private readonly slCalculationService: SlCalculationService,
         private readonly executionPrecomputeService: ExecutionPrecomputeService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly engineGateway: EngineGateway
     ) { }
 
     /**
@@ -80,7 +82,7 @@ export class SessionEngineListener {
             }
 
             // Audit log
-            await client.from('audit_logs').insert({
+            const logEntry = {
                 trading_session_id: sessionId,
                 zone_group_id: metadata?.zoneGroupId || null,
                 option_contract_id: metadata?.optionContractId || null,
@@ -88,7 +90,19 @@ export class SessionEngineListener {
                 event_type: event,
                 message,
                 context
+            };
+            
+            await client.from('audit_logs').insert(logEntry);
+
+            // WebSocket Broadcasts
+            this.engineGateway.broadcastToSession(sessionId, 'lifecycle_update', { 
+                sessionId, 
+                state: newState, 
+                event, 
+                timestamp: new Date().toISOString() 
             });
+            
+            this.engineGateway.broadcastToSession(sessionId, 'audit_log', logEntry);
 
             return true;
         } catch (error) {

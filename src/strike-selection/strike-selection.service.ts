@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 @Injectable()
 export class StrikeSelectionService {
@@ -8,6 +9,7 @@ export class StrikeSelectionService {
     constructor(private readonly supabaseService: SupabaseService) {}
 
     async prepareStrikesForZones(tradingSessionId: string, zoneGroupId: string) {
+        TradingLogger.logStepStart('STRIKE_SELECTION_STARTED', { session_id: tradingSessionId, zone_group_id: zoneGroupId });
         this.logger.log(`[StrikeSelection] Starting dual side precomputation for Session: ${tradingSessionId}, Group: ${zoneGroupId}`);
         
         const client = this.supabaseService.getClient();
@@ -118,9 +120,12 @@ const atmLow =
             .upsert(strikeSelections, { onConflict: 'zone_group_id, breakout_side' });
 
         if (insertError) {
+            TradingLogger.logStepError('STRIKE_SELECTION_FAILED', insertError, { session_id: tradingSessionId });
             this.logger.error(`[StrikeSelection] Failed to insert/upsert strike selections: ${insertError.message}`);
             throw new InternalServerErrorException(`Failed to save strike selections: ${insertError.message}`);
         }
+        
+        TradingLogger.logStepSuccess('STRIKE_SELECTION_COMPLETED', { session_id: tradingSessionId, ce_contract_id: ceContract.id, pe_contract_id: peContract.id, atm_price_ce: atmHigh, atm_price_pe: atmLow });
         this.logger.log(`[StrikeSelection] Successfully completed upsert transaction for both strikes!`);
 
         // Return structured response

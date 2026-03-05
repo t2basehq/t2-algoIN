@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 export interface ExecutionPlan {
     zone_group_id: string;
@@ -29,6 +30,7 @@ export class ExecutionPrecomputeService {
     ) {}
 
     async prepareExecutionPlan(zoneGroupId: string): Promise<{ success: boolean; redis_key: string }> {
+        TradingLogger.logStepStart('EXECUTION_PRECOMPUTE_STARTED', { zone_group_id: zoneGroupId });
         // 1. Fetch Zone Group (need symbol_id and to verify existence)
         const { data: zoneGroup, error: zoneError } = await this.supabase.getClient()
             .from('zones')
@@ -55,9 +57,6 @@ export class ExecutionPrecomputeService {
         // Assuming first active strategy for the symbol (could be updated for multiplexing)
         const strategy = strategies[0];
         const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
-
-        console.log("strategy.user_id",strategy.user_id);
-        
 
         // Fetch User Profile for Dhan Client ID
         const clientToUse = this.supabase.getServiceRoleClient() || this.supabase.getClient();
@@ -160,6 +159,10 @@ export class ExecutionPrecomputeService {
 
         // Store with 24 hours TTL (86400 seconds)
         await this.redisService.set(redisKey, payload, 86400);
+
+        TradingLogger.logStepSuccess('EXECUTION_PRECOMPUTE_COMPLETED', { zone_group_id: zoneGroupId, redis_key: redisKey });
+        TradingLogger.logInfo('HIGH_PLAN_CREATED', { zone_group_id: zoneGroupId, contract_id: highPlan.option_contract_id, quantity: highPlan.quantity });
+        TradingLogger.logInfo('LOW_PLAN_CREATED', { zone_group_id: zoneGroupId, contract_id: lowPlan.option_contract_id, quantity: lowPlan.quantity });
 
         this.logger.log(`Execution plan prepared for zone_group_id: ${zoneGroupId}`);
         this.logger.log(` > HIGH Plan: Contract ${highPlan.option_contract_id}, QTY ${highPlan.quantity}`);

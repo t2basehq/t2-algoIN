@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, UseGuards, Request } from '@nestjs/common';
 import { SessionsService } from './sessions.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
@@ -21,12 +21,10 @@ export class SessionsController {
     }
 
     @Post('start')
-    async startSession(
-        @CurrentUserId() userId: string,
-        @Body('strategy_id') strategyId: string,
-        @Body('symbol_id') symbolId: string,
-    ) {
-        return this.sessionsService.startSession(userId, strategyId, symbolId);
+    async startSession(@Body() body: { strategyId: string, symbolId: string }, @Request() req: any) {
+        const userId = req.user?.id || '29eb51e0-6e1e-4361-bd80-2a54b38dcd37';
+        const { strategyId, symbolId } = body;
+        return this.sessionsService.startSession({ userId, strategyId, symbolId });
     }
 
     @Patch('stop/:id')

@@ -3,6 +3,8 @@ import { CreateBreakoutDto } from './dto/create-breakout.dto.js';
 import { EngineBreakoutDetectedPayload } from '../sessions/session.events.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
+import { EngineGateway } from '../websocket/engine.gateway.js';
 
 @Injectable()
 export class BreakoutService {
@@ -10,11 +12,13 @@ export class BreakoutService {
 
   constructor(
     private readonly supabaseService: SupabaseService,
-    private readonly redis: RedisService
+    private readonly redis: RedisService,
+    private readonly engineGateway: EngineGateway
   ) {}
 
   async handleBreakout(dto: EngineBreakoutDetectedPayload) {
     const startTime = performance.now();
+    TradingLogger.logStepStart('BREAKOUT_EXECUTION_STARTED', { strategy_instance_id: dto.strategy_instance_id, side: dto.breakout_side });
     this.logger.log(`[BREAKOUT EVENT] Received: ${JSON.stringify(dto)}`);
 
     try {
@@ -68,8 +72,6 @@ export class BreakoutService {
           session_status: sessionData?.status
       };
 
-      console.log("strategy",strategy);
-      
 
       if (strategy.strategy_state !== 'RUNNING') {
         this.logger.warn(`Strategy ${dto.strategy_instance_id} state is ${strategy.strategy_state}, discarding.`);
@@ -120,7 +122,6 @@ export class BreakoutService {
 
       // Step 4: Fetch Execution Plan From Redis
       const planKey = `execution_plan:${dto.zone_group_id}`;
-      console.log("planKey", planKey);
       
       const executionPlanRaw = await this.redis.get(planKey);
 
@@ -145,6 +146,7 @@ export class BreakoutService {
       const lockAcquired = await this.redis.getClient().set(lockKey, 'true', 'EX', 5, 'NX');
       
       if (!lockAcquired) {
+         TradingLogger.logStepSuccess('BREAKOUT_EXECUTION_BYPASSED', { strategy_instance_id: dto.strategy_instance_id, reason: 'Duplicate event blocked by lock' });
          this.logger.warn(`Redis lock exists for ${dto.strategy_instance_id}. Duplicate event blocked.`);
          return { message: 'Duplicate event blocked by lock' };
       }
@@ -168,15 +170,17 @@ export class BreakoutService {
         .single();
         
       if (insertTradeError || !insertTradeData) {
+         TradingLogger.logStepError('TRADE_CREATION_FAILED', insertTradeError, { strategy_instance_id: dto.strategy_instance_id });
          this.logger.error(`Error inserting trade: ${insertTradeError?.message}`);
          throw new InternalServerErrorException('Failed to create trade');
       }
 
       const tradeId = insertTradeData.id;
+      TradingLogger.logStepSuccess('TRADE_CREATED', { trade_id: tradeId, contract_id: executionPlan.option_contract_id, quantity: executionPlan.quantity });
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
 
       // Insert Audit Log for Trade Creation
-      await client.from('audit_logs').insert({
+      const tradeAuditLog = {
           trading_session_id: strategy.trading_session_id,
           zone_group_id: dto.zone_group_id,
           option_contract_id: executionPlan.option_contract_id,
@@ -188,7 +192,20 @@ export class BreakoutService {
               quantity: executionPlan.quantity,
               sl_price: executionPlan.sl_price
           }
-      });
+      };
+      
+      await client.from('audit_logs').insert(tradeAuditLog);
+      
+      if (strategy.trading_session_id) {
+          this.engineGateway.broadcastToSession(strategy.trading_session_id, 'audit_log', tradeAuditLog);
+          this.engineGateway.broadcastToSession(strategy.trading_session_id, 'trade_created', {
+              tradeId,
+              contract_id: executionPlan.option_contract_id,
+              quantity: executionPlan.quantity,
+              side: dto.breakout_side,
+              timestamp: new Date().toISOString()
+          });
+      }
 
       // Step 7: Generate Correlation ID
       const correlationId = `trade_${tradeId}`;
@@ -234,8 +251,10 @@ export class BreakoutService {
       }
 
       const endTime = performance.now();
-      this.logger.log(`[PERFORMANCE] Execution completed in ${Math.round(endTime - startTime)}ms`);
       const latency = Math.round(endTime - startTime);
+      
+      TradingLogger.logStepSuccess('BREAKOUT_EXECUTION_COMPLETED', { strategy_instance_id: dto.strategy_instance_id, trade_id: tradeId, latency_ms: latency });
+      this.logger.log(`[PERFORMANCE] Execution completed in ${latency}ms`);
       this.logger.log(`[BREAKOUT COMPLETE] Strategy: ${dto.strategy_instance_id} | Side: ${dto.breakout_side} | Latency: ${latency}ms`);
 
       return {
@@ -247,6 +266,7 @@ export class BreakoutService {
     } catch (error: any) {
         const endTime = performance.now();
         const latency = Math.round(endTime - startTime);
+        TradingLogger.logStepError('BREAKOUT_EXECUTION_FAILED', error, { strategy_instance_id: dto.strategy_instance_id, latency_ms: latency });
         this.logger.error(`[BREAKOUT ERROR] Latency: ${latency}ms | Message: ${error.message}`, error.stack);
         throw error;
     }

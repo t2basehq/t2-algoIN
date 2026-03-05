@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 @Injectable()
 export class SlCalculationService {
@@ -8,6 +9,7 @@ export class SlCalculationService {
     constructor(private readonly supabaseService: SupabaseService) {}
 
     async computeSLForZone(zoneGroupId: string) {
+        TradingLogger.logStepStart('SL_CALCULATION_STARTED', { zone_group_id: zoneGroupId });
         this.logger.log(`[SL-Engine] Starting SL computation for Zone Group: ${zoneGroupId}`);
         
         const client = (this.supabaseService as any).serviceRoleClient || this.supabaseService.getClient();
@@ -146,11 +148,13 @@ export class SlCalculationService {
                 .upsert(slRecordsToUpsert, { onConflict: 'zone_group_id, option_contract_id' });
 
             if (upsertError) {
+                TradingLogger.logStepError('SL_CALCULATION_FAILED', upsertError, { zone_group_id: zoneGroupId });
                 this.logger.error(`[SL-Engine] Failed to save SL levels: ${upsertError.message}`);
                 throw new InternalServerErrorException(`Could not save computed SL levels: ${upsertError.message}`);
             }
         }
 
+        TradingLogger.logStepSuccess('SL_CALCULATION_COMPLETED', { zone_group_id: zoneGroupId, contracts_processed: results.length });
         this.logger.log(`[SL-Engine] Successfully calculated and saved SL for ${results.length} contracts.`);
 
         // Audit Log: SL Success

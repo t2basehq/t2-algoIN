@@ -2,6 +2,7 @@ import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js'; // Verify path
 import { config } from '../config/config.js';
 import { decrypt } from '../common/utils/encryption.util.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 @Injectable()
 export class PremiumFetchService {
@@ -12,6 +13,7 @@ export class PremiumFetchService {
     ) { }
 
     async fetchPremiumForZoneGroup(zoneGroupId: string) {
+        TradingLogger.logStepStart('PREMIUM_FETCH_STARTED', { zone_group_id: zoneGroupId });
         this.logger.log(`Fetching premium candles for zone group: ${zoneGroupId}`);
 
         // We use serviceRoleClient if available, otherwise getClient() to bypass RLS issues for backend operations
@@ -305,7 +307,6 @@ export class PremiumFetchService {
             }
         }));
 
-        // Audit Log: Premium Fetch Summary
         await getDbClient().from('audit_logs').insert([{
             session_id: zone.trading_session_id || null,
             zone_group_id: zoneGroupId,
@@ -314,6 +315,12 @@ export class PremiumFetchService {
             message: `Premium Fetch finished for Zone Group: ${zoneGroupId}. partialFailure=${hasPartialFailure}, ceSaved=${ceCandlesSaved}, peSaved=${peCandlesSaved}`,
             context: { ceCandlesSaved, peCandlesSaved, hasPartialFailure }
         }]);
+
+        if (hasPartialFailure) {
+            TradingLogger.logStepError('PREMIUM_FETCH_COMPLETED_WITH_ERRORS', new Error('Partial Fetch Failure'), { session_id: zone.trading_session_id, ce_saved: ceCandlesSaved, pe_saved: peCandlesSaved });
+        } else {
+            TradingLogger.logStepSuccess('PREMIUM_FETCH_COMPLETED', { session_id: zone.trading_session_id, ce_saved: ceCandlesSaved, pe_saved: peCandlesSaved, strikes_processed: savedDetails.length });
+        }
 
         // Validation (return the info back to listener for state progression)
         return {
