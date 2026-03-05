@@ -4,6 +4,7 @@ import { SessionsService } from './sessions.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { DhanSyncService } from '../services/dhan-sync.service.js';
 import { SessionEngineListener } from './session.engine.listener.js';
+import { MarketDataListener } from './market-data.listener.js';
 import { ZoneCalculationService } from '../services/zone-calculation.service.js';
 import { BreakoutEngineService } from './breakout-engine.service.js';
 import { StrikeSelectionModule } from '../strike-selection/strike-selection.module.js';
@@ -20,6 +21,7 @@ import { ExecutionModule } from '../execution/execution.module.js';
         SessionsService,
         DhanSyncService,
         SessionEngineListener,
+        MarketDataListener,
         ZoneCalculationService,
         BreakoutEngineService
     ],

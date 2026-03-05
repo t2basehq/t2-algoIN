@@ -27,6 +27,8 @@ export const SessionEvents = {
     PREMIUM_FETCHED: 'PREMIUM_FETCHED',
     SL_CALCULATED: 'SL_CALCULATED',
     EXECUTION_PRECOMPUTED: 'EXECUTION_PRECOMPUTED',
+    SUBSCRIBE_MARKET_DATA: 'SUBSCRIBE_MARKET_DATA',
+    ENGINE_READY: 'ENGINE_READY',
     BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
 } as const;
 
@@ -93,6 +95,12 @@ export interface BreakoutDetectedEvent {
     zoneGroupId: string;
     breakoutType: 'BULLISH' | 'BEARISH';
     breakoutCandle: any;
+}
+
+export interface SubscribeMarketDataEvent {
+    session_id: string;
+    strategy_instance_id: string;
+    zone_group_id: string;
 }
 
 export interface EngineBreakoutDetectedPayload {

@@ -1,0 +1,90 @@
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { DhanHQWebSocketService } from './dhanhq-websocket.service.js';
+import { RedisService } from '../redis/redis.service.js';
+import { InstrumentDto, TickerPacketDto } from '../common/dto/dhanhq.dto.js';
+
+@Injectable()
+export class TickStreamService implements OnModuleInit, OnModuleDestroy {
+    private readonly logger = new Logger(TickStreamService.name);
+
+    // In-memory cache for ultra-fast lookup during breakout evaluation
+    // Key: securityId string -> Value: last price number
+    private readonly priceCache = new Map<string, number>();
+
+    private unsubscribeWs: (() => void) | null = null;
+
+    constructor(
+        private readonly dhanWs: DhanHQWebSocketService,
+        private readonly redisService: RedisService
+    ) {}
+
+    onModuleInit() {
+        this.logger.log('Initializing TickStreamService Memory Cache');
+        this.unsubscribeWs = this.dhanWs.onMarketData(this.handleMarketData.bind(this));
+    }
+
+    onModuleDestroy() {
+        if (this.unsubscribeWs) {
+            this.unsubscribeWs();
+        }
+    }
+
+    /**
+     * Subscribe to instruments via websocket
+     */
+    async subscribe(instruments: InstrumentDto[], userId: string) {
+        if (!userId) {
+            this.logger.error('TickStreamService.subscribe requires a valid userId');
+            return;
+        }
+
+        try {
+            // Ensure websocket is connected first
+            const status = this.dhanWs.getConnectionStatus();
+            if (!status.connected) {
+                await this.dhanWs.connect(userId);
+            }
+
+            // Force subscription
+            this.dhanWs.subscribe(instruments);
+            
+            const logStr = instruments.map(i => `${i.ExchangeSegment}:${i.SecurityId}`).join(', ');
+            this.logger.log(`[TickStreamService] Requested subscription for: ${logStr}`);
+        } catch (error) {
+            this.logger.error(`Failed to subscribe instruments:`, error);
+        }
+    }
+
+    /**
+     * Intercepts incoming global market data ticks to update cache
+     */
+    private handleMarketData(data: any) {
+        if (!data || !data.securityId || data.lastTradedPrice === undefined) {
+            return;
+        }
+
+        const securityIdStr = String(data.securityId);
+        const price = data.lastTradedPrice;
+
+        // 1. Update In-Memory Cache (Primary Source for Execution)
+        this.priceCache.set(securityIdStr, price);
+
+        // 2. Optionally Mirror to Redis (Fallback)
+        // Fire and forget without blocking memory stream processing
+        this.redisService.getClient().set(
+            `price:${securityIdStr}`,
+            JSON.stringify({ ltp: price, timestamp: new Date().toISOString() }),
+            'EX',
+            300 // 5 minute TTL
+        ).catch(e => {
+            // Silent catch to prevent console flood
+        });
+    }
+
+    /**
+     * Retrieve the latest known price from memory cache instantly
+     */
+    getPriceFromMemory(securityId: string): number | undefined {
+        return this.priceCache.get(securityId);
+    }
+}

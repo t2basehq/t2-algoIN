@@ -3,6 +3,7 @@ import { CreateBreakoutDto } from './dto/create-breakout.dto.js';
 import { EngineBreakoutDetectedPayload } from '../sessions/session.events.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { TickStreamService } from '../services/tick-stream.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EngineGateway } from '../websocket/engine.gateway.js';
 
@@ -13,7 +14,8 @@ export class BreakoutService {
   constructor(
     private readonly supabaseService: SupabaseService,
     private readonly redis: RedisService,
-    private readonly engineGateway: EngineGateway
+    private readonly engineGateway: EngineGateway,
+    private readonly tickStreamService: TickStreamService
   ) {}
 
   async handleBreakout(dto: EngineBreakoutDetectedPayload) {
@@ -141,6 +143,16 @@ export class BreakoutService {
 
       this.logger.log(`[EXECUTION PLAN FETCHED] ${JSON.stringify(executionPlan)}`);
 
+      this.logger.log(`[PREMIUM RESOLUTION] Starting premium price lookup | strategy_instance_id=${dto.strategy_instance_id} | zone_group_id=${dto.zone_group_id} | security_id=${executionPlan.option_contract_security_id} | breakout_side=${dto.breakout_side}`);
+      await TradingLogger.logLifecycle(
+          client,
+          strategy.trading_session_id,
+          'PREMIUM_RESOLUTION_STARTED',
+          'INFO',
+          `Starting premium resolution lookup for ${dto.breakout_side} breakout`,
+          { optionContractId: executionPlan.option_contract_id }
+      );
+
       // Step 5: Redis Trade Lock
       const lockKey = `trade_lock:${dto.strategy_instance_id}`;
       const lockAcquired = await this.redis.getClient().set(lockKey, 'true', 'EX', 5, 'NX');
@@ -151,7 +163,68 @@ export class BreakoutService {
          return { message: 'Duplicate event blocked by lock' };
       }
 
-      // Step 6: Create Trade Record
+      // Step 6: Strict Premium Cache Resolution
+      let premium: number | undefined | null = undefined;
+      let priceSource = 'NONE';
+
+      if (!executionPlan.option_contract_security_id) {
+          throw new BadRequestException('Execution plan missing option_contract_security_id');
+      }
+
+      const securityIdStr = String(executionPlan.option_contract_security_id);
+      
+      // Attempt 1: Memory Cache
+      premium = this.tickStreamService.getPriceFromMemory(securityIdStr);
+      
+      if (premium !== undefined && premium !== null && premium > 0) {
+         priceSource = 'MEMORY_CACHE';
+         this.logger.log(`[PREMIUM CACHE HIT] security_id=${securityIdStr} price=${premium}`);
+      } else {
+         // Attempt 2: Redis Fallback
+         this.logger.log(`[PREMIUM CACHE MISS] Attempting Redis fallback for security_id=${securityIdStr}`);
+         
+         const priceKey = `price:${securityIdStr}`;
+         const priceStr = await this.redis.get(priceKey);
+         if (priceStr && priceStr.ltp) {
+           premium = priceStr.ltp;
+           priceSource = 'REDIS_CACHE';
+           this.logger.log(`[PREMIUM REDIS HIT] security_id=${securityIdStr} price=${premium}`);
+         } else {
+           this.logger.log(`[PREMIUM REDIS MISS] security_id=${securityIdStr}`);
+         }
+      }
+
+      // Fail-Fast: Strict Condition
+      if (premium === undefined || premium === null || premium <= 0) {
+          this.logger.error(`[PREMIUM RESOLUTION FAILED] security_id=${securityIdStr} zone_group_id=${dto.zone_group_id} strategy_instance_id=${dto.strategy_instance_id}`);
+          
+          await TradingLogger.logLifecycle(
+              client,
+              strategy.trading_session_id,
+              'PREMIUM_RESOLUTION_FAILED',
+              'ERROR',
+              `Premium price unavailable for execution. Failing fast.`,
+              { optionContractId: executionPlan.option_contract_id }
+          );
+
+          throw new Error("Premium price unavailable for execution");
+      }
+
+      const resolvedEntryPrice = premium;
+      this.logger.log(`[PREMIUM CAPTURED] entry_price=${resolvedEntryPrice} security_id=${securityIdStr}`);
+
+      await TradingLogger.logLifecycle(
+          client,
+          strategy.trading_session_id,
+          'PREMIUM_PRICE_CAPTURED',
+          'SUCCESS',
+          `Premium fetched natively from real-time cache prior to entry.`,
+          { optionContractId: executionPlan.option_contract_id }
+      );
+
+      // Step 7: Create Trade Record
+      this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity}`);
+
       const { data: insertTradeData, error: insertTradeError } = await client
         .from('trades')
         .insert([{
@@ -164,6 +237,7 @@ export class BreakoutService {
           quantity: executionPlan.quantity,
           sl_price: executionPlan.sl_price,
           capital_used: executionPlan.capital_used,
+          entry_price: resolvedEntryPrice, // Set resolved price immediately
           status: 'PENDING'
         }])
         .select('id')
@@ -184,17 +258,27 @@ export class BreakoutService {
           trading_session_id: strategy.trading_session_id,
           zone_group_id: dto.zone_group_id,
           option_contract_id: executionPlan.option_contract_id,
-          level: 'SUCCESS',
+          level: 'SUCCESS' as any,
           event_type: 'TRADE_CREATED',
           message: `Engine successfully executed ${dto.breakout_side} breakout trade.`,
           context: {
               tradeId,
               quantity: executionPlan.quantity,
-              sl_price: executionPlan.sl_price
+              sl_price: executionPlan.sl_price,
+              entry_price: resolvedEntryPrice,
+              price_source: priceSource
           }
       };
       
       await client.from('audit_logs').insert(tradeAuditLog);
+      await TradingLogger.logLifecycle(
+          client,
+          strategy.trading_session_id,
+          'TRADE_CREATED',
+          'SUCCESS',
+          `Trade record successfully created in DB.`,
+          { tradeId, optionContractId: executionPlan.option_contract_id }
+      );
       
       if (strategy.trading_session_id) {
           this.engineGateway.broadcastToSession(strategy.trading_session_id, 'audit_log', tradeAuditLog);
@@ -216,38 +300,27 @@ export class BreakoutService {
         
       this.logger.log(`[UPDATE] Set correlationId: ${correlationId}`);
 
-      let entryPrice = null;
-
       // Step 8: Execute Order
       if (strategy.strategy_mode === 'MOCK') {
-        // Fetch premium from Redis
-        const priceKey = `price:${executionPlan.option_contract_security_id}`;
-        const priceStr = await this.redis.get(priceKey);
-        if (priceStr) {
-           const priceData = JSON.parse(priceStr);
-           entryPrice = priceData.ltp;
-           this.logger.log(`[ORDER SENT] Strategy Mode: MOCK. Mocking entry at ltp: ${entryPrice}`);
-        } else {
-           this.logger.warn(`[ORDER WARNING] No price data found in redis at key ${priceKey}`);
-           entryPrice = 0; // Fallback
-        }
+         // In mock mode, the price is already resolved and trade defaults to pending/active.
+         // We do not need to fetch REDIS again, we already read the price in Step 6.
+         this.logger.log(`[ORDER SENT] Strategy Mode: MOCK. Mocking entry at ltp: ${resolvedEntryPrice} via ${priceSource}`);
       } else if (strategy.strategy_mode === 'LIVE') {
         this.logger.log(`[ORDER SENT] Strategy Mode: LIVE. Doing nothing (placeholder).`);
         // for now do nothing
       }
 
       // Step 9: Update Trade Status
-      if (strategy.strategy_mode === 'MOCK' && entryPrice !== null) {
+      if (strategy.strategy_mode === 'MOCK' && resolvedEntryPrice !== null) {
           await client
             .from('trades')
             .update({
-                entry_price: entryPrice,
                 entry_time: new Date().toISOString(),
                 status: 'ACTIVE'
             })
             .eq('id', tradeId);
             
-          this.logger.log(`[TRADE ACTIVATED] Trade ${tradeId} is now ACTIVE at price ${entryPrice}`);
+          this.logger.log(`[TRADE ACTIVATED] Trade ${tradeId} is now ACTIVE at price ${resolvedEntryPrice}`);
       }
 
       const endTime = performance.now();

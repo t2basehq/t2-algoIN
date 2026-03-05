@@ -6,6 +6,7 @@ import { Module, Global, forwardRef, OnModuleInit } from '@nestjs/common';
 import { CacheService } from '../services/cache.service.js';
 import { MarketService } from '../services/market.service.js';
 import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js';
+import { TickStreamService } from '../services/tick-stream.service.js';
 import { SwingEventsService } from '../services/swing-events.service.js';
 import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
 import { HealthService } from '../services/health.service.js';
@@ -25,6 +26,7 @@ import { SyncStateService } from '../services/sync-state.service.js';
         CacheService,
         MarketService,
         DhanHQWebSocketService,
+        TickStreamService,
         SwingEventsService,
         MarketFeedWorkerService,
         HealthService,
@@ -42,6 +44,7 @@ import { SyncStateService } from '../services/sync-state.service.js';
         CacheService,
         MarketService,
         DhanHQWebSocketService,
+        TickStreamService,
         SwingEventsService,
         MarketFeedWorkerService,
         HealthService,

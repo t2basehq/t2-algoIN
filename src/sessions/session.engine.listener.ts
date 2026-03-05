@@ -15,12 +15,14 @@ import type {
     StrikeSelectedEvent,
     PremiumFetchedEvent,
     SlCalculatedEvent,
-    ExecutionPrecomputedEvent
+    ExecutionPrecomputedEvent,
+    SubscribeMarketDataEvent
 } from './session.events.js';
 import {
     SessionEvents,
     SessionState
 } from './session.events.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
 
 @Injectable()
 export class SessionEngineListener {
@@ -92,7 +94,14 @@ export class SessionEngineListener {
                 context
             };
             
-            await client.from('audit_logs').insert(logEntry);
+            await TradingLogger.logLifecycle(
+                client,
+                sessionId,
+                event,
+                level,
+                context,
+                metadata
+            );
 
             // WebSocket Broadcasts
             this.engineGateway.broadcastToSession(sessionId, 'lifecycle_update', { 
@@ -420,34 +429,33 @@ export class SessionEngineListener {
         if (!(await this.verifyState(sessionId, SessionState.EXECUTION_PRECOMPUTED))) return;
 
         try {
-            await this.updateStateAndLog(
-                sessionId,
-                SessionState.WAITING_BREAKOUT,
-                'ENGINE_READY',
-                'INFO',
-                `Session is fully armed and waiting for breakout.`,
-                { timestamp: new Date() },
-                { zoneGroupId }
-            );
-
-            this.logger.log(`✅ Session ${sessionId} Lifecycle Complete. Entering WAITING_BREAKOUT.`);
-
-            // Step 0: Ensure strategy instance goes to RUNNING mode natively here
-            const { data: sessionData } = await this.supabaseService.getServiceRoleClient()!
+            // Emitting SUBSCRIBE_MARKET_DATA instead of direct transition to ENGINE_READY.
+            // Wait for Market Data Listener to do this when ready.
+            const sessionDataResult = await this.supabaseService.getServiceRoleClient()!
                 .from('trading_sessions')
                 .select('strategy_instance_id')
                 .eq('id', sessionId)
                 .single();
+                
+            const strategyInstanceId = sessionDataResult.data?.strategy_instance_id;
             
-            if (sessionData?.strategy_instance_id) {
+            if (strategyInstanceId) {
+                // Ensure strategy instance goes to RUNNING mode natively here
                 await this.supabaseService.getServiceRoleClient()!
                     .from('strategy_instances')
                     .update({ state: 'RUNNING' })
-                    .eq('id', sessionData.strategy_instance_id);
-                this.logger.log(`[Engine] Strategy Instance ${sessionData.strategy_instance_id} state updated to RUNNING`);
+                    .eq('id', strategyInstanceId);
+                this.logger.log(`[Engine] Strategy Instance ${strategyInstanceId} state updated to RUNNING`);
             }
+            
+            this.eventEmitter.emit(SessionEvents.SUBSCRIBE_MARKET_DATA, {
+                session_id: sessionId,
+                strategy_instance_id: strategyInstanceId || 'unknown',
+                zone_group_id: zoneGroupId
+            } as SubscribeMarketDataEvent);
 
-            // Do NOT emit further events. Orchestration pauses here.
+            // The transition to WAITING_BREAKOUT and ENGINE_READY audit logs is moved to market-data.listener.ts
+            this.logger.log(`[Engine] Triggered Market Data Subscription for Session ${sessionId}`);
 
         } catch (error: any) {
             this.logger.error(`[Engine] Error finalizing state for session ${sessionId}:`, error);
