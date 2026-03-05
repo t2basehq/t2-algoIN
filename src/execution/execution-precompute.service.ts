@@ -32,7 +32,7 @@ export class ExecutionPrecomputeService {
     async prepareExecutionPlan(zoneGroupId: string): Promise<{ success: boolean; redis_key: string }> {
         TradingLogger.logStepStart('EXECUTION_PRECOMPUTE_STARTED', { zone_group_id: zoneGroupId });
         // 1. Fetch Zone Group (need symbol_id and to verify existence)
-        const { data: zoneGroup, error: zoneError } = await this.supabase.getClient()
+        const { data: zoneGroup, error: zoneError } = await this.supabase.getServiceRoleClient()!
             .from('zones')
             .select('*')
             .eq('zone_group_id', zoneGroupId)
@@ -40,26 +40,30 @@ export class ExecutionPrecomputeService {
             .single();
 
         if (zoneError || !zoneGroup) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error(`Zone group not found`), { zone_group_id: zoneGroupId });
             throw new NotFoundException(`Zone group ${zoneGroupId} not found`);
         }
+        TradingLogger.logInfo('FETCHED_ZONE_GROUP', { zone_group_id: zoneGroupId, symbol_id: zoneGroup.symbol_id });
 
         // 2. Fetch Strategy Instance tracking this symbol
-        const { data: strategies, error: strategyError } = await this.supabase.getClient()
+        const { data: strategies, error: strategyError } = await this.supabase.getServiceRoleClient()!
             .from('strategy_instances')
             .select('*')
             .eq('symbol_id', zoneGroup.symbol_id)
             .eq('status', 'ACTIVE');
 
         if (strategyError || !strategies || strategies.length === 0) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('No ACTIVE strategy instance tracking this symbol'), { symbol_id: zoneGroup.symbol_id });
             throw new BadRequestException('No ACTIVE strategy instance tracking this symbol');
         }
 
         // Assuming first active strategy for the symbol (could be updated for multiplexing)
         const strategy = strategies[0];
+        TradingLogger.logInfo('FETCHED_STRATEGY', { strategy_id: strategy.id, symbol_id: zoneGroup.symbol_id });
         const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
 
         // Fetch User Profile for Dhan Client ID
-        const clientToUse = this.supabase.getServiceRoleClient() || this.supabase.getClient();
+        const clientToUse = this.supabase.getServiceRoleClient()!;
         const { data: profile, error: profileError } = await clientToUse
             .from('profiles')
             .select('dhan_client_id')
@@ -67,12 +71,14 @@ export class ExecutionPrecomputeService {
             .single();
 
         if (profileError || !profile?.dhan_client_id) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('User profile not found or Missing Dhan Client ID'), { user_id: strategy.user_id });
             throw new BadRequestException('User profile not found or Missing Dhan Client ID');
         }
         const dhanClientId = profile.dhan_client_id;
+        TradingLogger.logInfo('FETCHED_DHAN_CLIENT', { dhan_client_id: dhanClientId });
 
         // 3. Fetch Strike Selections (contains the required CE/PE strike IDs and their calculated SLs)
-        const { data: strikeSelections, error: strikeError } = await this.supabase.getClient()
+        const { data: strikeSelections, error: strikeError } = await this.supabase.getServiceRoleClient()!
             .from('strike_selections')
             .select(`
                 *,
@@ -81,6 +87,7 @@ export class ExecutionPrecomputeService {
             .eq('zone_group_id', zoneGroupId);
 
         if (strikeError || !strikeSelections || strikeSelections.length === 0) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('Missing strike selections for this zone group'), { zone_group_id: zoneGroupId });
             this.logger.error(`Failed to fetch strike selections: ${strikeError?.message}`);
             throw new BadRequestException('Missing strike selections for this zone group');
         }
@@ -89,17 +96,22 @@ export class ExecutionPrecomputeService {
         const lowSelection = strikeSelections.find(s => s.breakout_side === 'LOW');
 
         if (!highSelection || !lowSelection) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('Incomplete strike selections retrieved (requires HIGH/LOW)'), { zone_group_id: zoneGroupId });
             throw new BadRequestException('Incomplete strike selections retrieved for this zone group (requires both HIGH and LOW)');
         }
+        
+        TradingLogger.logInfo('VERIFIED_STRIKE_SELECTIONS', { ce_contract: highSelection.option_contract_id, pe_contract: lowSelection.option_contract_id });
 
         // 4. Fetch SL Prices from zone_sl_levels
-        const { data: slLevels, error: slError } = await this.supabase.getClient()
+        const { data: slLevels, error: slError } = await this.supabase.getServiceRoleClient()!
             .from('zone_sl_levels')
             .select('*')
             .eq('zone_group_id', zoneGroupId);
 
         if (slError) {
             this.logger.warn(`Failed to fetch SL levels for zone_group_id ${zoneGroupId}: ${slError.message}`);
+        } else {
+            TradingLogger.logInfo('FETCHED_SL_LEVELS', { parsed_levels: slLevels?.length || 0 });
         }
 
         const getSlPrice = (contractId: string) => {
