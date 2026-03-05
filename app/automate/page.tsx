@@ -19,7 +19,7 @@ import { useAuth } from '../contexts/AuthContext';
 import './automate.css';
 
 const fetcher = (url: string) => fetch(url, { cache: 'no-store' }).then(r => r.json());
-const authFetcher = ([url, token]: [string, string]) => 
+const authFetcher = ([url, token]: [string, string]) =>
     fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
         if (!r.ok) throw new Error('Network error');
         return r.json();
@@ -98,7 +98,7 @@ function InstrumentCard({
     const { session } = useAuth();
     const { data: activeZonesData } = useSWR(
         session?.access_token ? [`/api/v1/zones/${encodeURIComponent(symbolId)}`, session.access_token] : null,
-        authFetcher, 
+        authFetcher,
         {
             refreshInterval: isEngineActive ? 10000 : 0,
             revalidateOnFocus: true,
@@ -116,11 +116,11 @@ function InstrumentCard({
 
     const hasLivePrice = marketData?.data?.lastTradedPrice != null;
     const currentPrice = hasLivePrice ? marketData!.data.lastTradedPrice : parseFloat(inst.price.replace(/,/g, '') || '0');
-    
+
     // Calculate single nearest V-HIGH and V-LOW zones
     const { nearestVHigh, nearestVLow } = useMemo(() => {
         if (!zones.length || !currentPrice || isNaN(currentPrice)) return { nearestVHigh: null, nearestVLow: null };
-        
+
         let vHigh: ZoneData | null = null;
         let vLow: ZoneData | null = null;
         let minVHighDist = Infinity;
@@ -152,14 +152,14 @@ function InstrumentCard({
     // Format calculated zones or fallback to placeholders
     const vhPriceRaw = nearestVHigh?.v_zone_price;
     const vlPriceRaw = nearestVLow?.v_zone_price;
-    
+
     const vhPriceStr = vhPriceRaw ? formatLtp(vhPriceRaw) : '—';
     const vlPriceStr = vlPriceRaw ? formatLtp(vlPriceRaw) : '—';
 
     // Calculate percentage distance for the track bar
     const vhPctNum = vhPriceRaw && currentPrice ? ((vhPriceRaw - currentPrice) / currentPrice) * 100 : 0;
     const vlPctNum = vlPriceRaw && currentPrice ? ((currentPrice - vlPriceRaw) / currentPrice) * 100 : 0;
-    
+
     const vhZoneStr = vhPriceRaw ? `+${Math.abs(vhPctNum).toFixed(2)}%` : '—';
     const vlZoneStr = vlPriceRaw ? `-${Math.abs(vlPctNum).toFixed(2)}%` : '—';
 
@@ -176,7 +176,7 @@ function InstrumentCard({
         }
     } else if (vhPriceRaw && currentPrice) {
         // Only high zone exists - arbitrary scale where approaching high pushes dot to right
-        position = Math.max(0, 100 - (Math.abs(vhPctNum) * 20)); 
+        position = Math.max(0, 100 - (Math.abs(vhPctNum) * 20));
     } else if (vlPriceRaw && currentPrice) {
         // Only low zone exists - approach low pushes dot left
         position = Math.min(100, (Math.abs(vlPctNum) * 20));
@@ -200,8 +200,8 @@ function InstrumentCard({
     return (
         <Link href={`/automate/${inst.id}?${queryParams}`} className="auto-card" style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column', gap: 14 }}>
             {onRemove && (
-                <button 
-                    className="auto-card-remove" 
+                <button
+                    className="auto-card-remove"
                     onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -293,13 +293,7 @@ export default function AutomatePage() {
     const [activeInstruments, setActiveInstruments] = useState<ActiveInstrument[]>([]);
     const [isMounted, setIsMounted] = useState(false);
     const [isTogglingEngine, setIsTogglingEngine] = useState(false);
-    const [currentTime, setCurrentTime] = useState(new Date());
 
-    useEffect(() => {
-        const timer = setInterval(() => setCurrentTime(new Date()), 100); // 100ms for slightly more accurate display or 1000ms
-        return () => clearInterval(timer);
-    }, []);
-    
     const { session } = useAuth();
     const router = useRouter();
 
@@ -349,10 +343,31 @@ export default function AutomatePage() {
     const [selectedStrategyTab, setSelectedStrategyTab] = useState<any>(null);
     const [selectedTwinSymbolId, setSelectedTwinSymbolId] = useState<string | null>(null);
 
+    // Fetch allowed symbols for the selected strategy
+    const { data: strategySymbolsData } = useSWR(
+        session?.access_token && selectedStrategyTab?.strategy_id
+            ? [`/api/v1/admin/strategies/${selectedStrategyTab.strategy_id}/symbols`, session.access_token]
+            : null,
+        authFetcher,
+        { revalidateOnFocus: false }
+    );
+    const strategySymbols = Array.isArray(strategySymbolsData) ? strategySymbolsData : (strategySymbolsData?.data || []);
+
+    // Set default symbol when symbols list loads
+    useEffect(() => {
+        if (strategySymbols.length > 0 && !selectedTwinSymbolId) {
+            const defaultSym = strategySymbols.find((s: any) => s.symbol_id === selectedStrategyTab?.symbol_id || s.id === selectedStrategyTab?.symbol_id) || strategySymbols[0];
+            setSelectedTwinSymbolId(defaultSym.symbol_id || defaultSym.id);
+        }
+    }, [strategySymbols, selectedStrategyTab, selectedTwinSymbolId]);
+
     // Lot size edit states
     const [isEditingLots, setIsEditingLots] = useState(false);
     const [editLotSize, setEditLotSize] = useState<number>(1);
     const [isSavingLots, setIsSavingLots] = useState(false);
+
+    // Custom instrument dropdown state
+    const [isInstrumentDropdownOpen, setIsInstrumentDropdownOpen] = useState(false);
 
     // Default the selected tab to the first strategy instance if not set
     useEffect(() => {
@@ -370,32 +385,41 @@ export default function AutomatePage() {
         setSelectedTwinSymbolId(null);
         setIsEditingLots(false);
         if (selectedStrategyTab?.config?.lots_per_trade !== undefined) {
-             setEditLotSize(selectedStrategyTab.config.lots_per_trade);
+            setEditLotSize(selectedStrategyTab.config.lots_per_trade);
         } else {
-             setEditLotSize(1);
+            setEditLotSize(1);
         }
     }, [selectedStrategyTab]);
 
     // Derive selectedInstrument implicitly from the active tab symbol_id
     const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
         if (!selectedStrategyTab) return null;
+
+        const isTwin = selectedStrategyTab.strategy_name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2';
+
+        const activeSymbolId = isTwin && selectedTwinSymbolId ? selectedTwinSymbolId : selectedStrategyTab.symbol_id;
+        const matchingSym = isTwin && strategySymbols.find((s: any) => (s.symbol_id || s.id) === activeSymbolId);
+        const symbolName = matchingSym ? (matchingSym.symbol_name || matchingSym.symbol?.symbol || matchingSym.symbol || selectedStrategyTab.symbol_name) : selectedStrategyTab.symbol_name;
+
         return {
-            id: selectedStrategyTab.symbol_id,
-            symbol: selectedStrategyTab.symbol_name,
+            id: activeSymbolId,
+            symbol: symbolName,
             // Mock other necessary fields if required by existing UI handlers
-            exchange: 'NSE', 
+            exchange: 'NSE',
             automation_enabled: true
         } as SymbolResult;
-    }, [selectedStrategyTab]);
+    }, [selectedStrategyTab, selectedTwinSymbolId, strategySymbols]);
 
     useEffect(() => {
         if (derivedSelectedInstrument) {
             setSelectedInstrument(derivedSelectedInstrument);
-            
+
             // Automatically push to activeInstruments so the UI (InstrumentCard) renders for BOF
             const rawSegment = derivedSelectedInstrument.exchange_segment ?? derivedSelectedInstrument.exchangeSegment ?? '';
             const exchangeSegment = rawSegment === 'MCX_COMM' || rawSegment === 'MCX_COM' ? 'MCX_COM' : rawSegment || 'NSE_EQ';
-            
+
             const rawSecurityId = derivedSelectedInstrument.security_id ?? derivedSelectedInstrument.securityId ?? (derivedSelectedInstrument as any).securityid;
             const securityId = rawSecurityId != null && rawSecurityId !== '' ? parseInt(String(rawSecurityId), 10) : undefined;
             const hasMarketData = !!(exchangeSegment && securityId != null && !isNaN(securityId) && securityId > 0);
@@ -458,8 +482,9 @@ export default function AutomatePage() {
         }
     };
 
-    const handleStartTradeSession = async (strategyId: string) => {
-        if (!selectedInstrument) return;
+    const handleStartTradeSession = async (strategyId: string, symbolIdOverride?: string) => {
+        const symbolIdToUse = symbolIdOverride || selectedInstrument?.id;
+        if (!symbolIdToUse) return;
         setIsStartingSession(true);
         try {
             const res = await fetch(`/api/v1/sessions/start`, {
@@ -468,7 +493,7 @@ export default function AutomatePage() {
                     Authorization: `Bearer ${session?.access_token}`,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({ strategy_id: strategyId, symbol_id: selectedInstrument.id })
+                body: JSON.stringify({ strategy_id: strategyId, symbol_id: symbolIdToUse })
             });
 
             if (res.ok) {
@@ -520,7 +545,7 @@ export default function AutomatePage() {
                     Authorization: `Bearer ${session?.access_token}`,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({ 
+                body: JSON.stringify({
                     config: { ...selectedStrategyTab.config, lots_per_trade: editLotSize }
                 })
             });
@@ -543,8 +568,8 @@ export default function AutomatePage() {
     // Set default selected instrument to Nifty 50
     useEffect(() => {
         if (enabledSymbols.length > 0 && !selectedInstrument) {
-            const nifty = enabledSymbols.find(s => 
-                s.symbol.toUpperCase().replace(/[\s_]+/g, '').includes('NIFTY50') || 
+            const nifty = enabledSymbols.find(s =>
+                s.symbol.toUpperCase().replace(/[\s_]+/g, '').includes('NIFTY50') ||
                 s.symbol.toUpperCase().includes('NIFTY')
             );
             setSelectedInstrument(nifty || enabledSymbols[0]);
@@ -556,8 +581,8 @@ export default function AutomatePage() {
         if (!selectedInstrument?.security_id || !selectedInstrument?.exchange_segment) return [];
         return [{
             exchangeSegment: selectedInstrument.exchange_segment,
-            securityId: typeof selectedInstrument.security_id === 'string' 
-                ? parseInt(selectedInstrument.security_id, 10) 
+            securityId: typeof selectedInstrument.security_id === 'string'
+                ? parseInt(selectedInstrument.security_id, 10)
                 : selectedInstrument.security_id,
         }];
     }, [selectedInstrument]);
@@ -574,7 +599,7 @@ export default function AutomatePage() {
     });
 
     const primaryMarketData = selectedInstrument?.exchange_segment && selectedInstrument?.security_id
-        ? marketDataMap[`${selectedInstrument.exchange_segment}_${selectedInstrument.security_id}`] 
+        ? marketDataMap[`${selectedInstrument.exchange_segment}_${selectedInstrument.security_id}`]
         : null;
 
     useEffect(() => {
@@ -594,7 +619,7 @@ export default function AutomatePage() {
     const handleToggleEngine = async () => {
         setIsTogglingEngine(true);
         const targetState = !isCurrentEngineActive;
-        
+
         // Optimistically update the UI instantly
         mutateEngineStatus(
             { ...engineStatusData, data: { ...engineStatusData?.data, isActive: targetState } },
@@ -603,7 +628,7 @@ export default function AutomatePage() {
 
         try {
             const action = isCurrentEngineActive ? 'stop' : 'start';
-            const res = await fetch(`/api/v1/automation/engine/${activeEngine.toLowerCase()}/${action}`, { 
+            const res = await fetch(`/api/v1/automation/engine/${activeEngine.toLowerCase()}/${action}`, {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -672,152 +697,152 @@ export default function AutomatePage() {
                         <>
                             {/* ── Controls Bar (Switch + Search) ── */}
                             <div className="auto-controls-bar">
-                        <button 
-                            className={`auto-master-switch ${isCurrentEngineActive ? 'switch-running' : 'switch-stopped'} ${isTogglingEngine ? 'switch-processing' : ''}`}
-                            onClick={handleToggleEngine}
-                            disabled={isTogglingEngine}
-                        >
-                            <div className={`switch-dot ${isCurrentEngineActive ? 'running' : 'stopped'}`} />
-                            {isTogglingEngine ? 'Processing...' : (isCurrentEngineActive ? 'Running (Click to Stop)' : 'Stopped (Click to Start)')}
-                        </button>
+                                <button
+                                    className={`auto-master-switch ${isCurrentEngineActive ? 'switch-running' : 'switch-stopped'} ${isTogglingEngine ? 'switch-processing' : ''}`}
+                                    onClick={handleToggleEngine}
+                                    disabled={isTogglingEngine}
+                                >
+                                    <div className={`switch-dot ${isCurrentEngineActive ? 'running' : 'stopped'}`} />
+                                    {isTogglingEngine ? 'Processing...' : (isCurrentEngineActive ? 'Running (Click to Stop)' : 'Stopped (Click to Start)')}
+                                </button>
 
-                        {/* Search */}
-                        <div className="auto-search-wrap" style={{ position: 'relative' }}>
-                            <svg className="auto-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="11" cy="11" r="8" />
-                                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                            </svg>
-                            <input
-                                className="auto-search-input"
-                                type="text"
-                                placeholder="Search instrument (e.g. RELIANCE)..."
-                                value={searchQuery}
-                                onChange={(e) => {
-                                    setSearchQuery(e.target.value);
-                                    setShowDropdown(true);
-                                }}
-                                onFocus={() => setShowDropdown(true)}
-                                // Delay hiding dropdown so clicks register
-                                onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
-                            />
-                            <kbd className="auto-search-kbd">⌘K</kbd>
+                                {/* Search */}
+                                <div className="auto-search-wrap" style={{ position: 'relative' }}>
+                                    <svg className="auto-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <circle cx="11" cy="11" r="8" />
+                                        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                                    </svg>
+                                    <input
+                                        className="auto-search-input"
+                                        type="text"
+                                        placeholder="Search instrument (e.g. RELIANCE)..."
+                                        value={searchQuery}
+                                        onChange={(e) => {
+                                            setSearchQuery(e.target.value);
+                                            setShowDropdown(true);
+                                        }}
+                                        onFocus={() => setShowDropdown(true)}
+                                        // Delay hiding dropdown so clicks register
+                                        onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
+                                    />
+                                    <kbd className="auto-search-kbd">⌘K</kbd>
 
-                            {/* Search Dropdown */}
-                            {showDropdown && (
-                                <div className="auto-search-dropdown" style={{
-                                    position: 'absolute',
-                                    top: '100%',
-                                    left: 0,
-                                    right: 0,
-                                    marginTop: '8px',
-                                    background: 'rgba(20, 20, 22, 0.95)',
-                                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                                    borderRadius: '12px',
-                                    padding: '8px',
-                                    zIndex: 100,
-                                    backdropFilter: 'blur(12px)',
-                                    maxHeight: '300px',
-                                    overflowY: 'auto',
-                                    boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-                                }}>
-                                    {isSearching ? (
-                                        <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
-                                            Searching...
-                                        </div>
-                                    ) : searchResults.length > 0 ? (
-                                        searchResults.map(result => (
-                                            <div 
-                                                key={result.id}
-                                                onClick={() => handleSelectInstrument(result)}
-                                                style={{
-                                                    padding: '10px 12px',
-                                                    borderRadius: '8px',
-                                                    cursor: 'pointer',
-                                                    display: 'flex',
-                                                    justifyContent: 'space-between',
-                                                    alignItems: 'center',
-                                                    transition: 'background 0.2s',
-                                                }}
-                                                onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
-                                                onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                                            >
-                                                <div>
-                                                    <div style={{ fontWeight: 500, color: 'white' }}>{result.symbol}</div>
-                                                    <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', marginTop: '2px' }}>
-                                                        {result.exchange} • {result.exchange_segment}
-                                                    </div>
+                                    {/* Search Dropdown */}
+                                    {showDropdown && (
+                                        <div className="auto-search-dropdown" style={{
+                                            position: 'absolute',
+                                            top: '100%',
+                                            left: 0,
+                                            right: 0,
+                                            marginTop: '8px',
+                                            background: 'rgba(20, 20, 22, 0.95)',
+                                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                                            borderRadius: '12px',
+                                            padding: '8px',
+                                            zIndex: 100,
+                                            backdropFilter: 'blur(12px)',
+                                            maxHeight: '300px',
+                                            overflowY: 'auto',
+                                            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                                        }}>
+                                            {isSearching ? (
+                                                <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
+                                                    Searching...
                                                 </div>
-                                                {result.automation_enabled && (
-                                                    <span style={{ 
-                                                        fontSize: '10px', 
-                                                        padding: '2px 6px', 
-                                                        borderRadius: '4px', 
-                                                        background: 'rgba(79, 70, 229, 0.2)', 
-                                                        color: '#818cf8' 
-                                                    }}>
-                                                        Automated
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ))
-                                    ) : (
-                                        <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
-                                            {searchQuery ? 'No instruments found' : 'Type to search instruments'}
+                                            ) : searchResults.length > 0 ? (
+                                                searchResults.map(result => (
+                                                    <div
+                                                        key={result.id}
+                                                        onClick={() => handleSelectInstrument(result)}
+                                                        style={{
+                                                            padding: '10px 12px',
+                                                            borderRadius: '8px',
+                                                            cursor: 'pointer',
+                                                            display: 'flex',
+                                                            justifyContent: 'space-between',
+                                                            alignItems: 'center',
+                                                            transition: 'background 0.2s',
+                                                        }}
+                                                        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                                                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                                                    >
+                                                        <div>
+                                                            <div style={{ fontWeight: 500, color: 'white' }}>{result.symbol}</div>
+                                                            <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', marginTop: '2px' }}>
+                                                                {result.exchange} • {result.exchange_segment}
+                                                            </div>
+                                                        </div>
+                                                        {result.automation_enabled && (
+                                                            <span style={{
+                                                                fontSize: '10px',
+                                                                padding: '2px 6px',
+                                                                borderRadius: '4px',
+                                                                background: 'rgba(79, 70, 229, 0.2)',
+                                                                color: '#818cf8'
+                                                            }}>
+                                                                Automated
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ))
+                                            ) : (
+                                                <div style={{ padding: '12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center', fontSize: '13px' }}>
+                                                    {searchQuery ? 'No instruments found' : 'Type to search instruments'}
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Instrument Cards Grid */}
-                    <div className="auto-grid">
-                        {!isMounted ? null : activeInstruments.length === 0 ? (
-                            <div className="auto-empty">
-                                <p>Search and select an instrument to add it to Automation.</p>
                             </div>
-                        ) : (
-                            activeInstruments.map((inst) => {
-                                const instrumentKey =
-                                    inst.exchangeSegment && inst.securityId != null
-                                        ? `${inst.exchangeSegment}:${inst.securityId}`
-                                        : null;
-                                const marketData = instrumentKey
-                                    ? gridMarketDataMap.get(instrumentKey)
-                                    : null;
-                                return (
-                                    <InstrumentCard
-                                        key={inst.id}
-                                        inst={inst}
-                                        marketData={marketData ?? undefined}
-                                        isLive={!!instrumentKey}
-                                        isEngineActive={isCurrentEngineActive}
-                                        onRemove={handleRemoveInstrument}
-                                    />
-                                );
-                            })
-                        )}
-                    </div>
+
+                            {/* Instrument Cards Grid */}
+                            <div className="auto-grid">
+                                {!isMounted ? null : activeInstruments.length === 0 ? (
+                                    <div className="auto-empty">
+                                        <p>Search and select an instrument to add it to Automation.</p>
+                                    </div>
+                                ) : (
+                                    activeInstruments.map((inst) => {
+                                        const instrumentKey =
+                                            inst.exchangeSegment && inst.securityId != null
+                                                ? `${inst.exchangeSegment}:${inst.securityId}`
+                                                : null;
+                                        const marketData = instrumentKey
+                                            ? gridMarketDataMap.get(instrumentKey)
+                                            : null;
+                                        return (
+                                            <InstrumentCard
+                                                key={inst.id}
+                                                inst={inst}
+                                                marketData={marketData ?? undefined}
+                                                isLive={!!instrumentKey}
+                                                isEngineActive={isCurrentEngineActive}
+                                                onRemove={handleRemoveInstrument}
+                                            />
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </>
+                    )}
                 </>
-            )}
-            </>
-        );
-    }
+            );
+        }
 
         if (tabName.includes('TWIN') || strategyName.includes('TWIN') || selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2') {
             const strategyId = selectedStrategyTab.strategy_id;
-            const symbolId = selectedStrategyTab.symbol_id;
+            const symbolId = selectedTwinSymbolId || selectedStrategyTab.symbol_id;
 
             // Sessions data might be an array or an object with a data property
             const sessionsList = Array.isArray(sessionsData) ? sessionsData : sessionsData?.data || [];
 
-            const activeSession = sessionsList.find((s: any) => 
+            const activeSession = sessionsList.find((s: any) =>
                 s.symbol_id === symbolId && s.strategy_id === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL')
             );
-            const isSessionStopped = sessionsList.some((s: any) => 
+            const isSessionStopped = sessionsList.some((s: any) =>
                 s.symbol_id === symbolId && s.strategy_id === strategyId && s.status === 'CLOSED'
             );
-            
+
             const isActive = !!activeSession;
             const isInitial = activeSession?.status === 'INITIAL';
 
@@ -832,18 +857,141 @@ export default function AutomatePage() {
 
             return (
                 <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
-                    
+
                     <div className="auto-header-row" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div className="auto-header-titles" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', position: 'relative' }}>
+                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>INSTRUMENT</span>
+
+                                <div
+                                    onClick={() => !isActive && setIsInstrumentDropdownOpen(!isInstrumentDropdownOpen)}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        background: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.05)' : 'transparent',
+                                        border: '1px solid',
+                                        borderColor: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
+                                        borderRadius: '6px',
+                                        padding: '4px 8px',
+                                        color: '#c9d1d9',
+                                        fontSize: '13px',
+                                        fontWeight: 600,
+                                        fontFamily: 'monospace',
+                                        cursor: isActive ? 'not-allowed' : 'pointer',
+                                        opacity: isActive ? 0.6 : 1,
+                                        transition: 'all 0.2s ease',
+                                        userSelect: 'none'
+                                    }}
+                                >
+                                    <span>
+                                        {strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol_name ||
+                                            strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol?.symbol ||
+                                            selectedStrategyTab.symbol_name}
+                                    </span>
+                                    <svg
+                                        width="12"
+                                        height="12"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        style={{
+                                            transform: isInstrumentDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                            transition: 'transform 0.2s ease',
+                                            color: '#8b949e'
+                                        }}
+                                    >
+                                        <polyline points="6 9 12 15 18 9"></polyline>
+                                    </svg>
+                                </div>
+
+                                {isInstrumentDropdownOpen && !isActive && (
+                                    <>
+                                        {/* Invisible overlay to close dropdown when clicking outside */}
+                                        <div
+                                            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }}
+                                            onClick={() => setIsInstrumentDropdownOpen(false)}
+                                        />
+                                        <div
+                                            style={{
+                                                position: 'absolute',
+                                                top: '100%',
+                                                right: 0,
+                                                marginTop: '4px',
+                                                background: '#161b22',
+                                                border: '1px solid #30363d',
+                                                borderRadius: '8px',
+                                                padding: '4px',
+                                                minWidth: '140px',
+                                                boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                                                zIndex: 50,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '2px'
+                                            }}
+                                        >
+                                            {strategySymbols.map((sym: any) => {
+                                                const val = sym.symbol_id || sym.id;
+                                                const isSelected = val === selectedTwinSymbolId;
+                                                const label = sym.symbol_name || sym.symbol?.symbol || sym.symbol || 'Unknown Symbol';
+
+                                                return (
+                                                    <div
+                                                        key={val}
+                                                        onClick={() => {
+                                                            setSelectedTwinSymbolId(val);
+                                                            setIsInstrumentDropdownOpen(false);
+                                                        }}
+                                                        onMouseEnter={(e) => e.currentTarget.style.background = '#21262d'}
+                                                        onMouseLeave={(e) => e.currentTarget.style.background = isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent'}
+                                                        style={{
+                                                            padding: '6px 10px',
+                                                            borderRadius: '4px',
+                                                            fontSize: '13px',
+                                                            fontFamily: 'monospace',
+                                                            fontWeight: isSelected ? 600 : 500,
+                                                            color: isSelected ? '#58a6ff' : '#c9d1d9',
+                                                            background: isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent',
+                                                            cursor: 'pointer',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'space-between',
+                                                            transition: 'background 0.1s'
+                                                        }}
+                                                    >
+                                                        {label}
+                                                        {isSelected && (
+                                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                <polyline points="20 6 9 17 4 12"></polyline>
+                                                            </svg>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                            {strategySymbols.length === 0 && (
+                                                <div style={{ padding: '6px 10px', fontSize: '13px', fontFamily: 'monospace', color: '#8b949e', textAlign: 'center' }}>
+                                                    {selectedStrategyTab.symbol_name}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+
+                            <div style={{ width: '1px', height: '24px', background: '#30363d' }}></div>
+
                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
                                 <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LOT SIZE</span>
                                 {isEditingLots && selectedStrategyTab.state === 'DRAFT' ? (
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <input 
+                                        <input
                                             type="number"
                                             min="1"
                                             value={editLotSize}
@@ -861,15 +1009,15 @@ export default function AutomatePage() {
                                             }}
                                             autoFocus
                                         />
-                                        <button 
-                                            onClick={handleSaveLots} 
+                                        <button
+                                            onClick={handleSaveLots}
                                             disabled={isSavingLots}
                                             style={{ background: 'transparent', border: 'none', color: '#10b981', cursor: isSavingLots ? 'not-allowed' : 'pointer', padding: '0' }}
                                             title="Save"
                                         >
                                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                         </button>
-                                        <button 
+                                        <button
                                             onClick={() => {
                                                 setIsEditingLots(false);
                                                 setEditLotSize(selectedStrategyTab.config?.lots_per_trade || 1);
@@ -886,7 +1034,7 @@ export default function AutomatePage() {
                                             {selectedStrategyTab.config?.lots_per_trade || 1}
                                         </span>
                                         {selectedStrategyTab.state === 'DRAFT' && !isActive ? (
-                                            <button 
+                                            <button
                                                 onClick={() => setIsEditingLots(true)}
                                                 style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '0', display: 'flex' }}
                                                 title="Edit Lot Size"
@@ -900,17 +1048,6 @@ export default function AutomatePage() {
                                         )}
                                     </div>
                                 )}
-                            </div>
-                            
-                            <div style={{ width: '1px', height: '24px', background: '#30363d' }}></div>
-
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LAST UPDATE</span>
-                                <span style={{ fontSize: '13px', fontFamily: 'monospace', color: '#c9d1d9', fontWeight: 500 }}>
-                                    {isMounted 
-                                        ? currentTime.toLocaleTimeString('en-US', { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(' AM', '.' + currentTime.getMilliseconds().toString().padStart(3, '0') + ' AM').replace(' PM', '.' + currentTime.getMilliseconds().toString().padStart(3, '0') + ' PM')
-                                        : '--:--:--'}
-                                </span>
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -937,7 +1074,7 @@ export default function AutomatePage() {
                                     </button>
                                 ) : (
                                     <button
-                                        onClick={() => handleStartTradeSession(strategyId)}
+                                        onClick={() => handleStartTradeSession(strategyId, symbolId)}
                                         disabled={isStartingSession}
                                         style={{
                                             background: 'rgba(16, 185, 129, 0.1)',
@@ -991,7 +1128,7 @@ export default function AutomatePage() {
                                     borderRadius: '2px',
                                     transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
                                     boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
-                                    width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any) ) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
+                                    width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
                                 }}></div>
                             </div>
 
@@ -1016,7 +1153,7 @@ export default function AutomatePage() {
                                                 )}
                                                 {isActiveNode && (
                                                     <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
-                                                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19"/>
+                                                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
                                                     </svg>
                                                 )}
                                                 {isPending && (
@@ -1035,7 +1172,8 @@ export default function AutomatePage() {
                         </div>
                     </div>
 
-                    <style dangerouslySetInnerHTML={{__html: `
+                    <style dangerouslySetInnerHTML={{
+                        __html: `
                         @keyframes spin { 100% { transform: rotate(360deg); } }
                         
                         .system-status-pill {
@@ -1148,14 +1286,14 @@ export default function AutomatePage() {
                 setSearchResults([]);
                 return;
             }
-            
+
             setIsSearching(true);
             try {
                 // Determine API base url based on environment
                 const apiBaseUrl = typeof window !== 'undefined' && window.location.port === '3001'
                     ? 'http://localhost:3000'
                     : '';
-                    
+
                 const response = await fetch(`${apiBaseUrl}/api/v1/market/symbols?q=${encodeURIComponent(searchQuery)}`);
                 if (response.ok) {
                     const resData = await response.json();
@@ -1252,7 +1390,7 @@ export default function AutomatePage() {
                             <div className="auto-strategy-list">
                                 {userStrategyInstances.length > 0 ? userStrategyInstances.map((instance: any, index: number) => {
                                     const isSelected = selectedStrategyTab?.id === instance.id;
-                                    
+
                                     // Determine icon background based on index to mock different strategies
                                     let iconClass = 'icon-blue';
                                     let IconSvg = (
@@ -1282,8 +1420,8 @@ export default function AutomatePage() {
                                     const isActive = instance.status === 'ACTIVE';
 
                                     return (
-                                        <button 
-                                            key={instance.id} 
+                                        <button
+                                            key={instance.id}
                                             className={`auto-strategy-item ${isSelected ? 'active' : ''}`}
                                             onClick={(e) => {
                                                 e.preventDefault();
