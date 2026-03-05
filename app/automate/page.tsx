@@ -1172,6 +1172,145 @@ export default function AutomatePage() {
                         </div>
                     </div>
 
+                    {/* --- NEW DASHBOARD COMPONENTS --- */}
+                    <div className="dashboard-wrapper">
+
+                        <div className="dashboard-top-row">
+                            {/* Panel 1: Current Status */}
+                            <div className="status-panel">
+                                <div className="panel-header-flex">
+                                    <div className="panel-title">CURRENT STATUS</div>
+                                    <div className="panel-price-box">
+                                        <div className="price-label">Current Price</div>
+                                        <div className="price-value">44,521.85</div>
+                                    </div>
+                                </div>
+
+                                <div className="scanning-pill">
+                                    <span className="dot yellow"></span> Scanning for Zone
+                                </div>
+
+                                <div className="zone-detected-card">
+                                    <div className="card-header">
+                                        <div className="card-title">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+                                            Zone Detected
+                                        </div>
+                                        <div className="card-time">10:15 AM</div>
+                                    </div>
+                                    <div className="card-grid">
+                                        <div className="grid-item">
+                                            <div className="grid-label">Zone High</div>
+                                            <div className="grid-value">44,560.00</div>
+                                        </div>
+                                        <div className="grid-item">
+                                            <div className="grid-label">Zone Low</div>
+                                            <div className="grid-value">44,490.00</div>
+                                        </div>
+                                        <div className="grid-item">
+                                            <div className="grid-label">Zone Width</div>
+                                            <div className="grid-value">70 pts</div>
+                                        </div>
+                                        <div className="grid-item">
+                                            <div className="grid-label">Trades in Zone</div>
+                                            <div className="grid-value">0/2</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="breakout-distance-section">
+                                    <div className="distance-label">Distance to Breakout</div>
+                                    <div className="distance-bar-wrapper">
+                                        <div className="distance-bar-bg"></div>
+                                        <div className="distance-marker" style={{ left: '25%' }}></div>
+                                    </div>
+                                    <div className="distance-labels">
+                                        <span className="buy-label">High (Buy)</span>
+                                        <span className="sell-label">Low (Sell)</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Panel 2: Execution Terminal */}
+                            <div className="terminal-panel">
+                                <div className="terminal-header">
+                                    <div className="terminal-title">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
+                                        EXECUTION TERMINAL
+                                    </div>
+                                    <div className="terminal-dots">
+                                        <span></span><span></span><span></span>
+                                    </div>
+                                </div>
+                                <div className="terminal-body">
+                                    <div className="term-line success">T2 Execution Environment v2.4.1</div>
+                                    <div className="term-line success">Establishing secure connection to broker API... OK</div>
+                                    <br />
+                                    <div className="term-line"><span>[09:15:00]</span> SYNC_START: Initializing strategy parameters</div>
+                                    <div className="term-line"><span>[09:15:05]</span> MKT_DATA: Subscribed to NIFTY50 Index feed</div>
+                                    <div className="term-line"><span>[09:45:12]</span> ZONE_COMPUTE: Volatility check... <span className="warning">Normal</span></div>
+                                    <div className="term-line"><span>[10:15:00]</span> ZONE_ESTABLISHED: Range 44490-44560</div>
+                                    <div className="term-line"><span>[10:15:02]</span> PREP_STRIKE: Computing ATM options...</div>
+                                    <div className="term-line"><span>[10:15:05]</span> STRIKE_READY: CE 44500, PE 44600 selected</div>
+                                    <div className="term-line"><span>[10:32:18]</span> TICK_UPDATE: Price approaching upper bound (44558.18)</div>
+                                    <div className="term-line warning"><span>[10:32:19]</span> ALERT: Potential upside breakout detected</div>
+                                    <div className="term-line"><span>[10:32:25]</span> TICK_UPDATE: Price receded (44542.30)</div>
+                                    <div className="term-line"><span>[10:45:00]</span> ACTIVE_CHECK: Engine nominal</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Panel 3: Session Event Feed */}
+                        <div className="event-feed-panel">
+                            <div className="feed-header">
+                                <div className="feed-title">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+                                    Session Event Feed
+                                </div>
+                                <div className="feed-tabs">
+                                    <div className="feed-tab active">All</div>
+                                    <div className="feed-tab">Alerts</div>
+                                    <div className="feed-tab">Executions</div>
+                                </div>
+                            </div>
+
+                            <div className="feed-list">
+                                <div className="feed-item">
+                                    <div className="feed-time">10:45:12</div>
+                                    <div className="feed-content">
+                                        <div className="feed-desc">Routine health check completed. All monitoring subsystems nominal. Maintaining zone watch.</div>
+                                    </div>
+                                </div>
+                                <div className="feed-item warning">
+                                    <div className="feed-time">10:32:19</div>
+                                    <div className="feed-content">
+                                        <div className="feed-title-highlight">Breakout Warning</div>
+                                        <div className="feed-desc">Price approached within 0.05% of upper zone bound. Execution readiness confirmed for CE side.</div>
+                                    </div>
+                                </div>
+                                <div className="feed-item">
+                                    <div className="feed-time">10:15:05</div>
+                                    <div className="feed-content">
+                                        <div className="feed-desc">Strikes prepared successfully. Selected NIFTY 44500 CE and 44600 PE based on current ATM and zone width.</div>
+                                    </div>
+                                </div>
+                                <div className="feed-item highlight-blue">
+                                    <div className="feed-time">10:15:00</div>
+                                    <div className="feed-content">
+                                        <div className="feed-title-highlight">Zone Established</div>
+                                        <div className="feed-desc">Initial range calculated based on opening volatility. High: 44,560.00, Low: 44,490.00. Monitoring initiated.</div>
+                                    </div>
+                                </div>
+                                <div className="feed-item">
+                                    <div className="feed-time">09:15:00</div>
+                                    <div className="feed-content">
+                                        <div className="feed-desc">Market open detected. Engine initialized. Waiting for sufficient tick data to compute initial zone parameters.</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <style dangerouslySetInnerHTML={{
                         __html: `
                         @keyframes spin { 100% { transform: rotate(360deg); } }
@@ -1207,6 +1346,72 @@ export default function AutomatePage() {
                         .node-completed-text { color: #fff; }
                         .node-active-text { color: #60a5fa; text-shadow: 0 0 10px rgba(59,130,246,0.3); }
                         .node-pending-text { color: #6e7681; }
+
+                        .dashboard-wrapper { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; box-sizing: border-box; }
+                        .dashboard-top-row { display: flex; gap: 16px; width: 100%; }
+                        .status-panel, .terminal-panel, .event-feed-panel { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 16px; box-sizing: border-box; }
+                        .status-panel { flex: 1.2; display: flex; flex-direction: column; gap: 16px; }
+                        .terminal-panel { flex: 1; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+                        
+                        .panel-header-flex { display: flex; justify-content: space-between; align-items: flex-start; }
+                        .panel-title { font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
+                        .price-label { font-size: 11px; color: #8b949e; text-align: right; margin-bottom: 4px; }
+                        .price-value { font-size: 24px; font-weight: 700; color: #fff; font-family: monospace; }
+                        
+                        .scanning-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 20px; border: 1px solid rgba(210, 168, 25, 0.3); color: #d2a819; font-size: 12px; font-weight: 600; background: rgba(210, 168, 25, 0.05); }
+                        .scanning-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #d2a819; box-shadow: 0 0 4px #d2a819; }
+                        
+                        .zone-detected-card { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 16px; margin-top: 8px; }
+                        .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+                        .card-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #58a6ff; }
+                        .card-time { font-size: 11px; color: #8b949e; }
+                        .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+                        .grid-label { font-size: 11px; color: #8b949e; margin-bottom: 4px; }
+                        .grid-value { font-size: 16px; font-weight: 600; color: #fff; }
+                        
+                        .breakout-distance-section { margin-top: auto; padding-top: 16px; }
+                        .distance-label { font-size: 11px; color: #8b949e; margin-bottom: 8px; }
+                        .distance-bar-wrapper { position: relative; height: 4px; width: 100%; margin-bottom: 8px; }
+                        .distance-bar-bg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(90deg, #10b981 0%, #30363d 50%, #f87171 100%); border-radius: 2px; opacity: 0.3; }
+                        .distance-marker { position: absolute; top: -3px; width: 4px; height: 10px; background: #58a6ff; border-radius: 2px; box-shadow: 0 0 6px #58a6ff; }
+                        .distance-labels { display: flex; justify-content: space-between; font-size: 11px; font-weight: 500; }
+                        .buy-label { color: #10b981; } .sell-label { color: #f87171; }
+                        
+                        .terminal-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
+                        .terminal-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
+                        .terminal-dots { display: flex; gap: 4px; }
+                        .terminal-dots span { width: 6px; height: 6px; border-radius: 50%; background: #30363d; }
+                        .terminal-dots span:nth-child(1) { background: #161b22; } .terminal-dots span:nth-child(2) { background: #21262d; } .terminal-dots span:nth-child(3) { background: #30363d; }
+                        
+                        .terminal-body { padding: 16px; background: #05080f; flex: 1; font-family: monospace; font-size: 12px; line-height: 1.6; overflow-y: auto; }
+                        .term-line { color: #8b949e; }
+                        .term-line span { color: #58a6ff; }
+                        .term-line.success { color: #10b981; }
+                        .term-line.warning, .term-line .warning { color: #d2a819; }
+                        
+                        .event-feed-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+                        .feed-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
+                        .feed-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
+                        .feed-tabs { display: flex; gap: 16px; }
+                        .feed-tab { font-size: 12px; color: #8b949e; cursor: pointer; font-weight: 500; } .feed-tab.active { color: #fff; }
+                        .feed-list { display: flex; flex-direction: column; background: #0d1117; }
+                        .feed-item { display: flex; padding: 12px 16px; gap: 24px; border-bottom: 1px solid #161b22; }
+                        .feed-item:last-child { border-bottom: none; }
+                        .feed-item.warning { background: rgba(210, 168, 25, 0.05); border-left: 2px solid #d2a819; }
+                        .feed-item.highlight-blue { background: rgba(88, 166, 255, 0.05); border-left: 2px solid #58a6ff; }
+                        .feed-time { font-family: monospace; font-size: 12px; color: #6e7681; min-width: 65px; margin-top: 2px; }
+                        .feed-content { flex: 1; }
+                        .feed-title-highlight { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+                        .feed-item.warning .feed-title-highlight { color: #d2a819; }
+                        .feed-item.highlight-blue .feed-title-highlight { color: #58a6ff; }
+                        .feed-desc { font-size: 13px; color: #c9d1d9; line-height: 1.5; }
+
+                        .auto-fab { background: #6366f1 !important; color: white !important; border: none !important; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4) !important; border-radius: 20px !important; font-weight: 600 !important; cursor: pointer; }
+                        .auto-fab:hover { background: #4f46e5 !important; }
+                        
+                        @media (max-width: 1024px) {
+                            .dashboard-top-row { flex-direction: column; }
+                        }
                     `}} />
                 </div>
             );
