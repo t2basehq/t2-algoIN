@@ -9,6 +9,7 @@ export const SessionState = {
     STRIKE_SELECTED: 'STRIKE_SELECTED',
     PREMIUM_FETCHED: 'PREMIUM_FETCHED',
     SL_CALCULATED: 'SL_CALCULATED',
+    EXECUTION_PRECOMPUTED: 'EXECUTION_PRECOMPUTED',
     WAITING_BREAKOUT: 'WAITING_BREAKOUT',
     BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
     FAILED: 'FAILED',
@@ -25,10 +26,18 @@ export const SessionEvents = {
     STRIKE_SELECTED: 'STRIKE_SELECTED',
     PREMIUM_FETCHED: 'PREMIUM_FETCHED',
     SL_CALCULATED: 'SL_CALCULATED',
+    EXECUTION_PRECOMPUTED: 'EXECUTION_PRECOMPUTED',
     BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
 } as const;
 
 export type SessionEventType = typeof SessionEvents[keyof typeof SessionEvents];
+
+// --- Engine Events (Execution Layer) ---
+export const EngineEvents = {
+    BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
+} as const;
+
+export type EngineEventType = typeof EngineEvents[keyof typeof EngineEvents];
 
 
 // --- Event Payloads ---
@@ -72,6 +81,12 @@ export interface SlCalculatedEvent {
     zoneGroupId: string;
 }
 
+export interface ExecutionPrecomputedEvent {
+    sessionId: string;
+    symbolId: string;
+    zoneGroupId: string;
+}
+
 export interface BreakoutDetectedEvent {
     sessionId: string;
     symbolId: string;
@@ -79,3 +94,12 @@ export interface BreakoutDetectedEvent {
     breakoutType: 'BULLISH' | 'BEARISH';
     breakoutCandle: any;
 }
+
+export interface EngineBreakoutDetectedPayload {
+    strategy_instance_id: string;
+    zone_group_id: string;
+    breakout_side: 'HIGH' | 'LOW';
+    spot_price?: number;
+    timestamp?: string;
+}
+

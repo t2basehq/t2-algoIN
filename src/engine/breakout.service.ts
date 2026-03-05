@@ -1,5 +1,6 @@
 import { Injectable, Logger, BadRequestException, InternalServerErrorException } from '@nestjs/common';
-import { CreateBreakoutDto, BreakoutSide } from './dto/create-breakout.dto.js';
+import { CreateBreakoutDto } from './dto/create-breakout.dto.js';
+import { EngineBreakoutDetectedPayload } from '../sessions/session.events.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { RedisService } from '../redis/redis.service.js';
 
@@ -12,7 +13,7 @@ export class BreakoutService {
     private readonly redis: RedisService
   ) {}
 
-  async handleBreakout(dto: CreateBreakoutDto) {
+  async handleBreakout(dto: EngineBreakoutDetectedPayload) {
     const startTime = performance.now();
     this.logger.log(`[BREAKOUT EVENT] Received: ${JSON.stringify(dto)}`);
 
@@ -128,7 +129,7 @@ export class BreakoutService {
         throw new BadRequestException('Execution plan missing');
       }
 
-      const executionPlan = dto.breakout_side === BreakoutSide.HIGH 
+      const executionPlan = dto.breakout_side === 'HIGH' 
         ? executionPlanRaw.high_breakout 
         : executionPlanRaw.low_breakout;
 
@@ -173,6 +174,21 @@ export class BreakoutService {
 
       const tradeId = insertTradeData.id;
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
+
+      // Insert Audit Log for Trade Creation
+      await client.from('audit_logs').insert({
+          trading_session_id: strategy.trading_session_id,
+          zone_group_id: dto.zone_group_id,
+          option_contract_id: executionPlan.option_contract_id,
+          level: 'SUCCESS',
+          event_type: 'TRADE_CREATED',
+          message: `Engine successfully executed ${dto.breakout_side} breakout trade.`,
+          context: {
+              tradeId,
+              quantity: executionPlan.quantity,
+              sl_price: executionPlan.sl_price
+          }
+      });
 
       // Step 7: Generate Correlation ID
       const correlationId = `trade_${tradeId}`;

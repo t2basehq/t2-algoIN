@@ -5,6 +5,7 @@ import { ZoneCalculationService } from '../services/zone-calculation.service.js'
 import { StrikeSelectionService } from '../strike-selection/strike-selection.service.js';
 import { PremiumFetchService } from '../premium/premium-fetch.service.js';
 import { SlCalculationService } from '../sl/sl-calculation.service.js';
+import { ExecutionPrecomputeService } from '../execution/execution-precompute.service.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type {
     SessionStartedEvent,
@@ -12,7 +13,8 @@ import type {
     ZoneFoundEvent,
     StrikeSelectedEvent,
     PremiumFetchedEvent,
-    SlCalculatedEvent
+    SlCalculatedEvent,
+    ExecutionPrecomputedEvent
 } from './session.events.js';
 import {
     SessionEvents,
@@ -32,6 +34,7 @@ export class SessionEngineListener {
         private readonly strikeSelectionService: StrikeSelectionService,
         private readonly premiumFetchService: PremiumFetchService,
         private readonly slCalculationService: SlCalculationService,
+        private readonly executionPrecomputeService: ExecutionPrecomputeService,
         private readonly eventEmitter: EventEmitter2
     ) { }
 
@@ -356,15 +359,51 @@ export class SessionEngineListener {
     }
 
     // ==========================================
-    // STEP 5: SL_CALCULATED -> WAITING_BREAKOUT
+    // STEP 5: SL_CALCULATED -> EXECUTION_PRECOMPUTED
     // ==========================================
     @OnEvent(SessionEvents.SL_CALCULATED)
     async handleSlCalculated(payload: SlCalculatedEvent) {
-        const { sessionId, zoneGroupId } = payload;
+        const { sessionId, symbolId, zoneGroupId } = payload;
         this.logger.log(`[Engine] Processing SL_CALCULATED for Session ${sessionId}`);
 
         // State Guard
         if (!(await this.verifyState(sessionId, SessionState.SL_CALCULATED))) return;
+
+        try {
+            await this.executionPrecomputeService.prepareExecutionPlan(zoneGroupId);
+
+            await this.updateStateAndLog(
+                sessionId,
+                SessionState.EXECUTION_PRECOMPUTED,
+                SessionEvents.EXECUTION_PRECOMPUTED,
+                'SUCCESS',
+                `Execution plan successfully cached in Redis for zone group.`,
+                { timestamp: new Date() },
+                { zoneGroupId }
+            );
+
+            this.eventEmitter.emit(SessionEvents.EXECUTION_PRECOMPUTED, {
+                sessionId,
+                symbolId,
+                zoneGroupId
+            } as ExecutionPrecomputedEvent);
+
+        } catch (error: any) {
+            this.logger.error(`[Engine] Error precomputing execution plan for session ${sessionId}:`, error);
+            await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+        }
+    }
+
+    // ==========================================
+    // STEP 6: EXECUTION_PRECOMPUTED -> WAITING_BREAKOUT
+    // ==========================================
+    @OnEvent(SessionEvents.EXECUTION_PRECOMPUTED)
+    async handleExecutionPrecomputed(payload: ExecutionPrecomputedEvent) {
+        const { sessionId, zoneGroupId } = payload;
+        this.logger.log(`[Engine] Processing EXECUTION_PRECOMPUTED for Session ${sessionId}`);
+
+        // State Guard
+        if (!(await this.verifyState(sessionId, SessionState.EXECUTION_PRECOMPUTED))) return;
 
         try {
             await this.updateStateAndLog(
@@ -378,6 +417,21 @@ export class SessionEngineListener {
             );
 
             this.logger.log(`✅ Session ${sessionId} Lifecycle Complete. Entering WAITING_BREAKOUT.`);
+
+            // Step 0: Ensure strategy instance goes to RUNNING mode natively here
+            const { data: sessionData } = await this.supabaseService.getServiceRoleClient()!
+                .from('trading_sessions')
+                .select('strategy_instance_id')
+                .eq('id', sessionId)
+                .single();
+            
+            if (sessionData?.strategy_instance_id) {
+                await this.supabaseService.getServiceRoleClient()!
+                    .from('strategy_instances')
+                    .update({ state: 'RUNNING' })
+                    .eq('id', sessionData.strategy_instance_id);
+                this.logger.log(`[Engine] Strategy Instance ${sessionData.strategy_instance_id} state updated to RUNNING`);
+            }
 
             // Do NOT emit further events. Orchestration pauses here.
 
