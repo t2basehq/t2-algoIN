@@ -3,8 +3,8 @@ import { ActiveTrade, ExitReason } from './types/trade-monitor.types.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { MockExecutionService } from './execution/mock-execution.service.js';
 import { BrokerExecutionService } from './execution/broker-execution.service.js';
-import { TradeMonitorService } from './trade-monitor.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 @Injectable()
 export class TradeExitService {
@@ -14,15 +14,14 @@ export class TradeExitService {
         private readonly supabaseService: SupabaseService,
         private readonly mockExecution: MockExecutionService,
         private readonly brokerExecution: BrokerExecutionService,
-        @Inject(forwardRef(() => TradeMonitorService))
-        private readonly tradeMonitor: TradeMonitorService
+        private readonly eventEmitter: EventEmitter2
     ) {}
 
     async executeExit(trade: ActiveTrade, reason: ExitReason, exitPrice: number) {
         this.logger.log(`[Trade Exit] Initiating exit for Trade ${trade.tradeId} due to ${reason} @ ${exitPrice}`);
         
         // 1. Immediately remove from memory monitoring to prevent duplicate triggers
-        this.tradeMonitor.unregisterTrade(trade.tradeId);
+        this.eventEmitter.emit('UNREGISTER_TRADE', trade.tradeId);
 
         // 2. Decide the Execution Provider
         const strategyMode = process.env.PRICE_MODE || 'MOCK'; // Assume MOCK by default for now unless specified

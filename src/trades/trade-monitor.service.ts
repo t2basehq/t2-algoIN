@@ -2,6 +2,7 @@ import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { ActiveTrade, ExitReason } from './types/trade-monitor.types.js';
 import { TradeExitService } from './trade-exit.service.js';
 import { TickStreamService } from '../services/tick-stream.service.js';
+import { OnEvent } from '@nestjs/event-emitter';
 
 @Injectable()
 export class TradeMonitorService {
@@ -39,7 +40,9 @@ export class TradeMonitorService {
     /**
      * Super fast tick evaluation function
      */
-    handleTick(securityId: string, currentPrice: number) {
+    @OnEvent('MARKET_TICK')
+    handleTick(payload: { securityId: string; price: number }) {
+        const { securityId, price: currentPrice } = payload;
         // 1. Evaluate Spot Ticks (Targets)
         if (this.spotMap.has(securityId)) {
             const trades = this.spotMap.get(securityId)!;
@@ -90,7 +93,7 @@ export class TradeMonitorService {
             }
         }
     }
-    
+    @OnEvent('UNREGISTER_TRADE')
     unregisterTrade(tradeId: string) {
         // Remove from both maps
         for (const [secId, trades] of this.spotMap.entries()) {
