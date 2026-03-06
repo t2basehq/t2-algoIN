@@ -18,6 +18,9 @@ export interface ExecutionPlan {
     order_type: 'MARKET' | 'LIMIt';
     dhan_client_id: string;
     computed_at: string;
+    spot_zone_high?: number;
+    spot_zone_low?: number;
+    risk_reward_ratio?: number;
 }
 
 @Injectable()
@@ -32,17 +35,20 @@ export class ExecutionPrecomputeService {
     async prepareExecutionPlan(zoneGroupId: string): Promise<{ success: boolean; redis_key: string }> {
         TradingLogger.logStepStart('EXECUTION_PRECOMPUTE_STARTED', { zone_group_id: zoneGroupId });
         // 1. Fetch Zone Group (need symbol_id and to verify existence)
-        const { data: zoneGroup, error: zoneError } = await this.supabase.getServiceRoleClient()!
+        const { data: zones, error: zoneError } = await this.supabase.getServiceRoleClient()!
             .from('zones')
             .select('*')
-            .eq('zone_group_id', zoneGroupId)
-            .limit(1)
-            .single();
+            .eq('zone_group_id', zoneGroupId);
 
-        if (zoneError || !zoneGroup) {
+        if (zoneError || !zones || zones.length === 0) {
             TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error(`Zone group not found`), { zone_group_id: zoneGroupId });
             throw new NotFoundException(`Zone group ${zoneGroupId} not found`);
         }
+        
+        const highZone = zones.find(z => z.zone_type === 'HIGH');
+        const lowZone = zones.find(z => z.zone_type === 'LOW');
+        const zoneGroup = zones[0];
+
         TradingLogger.logInfo('FETCHED_ZONE_GROUP', { zone_group_id: zoneGroupId, symbol_id: zoneGroup.symbol_id });
 
         // 2. Fetch Strategy Instance tracking this symbol
@@ -76,6 +82,15 @@ export class ExecutionPrecomputeService {
         }
         const dhanClientId = profile.dhan_client_id;
         TradingLogger.logInfo('FETCHED_DHAN_CLIENT', { dhan_client_id: dhanClientId });
+
+        // 2.5 Fetch Risk Reward Ratio from Strategy
+        const { data: strategyConfig, error: strategyConfigError } = await clientToUse
+            .from('strategies')
+            .select('risk_reward_ratio')
+            .eq('id', strategy.strategy_id)
+            .single();
+            
+        const riskRewardRatio = strategyConfig?.risk_reward_ratio || 2; // Default to 2 if not found
 
         // 3. Fetch Strike Selections (contains the required CE/PE strike IDs and their calculated SLs)
         const { data: strikeSelections, error: strikeError } = await this.supabase.getServiceRoleClient()!
@@ -138,7 +153,10 @@ export class ExecutionPrecomputeService {
             transaction_type: strategy.transaction_type , 
             order_type: strategy.order_type,
             dhan_client_id: dhanClientId,
-            computed_at: new Date().toISOString()
+            computed_at: new Date().toISOString(),
+            spot_zone_high: highZone?.high ?? highZone?.low ?? 0,
+            spot_zone_low: lowZone?.low ?? lowZone?.high ?? 0,
+            risk_reward_ratio: riskRewardRatio
         };
 
         // LOW Breakout -> PE Trade (buying the Put Option)
@@ -159,7 +177,10 @@ export class ExecutionPrecomputeService {
             transaction_type: strategy.transaction_type, 
             order_type: strategy.order_type,
             dhan_client_id: dhanClientId,
-            computed_at: new Date().toISOString()
+            computed_at: new Date().toISOString(),
+            spot_zone_high: highZone?.high ?? highZone?.low ?? 0,
+            spot_zone_low: lowZone?.low ?? lowZone?.high ?? 0,
+            risk_reward_ratio: riskRewardRatio
         };
 
         // 5. Store Execution Plans in Redis

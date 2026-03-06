@@ -222,8 +222,31 @@ export class BreakoutService {
           { optionContractId: executionPlan.option_contract_id }
       );
 
-      // Step 7: Create Trade Record
-      this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity}`);
+      // Step 7: Calculate Risk and Target
+      const spotEntry = dto.spot_price || 0;
+      const spotZoneHigh = executionPlan.spot_zone_high || 0;
+      const spotZoneLow = executionPlan.spot_zone_low || 0;
+      const rrRatio = executionPlan.risk_reward_ratio || 2;
+      
+      let riskPoints = 0;
+      let spotTarget = 0;
+
+      if (spotEntry > 0) {
+          if (dto.breakout_side === 'HIGH') {
+              riskPoints = spotEntry - spotZoneLow;
+              spotTarget = spotEntry + (riskPoints * rrRatio);
+          } else if (dto.breakout_side === 'LOW') {
+              riskPoints = spotZoneHigh - spotEntry;
+              spotTarget = spotEntry - (riskPoints * rrRatio);
+          }
+      }
+
+      // Format safely to 2 decimals
+      riskPoints = Number(riskPoints.toFixed(2));
+      spotTarget = Number(spotTarget.toFixed(2));
+
+      // Step 8: Create Trade Record
+      this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity} risk_points=${riskPoints} target=${spotTarget}`);
 
       const { data: insertTradeData, error: insertTradeError } = await client
         .from('trades')
@@ -238,6 +261,10 @@ export class BreakoutService {
           sl_price: executionPlan.sl_price,
           capital_used: executionPlan.capital_used,
           entry_price: resolvedEntryPrice, // Set resolved price immediately
+          spot_entry: spotEntry,
+          spot_target: spotTarget,
+          risk_points: riskPoints,
+          risk_reward_ratio: rrRatio,
           status: 'PENDING'
         }])
         .select('id')
