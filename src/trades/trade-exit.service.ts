@@ -1,0 +1,97 @@
+import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
+import { ActiveTrade, ExitReason } from './types/trade-monitor.types.js';
+import { SupabaseService } from '../services/supabase.service.js';
+import { MockExecutionService } from './execution/mock-execution.service.js';
+import { BrokerExecutionService } from './execution/broker-execution.service.js';
+import { TradeMonitorService } from './trade-monitor.service.js';
+import { TradingLogger } from '../common/logger/trading.logger.js';
+
+@Injectable()
+export class TradeExitService {
+    private readonly logger = new Logger(TradeExitService.name);
+
+    constructor(
+        private readonly supabaseService: SupabaseService,
+        private readonly mockExecution: MockExecutionService,
+        private readonly brokerExecution: BrokerExecutionService,
+        @Inject(forwardRef(() => TradeMonitorService))
+        private readonly tradeMonitor: TradeMonitorService
+    ) {}
+
+    async executeExit(trade: ActiveTrade, reason: ExitReason, exitPrice: number) {
+        this.logger.log(`[Trade Exit] Initiating exit for Trade ${trade.tradeId} due to ${reason} @ ${exitPrice}`);
+        
+        // 1. Immediately remove from memory monitoring to prevent duplicate triggers
+        this.tradeMonitor.unregisterTrade(trade.tradeId);
+
+        // 2. Decide the Execution Provider
+        const strategyMode = process.env.PRICE_MODE || 'MOCK'; // Assume MOCK by default for now unless specified
+        let providerSuccess = false;
+
+        try {
+            if (strategyMode === 'MOCK') {
+                providerSuccess = await this.mockExecution.executeExit(trade, reason, exitPrice);
+            } else {
+                providerSuccess = await this.brokerExecution.executeExit(trade, reason, exitPrice);
+            }
+        } catch (e) {
+            this.logger.error(`[Trade Exit] Provider threw error for trade ${trade.tradeId}`, e);
+            providerSuccess = false;
+        }
+
+        if (!providerSuccess) {
+            this.logger.error(`[Trade Exit] Failed to execute via provider. DB updates will not be marked FULLY CLOSED.`);
+            // Implement retry logic or dead letter queue here later
+            return;
+        }
+
+        // 3. Database Update & PnL calculation
+        const isBuy = trade.transactionType === 'BUY';
+        // PNL formula: (Exit - Entry) * Qty for BUY, (Entry - Exit) * Qty for SELL
+        let pnlMultiplier = isBuy ? 1 : -1;
+        const pnl = (exitPrice - trade.entryPremium) * trade.quantity * pnlMultiplier;
+
+        const pnlFormatted = Number(pnl.toFixed(2));
+        const exitPriceFormatted = Number(exitPrice.toFixed(2));
+
+        const client = this.supabaseService.getAdminClient();
+        if (!client) {
+            this.logger.error('Database client not available to save exit');
+            return;
+        }
+
+        const { error } = await client
+            .from('trades')
+            .update({
+                exit_price: exitPriceFormatted,
+                exit_time: new Date().toISOString(),
+                exit_reason: reason,
+                status: 'CLOSED',
+                pnl: pnlFormatted
+            })
+            .eq('id', trade.tradeId);
+
+        if (error) {
+            this.logger.error(`[Trade Exit] Failed to update DB for trade ${trade.tradeId}:`, error);
+        } else {
+            this.logger.log(`[Trade Exit] DB Updated. Trade ${trade.tradeId} CLOSED. PnL: ${pnlFormatted}`);
+            TradingLogger.logStepSuccess('TRADE_CLOSED', { tradeId: trade.tradeId, reason, pnl: pnlFormatted });
+
+            // 4. Audit Log
+            await client.from('audit_logs').insert({
+                trading_session_id: trade.tradingSessionId,
+                level: 'SUCCESS',
+                event_type: 'TRADE_CLOSED',
+                message: `Trade automatically closed due to ${reason}. Exit Price: ${exitPriceFormatted}. PnL: ${pnlFormatted}`,
+                context: {
+                    tradeId: trade.tradeId,
+                    reason,
+                    entryPremium: trade.entryPremium,
+                    exitPrice: exitPriceFormatted,
+                    quantity: trade.quantity,
+                    pnl: pnlFormatted
+                }
+            });
+        }
+    }
+}

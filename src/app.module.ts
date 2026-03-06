@@ -35,6 +35,7 @@ import { CustomThrottlerGuard } from './common/guards/throttler.guard.js';
 import { RedisModule } from './redis/redis.module.js';
 import { ExecutionModule } from './execution/execution.module.js';
 import { EngineModule } from './engine/engine.module.js';
+import { TradesModule } from './trades/trades.module.js';
 
 @Module({
   imports: [
@@ -71,6 +72,7 @@ import { EngineModule } from './engine/engine.module.js';
     RedisModule, // Global Redis Integration
     ExecutionModule, // Engine Precomputation API
     EngineModule, // Breakout Execution API
+    TradesModule, // Trade Monitoring Engine
     ...(process.env.PRICE_MODE === 'MOCK' ? [MockPriceModule] : [])
   ],
   controllers: [AppController],

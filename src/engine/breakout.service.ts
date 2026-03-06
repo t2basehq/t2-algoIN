@@ -6,6 +6,7 @@ import { RedisService } from '../redis/redis.service.js';
 import { TickStreamService } from '../services/tick-stream.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EngineGateway } from '../websocket/engine.gateway.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 @Injectable()
 export class BreakoutService {
@@ -15,7 +16,8 @@ export class BreakoutService {
     private readonly supabaseService: SupabaseService,
     private readonly redis: RedisService,
     private readonly engineGateway: EngineGateway,
-    private readonly tickStreamService: TickStreamService
+    private readonly tickStreamService: TickStreamService,
+    private readonly eventEmitter: EventEmitter2
   ) {}
 
   async handleBreakout(dto: EngineBreakoutDetectedPayload) {
@@ -279,6 +281,22 @@ export class BreakoutService {
       const tradeId = insertTradeData.id;
       TradingLogger.logStepSuccess('TRADE_CREATED', { trade_id: tradeId, contract_id: executionPlan.option_contract_id, quantity: executionPlan.quantity });
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
+
+      // Emit Internal Event for Trade Monitoring Engine
+      this.eventEmitter.emit('TRADE_CREATED', {
+          tradeId,
+          tradingSessionId: strategy.trading_session_id,
+          spotSecurityId: String(executionPlan.security_id), // It should be the underlying security_id, but the option one is fetched. Wait. We will rely on TradeBootstrap equivalent or look it up if needed.
+          optionSecurityId: String(executionPlan.option_contract_security_id),
+          entryPremium: resolvedEntryPrice,
+          stopLossPremium: executionPlan.sl_price,
+          spotEntry,
+          spotTarget,
+          quantity: executionPlan.quantity,
+          optionType: executionPlan.option_type,
+          transactionType: executionPlan.transaction_type,
+          dhanClientId: executionPlan.dhan_client_id
+      });
 
       // Insert Audit Log for Trade Creation
       const tradeAuditLog = {

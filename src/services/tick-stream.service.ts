@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/commo
 import { DhanHQWebSocketService } from './dhanhq-websocket.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { InstrumentDto, TickerPacketDto } from '../common/dto/dhanhq.dto.js';
+import { TradeMonitorService } from '../trades/trade-monitor.service.js';
 
 @Injectable()
 export class TickStreamService implements OnModuleInit, OnModuleDestroy {
@@ -15,7 +16,8 @@ export class TickStreamService implements OnModuleInit, OnModuleDestroy {
 
     constructor(
         private readonly dhanWs: DhanHQWebSocketService,
-        private readonly redisService: RedisService
+        private readonly redisService: RedisService,
+        private readonly tradeMonitor: TradeMonitorService
     ) {}
 
     onModuleInit() {
@@ -69,7 +71,10 @@ export class TickStreamService implements OnModuleInit, OnModuleDestroy {
         // 1. Update In-Memory Cache (Primary Source for Execution)
         this.priceCache.set(securityIdStr, price);
 
-        // 2. Optionally Mirror to Redis (Fallback)
+        // 2. Feed Trade Monitor
+        this.tradeMonitor.handleTick(securityIdStr, price);
+
+        // 3. Optionally Mirror to Redis (Fallback)
         // Fire and forget without blocking memory stream processing
         this.redisService.getClient().set(
             `price:${securityIdStr}`,
