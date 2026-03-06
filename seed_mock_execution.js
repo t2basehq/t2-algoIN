@@ -41,7 +41,7 @@ async function seed() {
     const { data: highContract } = await supabase.from('option_contracts').insert({
         symbol_id: 'e8c6e7ff-31f5-437d-baec-24956f29085d',
         security_id: '12345',
-        exchange_segment: 'NFO_OPT',
+        exchange_segment: 'NSE_FNO',
         option_type: 'CE',
         strike_price: 24000,
         expiry_date: '2026-03-05',
@@ -53,7 +53,7 @@ async function seed() {
     const { data: lowContract } = await supabase.from('option_contracts').insert({
         symbol_id: 'e8c6e7ff-31f5-437d-baec-24956f29085d',
         security_id: '12346',
-        exchange_segment: 'NFO_OPT',
+        exchange_segment: 'NSE_FNO',
         option_type: 'PE',
         strike_price: 23900,
         expiry_date: '2026-03-05',

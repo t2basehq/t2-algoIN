@@ -63,23 +63,20 @@ export class MarketDataListener {
             };
 
             // Assuming spot comes from symbol level data which we might need to fetch separately if not in plan
-            // Alternatively, high_breakout.option_contract_security_id
             const highPlan = executionPlanRaw.high_breakout;
             const lowPlan = executionPlanRaw.low_breakout;
 
-            if (highPlan?.option_contract_security_id) {
-                // Default options usually 'NSE_FNO' or similar, we should lookup full data but wait: we just need SecurityId primarily and we can infer ExchangeSegment from the instrument or hardcode if standard. The system usually pulls this from the DB.
-                // For safety we'll query the DB for the option contracts.
-                const { data: optContracts } = await client
-                    .from('option_contracts')
-                    .select('id, exchange_segment, security_id')
-                    .in('id', [highPlan.option_contract_id, lowPlan?.option_contract_id].filter(Boolean));
-                
-                if (optContracts) {
-                    optContracts.forEach(contract => {
-                        addInstrument(contract.exchange_segment, contract.security_id);
-                    });
-                }
+            // Log details to ensure what plan contains
+            this.logger.debug(`[MarketDataListener] High Plan Security ID: ${highPlan?.security_id}`);
+            this.logger.debug(`[MarketDataListener] Low Plan Security ID: ${lowPlan?.security_id}`);
+
+            if (highPlan?.security_id) {
+                this.logger.log(`[MarketDataListener] Subscribed HIGH option security_id=${highPlan.security_id}`);
+                addInstrument(highPlan.exchange_segment || 'NSE_FNO', String(highPlan.security_id));
+            }
+            if (lowPlan?.security_id) {
+                this.logger.log(`[MarketDataListener] Subscribed LOW option security_id=${lowPlan.security_id}`);
+                addInstrument(lowPlan.exchange_segment || 'NSE_FNO', String(lowPlan.security_id));
             }
 
             // Spot Symbol Setup:

@@ -145,7 +145,10 @@ export class BreakoutService {
 
       this.logger.log(`[EXECUTION PLAN FETCHED] ${JSON.stringify(executionPlan)}`);
 
-      this.logger.log(`[PREMIUM RESOLUTION] Starting premium price lookup | strategy_instance_id=${dto.strategy_instance_id} | zone_group_id=${dto.zone_group_id} | security_id=${executionPlan.security_id} | breakout_side=${dto.breakout_side}`);
+      // Using option contract security id specifically for premium
+      const optionSecurityIdStr = String(executionPlan.security_id);
+
+      this.logger.log(`[PREMIUM RESOLUTION] Starting premium price lookup | strategy_instance_id=${dto.strategy_instance_id} | zone_group_id=${dto.zone_group_id} | option_security_id=${optionSecurityIdStr} | breakout_side=${dto.breakout_side}`);
       await TradingLogger.logLifecycle(
           client,
           strategy.trading_session_id,
@@ -170,35 +173,33 @@ export class BreakoutService {
       let priceSource = 'NONE';
 
       if (!executionPlan.security_id) {
-          throw new BadRequestException('Execution plan missing security_id');
+          throw new BadRequestException('Execution plan missing security_id for option');
       }
-
-      const securityIdStr = String(executionPlan.security_id);
       
       // Attempt 1: Memory Cache
-      premium = this.tickStreamService.getPriceFromMemory(securityIdStr);
+      premium = this.tickStreamService.getPriceFromMemory(optionSecurityIdStr);
       
       if (premium !== undefined && premium !== null && premium > 0) {
          priceSource = 'MEMORY_CACHE';
-         this.logger.log(`[PREMIUM CACHE HIT] security_id=${securityIdStr} price=${premium}`);
+         this.logger.log(`[PREMIUM CACHE HIT] option_security_id=${optionSecurityIdStr} price=${premium}`);
       } else {
          // Attempt 2: Redis Fallback
-         this.logger.log(`[PREMIUM CACHE MISS] Attempting Redis fallback for security_id=${securityIdStr}`);
+         this.logger.log(`[PREMIUM CACHE MISS] Attempting Redis fallback for option_security_id=${optionSecurityIdStr}`);
          
-         const priceKey = `price:${securityIdStr}`;
+         const priceKey = `price:${optionSecurityIdStr}`;
          const priceStr = await this.redis.get(priceKey);
          if (priceStr && priceStr.ltp) {
            premium = priceStr.ltp;
            priceSource = 'REDIS_CACHE';
-           this.logger.log(`[PREMIUM REDIS HIT] security_id=${securityIdStr} price=${premium}`);
+           this.logger.log(`[PREMIUM REDIS HIT] option_security_id=${optionSecurityIdStr} price=${premium}`);
          } else {
-           this.logger.log(`[PREMIUM REDIS MISS] security_id=${securityIdStr}`);
+           this.logger.log(`[PREMIUM REDIS MISS] option_security_id=${optionSecurityIdStr}`);
          }
       }
 
       // Fail-Fast: Strict Condition
       if (premium === undefined || premium === null || premium <= 0) {
-          this.logger.error(`[PREMIUM RESOLUTION FAILED] security_id=${securityIdStr} zone_group_id=${dto.zone_group_id} strategy_instance_id=${dto.strategy_instance_id}`);
+          this.logger.error(`[PREMIUM RESOLUTION FAILED] option_security_id=${optionSecurityIdStr} zone_group_id=${dto.zone_group_id} strategy_instance_id=${dto.strategy_instance_id}`);
           
           await TradingLogger.logLifecycle(
               client,
@@ -213,7 +214,7 @@ export class BreakoutService {
       }
 
       const resolvedEntryPrice = premium;
-      this.logger.log(`[PREMIUM CAPTURED] entry_price=${resolvedEntryPrice} security_id=${securityIdStr}`);
+      this.logger.log(`[PREMIUM CAPTURED] entry_price=${resolvedEntryPrice} option_security_id=${optionSecurityIdStr}`);
 
       await TradingLogger.logLifecycle(
           client,

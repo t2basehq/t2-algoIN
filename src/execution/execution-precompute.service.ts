@@ -146,7 +146,7 @@ export class ExecutionPrecomputeService {
             breakout_side: 'HIGH',
             option_type: 'CE',
             security_id: highContract?.security_id || '',
-            exchange_segment: highContract?.exchange_segment || 'NFO_OPT',
+            exchange_segment: highContract?.exchange_segment || 'NSE_FNO',
             quantity: highQuantity,
             sl_price: getSlPrice(highSelection.option_contract_id),
             capital_used: 0, // Fill accurately if premium is known at precompute time, else 0
@@ -170,7 +170,7 @@ export class ExecutionPrecomputeService {
             breakout_side: 'LOW',
             option_type: 'PE',
             security_id: lowContract?.security_id || '',
-            exchange_segment: lowContract?.exchange_segment || 'NFO_OPT',
+            exchange_segment: lowContract?.exchange_segment || 'NSE_FNO',
             quantity: lowQuantity,
             sl_price: getSlPrice(lowSelection.option_contract_id),
             capital_used: 0,
