@@ -103,17 +103,10 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(`[Engine] Tick monitoring activated for session ${sessionId}`);
             this.logger.log(`[Engine] Watching breakout zones: HIGH=${thresholdHigh.toFixed(2)}, LOW=${thresholdLow.toFixed(2)}`);
 
-            // 4. Connect WebSocket if not connected and forcibly subscribe to this symbol so ticks flow
-            try {
-                if (userSession?.data?.user_id) {
-                    await this.dhanWs.connect(userSession.data.user_id);
-                    this.dhanWs.subscribe([{ ExchangeSegment: session.exchange_segment, SecurityId: Number(session.security_id) }]);
-                    this.logger.log(`[Breakout Engine] Requested DhanHQ WebSocket subscription for ${session.exchange_segment}:${session.security_id}`);
-                }
-            } catch (wsError) {
-                this.logger.warn(`[Breakout Engine] Could not establish dedicated WebSocket subscription:`, wsError);
-            }
-
+            // 4. No need to connect WebSocket here because MarketDataListener 
+            // exclusively handles instrument subscriptions into the central singleton TickStreamService.
+            // When ticks arrive in the stream, they evaluate against this activeSessions map.
+            
             // 5. Immediately check actual current price to ensure we didn't miss a breakout that just happened
             await this.checkCurrentPriceForImmediateBreakout(session.security_id, sessionId);
 

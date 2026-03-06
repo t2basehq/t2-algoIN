@@ -95,6 +95,7 @@ export class MarketDataListener {
 
             // 4. Send subscription request to TickStreamService
             if (instrumentsToSubscribe.length > 0) {
+                this.logger.log(`[MarketDataListener] Initiating WebSocket connection and subscribing ${instrumentsToSubscribe.length} instruments...`);
                 await this.tickStreamService.subscribe(instrumentsToSubscribe, userId);
 
                 await TradingLogger.logLifecycle(
@@ -102,14 +103,15 @@ export class MarketDataListener {
                     session_id,
                     'MARKET_DATA_SUBSCRIBED',
                     'SUCCESS',
-                    `Subscribed to ${instrumentsToSubscribe.length} instruments for real-time tracking.`,
+                    `Successfully connected global WebSocket and subscribed to ${instrumentsToSubscribe.length} instruments.`,
                     { zoneGroupId: zone_group_id }
                 );
             } else {
-                this.logger.warn(`No valid instruments found to subscribe for session ${session_id}.`);
+                this.logger.warn(`No valid instruments found to subscribe for session ${session_id}. Proceeding to engine anyway (memory tick evaluation).`);
             }
 
             // 5. Update session state to WAITING_BREAKOUT
+            // This event triggers BreakoutEngineService which activates breakout zone monitoring
             await client
                 .from('trading_sessions')
                 .update({ state: SessionState.WAITING_BREAKOUT })

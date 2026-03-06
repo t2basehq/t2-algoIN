@@ -41,13 +41,10 @@ export class TickStreamService implements OnModuleInit, OnModuleDestroy {
         }
 
         try {
-            // Ensure websocket is connected first
-            const status = this.dhanWs.getConnectionStatus();
-            if (!status.connected) {
-                await this.dhanWs.connect(userId);
-            }
+            // Await the singleton connection promise to ensure socket is open before proceeding
+            await this.dhanWs.connect(userId);
 
-            // Force subscription
+            // Force subscription only after connection resolves globally
             this.dhanWs.subscribe(instruments);
             
             const logStr = instruments.map(i => `${i.ExchangeSegment}:${i.SecurityId}`).join(', ');

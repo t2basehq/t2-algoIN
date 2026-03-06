@@ -110,6 +110,9 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private reconnectTimestamps: Date[] = []; // Track reconnects in last hour
     private isReconnecting = false;
 
+    // Connection Promise
+    private connectionPromise: Promise<void> | null = null;
+    
     // Throttling
     private lastEmitTimes = new Map<string, number>();
     private readonly THROTTLE_MS = 100; // Max 1 update per 100ms per instrument
@@ -130,25 +133,25 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
-     * Establish WebSocket connection to DhanHQ using user's profile token
+     * Establish WebSocket connection to DhanHQ. 
+     * Ensures only ONE connection exists. Concurrent callers will await the same connection promise.
      */
     async connect(userId: string): Promise<void> {
         if (!userId) {
             throw new Error('User ID is required to connect WebSocket. Please authenticate first.');
         }
 
-        // If already connected for this user, return
-        if (this.isConnected && this.currentUserId === userId) {
-            return;
+        // If currently fully connected, immediately return successfully.
+        // We do *not* disconnect and reconnect just because the userId changes, as this is a SINGLETON system-wide feed
+        if (this.isConnected) {
+            this.logger.debug(`[DhanHQ WS] Already connected. Reusing existing connection for request from user ${userId}`);
+            return Promise.resolve();
         }
 
-        // If connecting for a different user, disconnect first
-        if (this.isConnected && this.currentUserId !== userId) {
-            await this.disconnect();
-        }
-
-        if (this.isConnecting) {
-            return;
+        // If a connection is already in progress, return the existing promise to queue up callers.
+        if (this.connectionPromise) {
+            this.logger.debug(`[DhanHQ WS] Connection already in progress. Queueing request from user ${userId}`);
+            return this.connectionPromise;
         }
 
         // Check if we're rate limited
@@ -158,76 +161,53 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 : 120;
 
             if (waitTime > 0) {
-                throw new Error(
-                    `Rate limited by DhanHQ. Please wait ${waitTime} seconds before trying again. ` +
-                    `Too many connection attempts were made.`,
-                );
+                throw new Error(`Rate limited by DhanHQ. Please wait ${waitTime} seconds before trying again. Too many connection attempts.`);
             } else {
-                // Rate limit period expired
                 this.isRateLimited = false;
                 this.rateLimitResetTime = null;
             }
         }
 
-        // Get user's profile to retrieve credentials
-        const profile = await this.supabaseService.getProfile(userId);
+        // Create the singleton connection promise
+        this.connectionPromise = new Promise(async (resolve, reject) => {
+            try {
+                this.isConnecting = true;
+                
+                // Get user's profile to retrieve credentials (we use whoever triggers the very first bootstrap connection)
+                const profile = await this.supabaseService.getProfile(userId);
 
-        if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
-            const missing = [];
-            if (!profile?.dhan_access_token) missing.push('access token');
-            if (!profile?.dhan_client_id) missing.push('client ID');
-
-            // Log removed
-
-            throw new Error(
-                `DhanHQ credentials not found in profile. Missing: ${missing.join(', ')}. ` +
-                `Please set your credentials in the profile settings.`,
-            );
-        }
-
-        // Store credentials for this connection
-        this.currentUserId = userId;
-        this.currentAccessToken = profile.dhan_access_token;
-        this.currentClientId = profile.dhan_client_id;
-
-        this.isConnecting = true;
-
-        try {
-            const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
-
-            // Logs removed
-
-            this.ws = new WebSocket(wsUrl);
-
-            this.ws.on('open', () => {
-                // Logs removed
-                this.isConnected = true;
-                this.isConnecting = false;
-                this.isReconnecting = false;
-                this.resetReconnectAttempts();
-                // Record reconnect timestamp
-                this.reconnectTimestamps.push(new Date());
-                // Clean up old reconnects (older than 1 hour)
-                const oneHourAgo = Date.now() - 60 * 60 * 1000;
-                this.reconnectTimestamps = this.reconnectTimestamps.filter(
-                    (ts) => ts.getTime() > oneHourAgo,
-                );
-                this.notifyConnectionStatus('connected');
-                this.startPingPong();
-
-                // Send Telegram notification when WebSocket connects
-                // The notification service has a flag to prevent spam, so it will only send once per connection session
-                if (this.currentUserId) {
-                    this.telegramNotificationService
-                        .sendWebSocketConnectedNotification(this.currentUserId)
-                        .catch((error) => {
-                            // Silent error handling - don't fail connection if Telegram fails
-                            this.logger.debug(
-                                `Failed to send Telegram notification: ${error.message}`,
-                            );
-                        });
+                if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
+                    throw new Error(`DhanHQ credentials not found in profile for user ${userId}. Please set your credentials.`);
                 }
-            });
+
+                this.currentUserId = userId;
+                this.currentAccessToken = profile.dhan_access_token;
+                this.currentClientId = profile.dhan_client_id;
+
+                const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
+                this.ws = new WebSocket(wsUrl);
+
+                this.ws.on('open', () => {
+                    this.logger.log(`[DhanHQ WS] Connection Established using credentials for ${userId}`);
+                    this.isConnected = true;
+                    this.isConnecting = false;
+                    this.isReconnecting = false;
+                    this.resetReconnectAttempts();
+                    
+                    this.reconnectTimestamps.push(new Date());
+                    const oneHourAgo = Date.now() - 60 * 60 * 1000;
+                    this.reconnectTimestamps = this.reconnectTimestamps.filter(ts => ts.getTime() > oneHourAgo);
+                    
+                    this.notifyConnectionStatus('connected');
+                    this.startPingPong();
+
+                    if (this.currentUserId) {
+                        this.telegramNotificationService.sendWebSocketConnectedNotification(this.currentUserId).catch(() => {});
+                    }
+
+                    // Resolve the singleton promise! All queued awaiters proceed holding a valid `this.isConnected == true` status.
+                    resolve();
+                });
 
             this.ws.on('message', (data: WebSocket.Data) => {
                 if (!Buffer.isBuffer(data)) {
@@ -239,41 +219,30 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             this.ws.on('error', (error: Error) => {
                 const errorMessage = error.message || String(error);
                 this.isConnecting = false;
+                
+                // If it fails to open, clear the promise so next caller can try
+                this.connectionPromise = null;
 
-                // Check for rate limiting (HTTP 429)
-                if (
-                    errorMessage.includes('429') ||
-                    errorMessage.includes('Too Many Requests')
-                ) {
+                if (errorMessage.includes('429') || errorMessage.includes('Too Many Requests')) {
                     this.isRateLimited = true;
-                    // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
-                    this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
+                    this.rateLimitResetTime = Date.now() + 120000;
 
-                    // Log removed
-
-                    // Stop all reconnection attempts
                     this.clearReconnectTimer();
-                    this.reconnectAttempts = 0; // Reset attempts
+                    this.reconnectAttempts = 0;
 
-                    // Schedule a retry after rate limit period
                     setTimeout(() => {
                         this.isRateLimited = false;
                         this.rateLimitResetTime = null;
-                        // Rate limit expired
-                    }, 120000); // 2 minutes
+                    }, 120000);
 
-                    this.notifyConnectionStatus(
-                        'error',
-                        new Error(
-                            'Rate limited by DhanHQ - too many connection attempts',
-                        ),
-                    );
-                    return; // Don't proceed with normal error handling
+                    const rateLimitErr = new Error('Rate limited by DhanHQ - too many connection attempts');
+                    this.notifyConnectionStatus('error', rateLimitErr);
+                    reject(rateLimitErr);
+                    return;
                 }
 
-                // Logs removed
                 this.notifyConnectionStatus('error', error);
-                // Don't reconnect on error - let the close handler handle it
+                reject(error);
             });
 
             this.ws.on('close', (code: number, reason: Buffer) => {
@@ -319,11 +288,16 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
             this.ws.on('pong', () => {
                 // Ping-pong handled automatically
             });
-        } catch (error) {
-            this.isConnecting = false;
-            this.notifyConnectionStatus('error', error as Error);
-            throw error;
-        }
+            
+            } catch (error) {
+                this.isConnecting = false;
+                this.connectionPromise = null;
+                this.notifyConnectionStatus('error', error as Error);
+                reject(error);
+            }
+        });
+        
+        return this.connectionPromise;
     }
 
     /**
@@ -354,6 +328,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         }
 
         this.isConnected = false;
+        this.connectionPromise = null;
         this.stopPingPong();
         this.clearReconnectTimer();
 
