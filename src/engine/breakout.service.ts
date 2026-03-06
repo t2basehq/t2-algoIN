@@ -145,7 +145,7 @@ export class BreakoutService {
 
       this.logger.log(`[EXECUTION PLAN FETCHED] ${JSON.stringify(executionPlan)}`);
 
-      this.logger.log(`[PREMIUM RESOLUTION] Starting premium price lookup | strategy_instance_id=${dto.strategy_instance_id} | zone_group_id=${dto.zone_group_id} | security_id=${executionPlan.option_contract_security_id} | breakout_side=${dto.breakout_side}`);
+      this.logger.log(`[PREMIUM RESOLUTION] Starting premium price lookup | strategy_instance_id=${dto.strategy_instance_id} | zone_group_id=${dto.zone_group_id} | security_id=${executionPlan.security_id} | breakout_side=${dto.breakout_side}`);
       await TradingLogger.logLifecycle(
           client,
           strategy.trading_session_id,
@@ -169,11 +169,11 @@ export class BreakoutService {
       let premium: number | undefined | null = undefined;
       let priceSource = 'NONE';
 
-      if (!executionPlan.option_contract_security_id) {
-          throw new BadRequestException('Execution plan missing option_contract_security_id');
+      if (!executionPlan.security_id) {
+          throw new BadRequestException('Execution plan missing security_id');
       }
 
-      const securityIdStr = String(executionPlan.option_contract_security_id);
+      const securityIdStr = String(executionPlan.security_id);
       
       // Attempt 1: Memory Cache
       premium = this.tickStreamService.getPriceFromMemory(securityIdStr);
@@ -287,7 +287,7 @@ export class BreakoutService {
           tradeId,
           tradingSessionId: strategy.trading_session_id,
           spotSecurityId: String(executionPlan.security_id), // It should be the underlying security_id, but the option one is fetched. Wait. We will rely on TradeBootstrap equivalent or look it up if needed.
-          optionSecurityId: String(executionPlan.option_contract_security_id),
+          optionSecurityId: String(executionPlan.security_id),
           entryPremium: resolvedEntryPrice,
           stopLossPremium: executionPlan.sl_price,
           spotEntry,
