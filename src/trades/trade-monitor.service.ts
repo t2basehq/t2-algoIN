@@ -34,7 +34,7 @@ export class TradeMonitorService {
         }
         this.optionMap.get(trade.optionSecurityId)!.push(trade);
 
-        this.logger.log(`[Trade Monitor] Registered Trade ${trade.tradeId} | Spot Watch: ${trade.spotSecurityId} | Option Watch: ${trade.optionSecurityId}`);
+        this.logger.log(`[TradeMonitor] Register trade\nTradeId=${trade.tradeId}\nSpotWatch=${trade.spotSecurityId}\nOptionWatch=${trade.optionSecurityId}\nTarget=${trade.spotTarget}\nStopLoss=${trade.stopLossPremium}`);
     }
 
     /**
@@ -43,6 +43,10 @@ export class TradeMonitorService {
     @OnEvent('MARKET_TICK')
     handleTick(payload: { securityId: string; price: number }) {
         const { securityId, price: currentPrice } = payload;
+        
+        // Quick short-circuit checking
+        if (!this.spotMap.has(securityId) && !this.optionMap.has(securityId)) return;
+
         // 1. Evaluate Spot Ticks (Targets)
         if (this.spotMap.has(securityId)) {
             const trades = this.spotMap.get(securityId)!;
@@ -57,11 +61,14 @@ export class TradeMonitorService {
                 const isBullish = trade.spotTarget > trade.spotEntry; // A simple heuristic to detect breakout side
                 let targetHit = false;
                 
+                // Detailed debug evaluation log
+                this.logger.debug(`[TradeMonitor] Evaluating trade\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
+
                 if (isBullish && currentPrice >= trade.spotTarget) targetHit = true;
                 if (!isBullish && currentPrice <= trade.spotTarget) targetHit = true;
 
                 if (targetHit) {
-                    this.logger.log(`[Trade Monitor] TARGET_HIT detected for ${trade.tradeId}. (Price ${currentPrice} reached Target ${trade.spotTarget})`);
+                    this.logger.log(`[TradeMonitor] TARGET HIT\nTradeId=${trade.tradeId}\nSpotPrice=${currentPrice}\nTarget=${trade.spotTarget}`);
                     // Fetch the latest known premium price from the tick stream cache for the exit price
                     const exitPremium = this.tickStream.getPriceFromMemory(trade.optionSecurityId) || trade.entryPremium;
                     this.tradeExit.executeExit(trade, ExitReason.TARGET_HIT, exitPremium);
@@ -81,8 +88,10 @@ export class TradeMonitorService {
 
             for (const trade of trades) {
                 // Assuming we are BUYING Options. SL is hit if price drops below stopLossPremium
+                this.logger.debug(`[TradeMonitor] Evaluating trade\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
+                
                 if (currentPrice <= trade.stopLossPremium) {
-                    this.logger.log(`[Trade Monitor] STOP_LOSS detected for ${trade.tradeId}. (Price ${currentPrice} hit SL ${trade.stopLossPremium})`);
+                    this.logger.log(`[TradeMonitor] STOP LOSS HIT\nTradeId=${trade.tradeId}\nPremium=${currentPrice}\nStopLoss=${trade.stopLossPremium}`);
                     this.tradeExit.executeExit(trade, ExitReason.STOP_LOSS, currentPrice);
                 } else {
                     openTradesToKeep.push(trade);

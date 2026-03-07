@@ -47,6 +47,18 @@ export class BreakoutService {
         throw new BadRequestException('Strategy not found');
       }
 
+      // Fetch the symbol's security_id separately since there is no direct FK from strategy_instances
+      const { data: symbolData, error: symbolError } = await client
+        .from('symbols')
+        .select('security_id')
+        .eq('id', strategyData.symbol_id)
+        .single();
+
+      if (symbolError || !symbolData) {
+          throw new InternalServerErrorException(`Underlying symbol security_id not found for symbol_id ${strategyData.symbol_id}`);
+      }
+      (strategyData as any).security_id = symbolData.security_id;
+
       // Step 1.5: Fetch Active Trading Session
       const { data: sessionData, error: sessionError } = await client
         .from('trading_sessions')
@@ -287,8 +299,8 @@ export class BreakoutService {
       this.eventEmitter.emit('TRADE_CREATED', {
           tradeId,
           tradingSessionId: strategy.trading_session_id,
-          spotSecurityId: String(executionPlan.security_id), // It should be the underlying security_id, but the option one is fetched. Wait. We will rely on TradeBootstrap equivalent or look it up if needed.
-          optionSecurityId: String(executionPlan.security_id),
+          spotSecurityId: String((strategyData as any).security_id), // The underlying security_id fetched correctly from strategyData
+          optionSecurityId: String(executionPlan.security_id), // The option security_id
           entryPremium: resolvedEntryPrice,
           stopLossPremium: executionPlan.sl_price,
           spotEntry,
