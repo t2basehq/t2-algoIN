@@ -393,7 +393,7 @@ export class SessionEngineListener {
         if (!(await this.verifyState(sessionId, SessionState.SL_CALCULATED))) return;
 
         try {
-            await this.executionPrecomputeService.prepareExecutionPlan(zoneGroupId);
+            await this.executionPrecomputeService.prepareExecutionPlan(zoneGroupId, sessionId);
 
             await this.updateStateAndLog(
                 sessionId,

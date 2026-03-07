@@ -32,8 +32,8 @@ export class ExecutionPrecomputeService {
         private readonly redisService: RedisService
     ) {}
 
-    async prepareExecutionPlan(zoneGroupId: string): Promise<{ success: boolean; redis_key: string }> {
-        TradingLogger.logStepStart('EXECUTION_PRECOMPUTE_STARTED', { zone_group_id: zoneGroupId });
+    async prepareExecutionPlan(zoneGroupId: string, sessionId: string): Promise<{ success: boolean; redis_key: string }> {
+        TradingLogger.logStepStart('EXECUTION_PRECOMPUTE_STARTED', { zone_group_id: zoneGroupId, session_id: sessionId });
         // 1. Fetch Zone Group (need symbol_id and to verify existence)
         const { data: zones, error: zoneError } = await this.supabase.getServiceRoleClient()!
             .from('zones')
@@ -51,33 +51,43 @@ export class ExecutionPrecomputeService {
 
         TradingLogger.logInfo('FETCHED_ZONE_GROUP', { zone_group_id: zoneGroupId, symbol_id: zoneGroup.symbol_id });
 
-        // 2. Fetch Strategy Instance tracking this symbol
-        const { data: strategies, error: strategyError } = await this.supabase.getServiceRoleClient()!
-            .from('strategy_instances')
-            .select('*')
-            .eq('symbol_id', zoneGroup.symbol_id)
-            .eq('status', 'ACTIVE');
+        // 2. Fetch Active Trading Session to accurately identify user and strategy instance
+        const clientToUse = this.supabase.getServiceRoleClient()!;
+        const { data: sessionData, error: sessionError } = await clientToUse
+            .from('trading_sessions')
+            .select('user_id, strategy_instance_id')
+            .eq('id', sessionId)
+            .single();
 
-        if (strategyError || !strategies || strategies.length === 0) {
-            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('No ACTIVE strategy instance tracking this symbol'), { symbol_id: zoneGroup.symbol_id });
-            throw new BadRequestException('No ACTIVE strategy instance tracking this symbol');
+        if (sessionError || !sessionData) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error(`Trading session not found for id ${sessionId}`), { session_id: sessionId });
+            throw new BadRequestException(`Trading session ${sessionId} not found`);
         }
 
-        // Assuming first active strategy for the symbol (could be updated for multiplexing)
-        const strategy = strategies[0];
+        // 2.1 Fetch Specific Strategy Instance tied to this session
+        const { data: strategy, error: strategyError } = await clientToUse
+            .from('strategy_instances')
+            .select('*')
+            .eq('id', sessionData.strategy_instance_id)
+            .single();
+
+        if (strategyError || !strategy) {
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('Strategy instance not found'), { strategy_instance_id: sessionData.strategy_instance_id });
+            throw new BadRequestException('Strategy instance not found');
+        }
+
         TradingLogger.logInfo('FETCHED_STRATEGY', { strategy_id: strategy.id, symbol_id: zoneGroup.symbol_id });
         const lotSizePerTrade = strategy.config?.lots_per_trade || 1;
 
-        // Fetch User Profile for Dhan Client ID
-        const clientToUse = this.supabase.getServiceRoleClient()!;
+        // Fetch User Profile for Dhan Client ID using the session's user_id
         const { data: profile, error: profileError } = await clientToUse
             .from('profiles')
             .select('dhan_client_id')
-            .eq('id', strategy.user_id)
+            .eq('id', sessionData.user_id)
             .single();
 
         if (profileError || !profile?.dhan_client_id) {
-            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('User profile not found or Missing Dhan Client ID'), { user_id: strategy.user_id });
+            TradingLogger.logStepError('EXECUTION_PRECOMPUTE_FAILED', new Error('User profile not found or Missing Dhan Client ID'), { user_id: sessionData.user_id });
             throw new BadRequestException('User profile not found or Missing Dhan Client ID');
         }
         const dhanClientId = profile.dhan_client_id;

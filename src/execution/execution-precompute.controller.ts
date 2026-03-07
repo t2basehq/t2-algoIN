@@ -12,13 +12,16 @@ export class ExecutionPrecomputeController {
     ) {}
 
     /**
-     * POST /api/v1/execution/precompute/:zone_group_id
+     * POST /api/v1/execution/precompute/:zone_group_id/:session_id
      * Trigger preparation and save plans in Redis.
      */
-    @Post('precompute/:zone_group_id')
-    async precomputeExecutionPlan(@Param('zone_group_id') zoneGroupId: string) {
-        this.logger.log(`Received request to precompute execution plan for zone_group_id: ${zoneGroupId}`);
-        return await this.precomputeService.prepareExecutionPlan(zoneGroupId);
+    @Post('precompute/:zone_group_id/:session_id')
+    async precomputeExecutionPlan(
+        @Param('zone_group_id') zoneGroupId: string,
+        @Param('session_id') sessionId: string
+    ) {
+        this.logger.log(`Received request to precompute execution plan for zone_group_id: ${zoneGroupId}, session_id: ${sessionId}`);
+        return await this.precomputeService.prepareExecutionPlan(zoneGroupId, sessionId);
     }
 
     /**
