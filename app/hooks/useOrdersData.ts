@@ -6,7 +6,7 @@ import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { Socket, io } from 'socket.io-client';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const API_BASE = '/api';

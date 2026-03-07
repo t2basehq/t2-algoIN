@@ -4,7 +4,7 @@ import useSWR from 'swr';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const API_BASE = '/api';

@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useDhanCredentials } from './useDhanCredentials';
 import { extractAndDispatchNotification } from '../lib/api-utils';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface DhanProfileData {

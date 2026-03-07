@@ -7,7 +7,7 @@ import { MarketDataMap } from '../hooks/useMarketDataForOrders';
 import { useSpotPrice } from '../hooks/useSpotPrice';
 import ConfirmationDialog from './ConfirmationDialog';
 import CustomLoader from './CustomLoader';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface Order {

@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const API_BASE = '/api/v1/market';

@@ -9,7 +9,7 @@ import { useMarketData } from '../hooks/useMarketData';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
 import CustomLoader from '../components/CustomLoader';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface SyncStatus {

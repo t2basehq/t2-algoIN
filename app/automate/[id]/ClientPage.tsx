@@ -13,7 +13,7 @@ import '../detail.css';
 import { INSTRUMENTS } from './data';
 import AddZoneModal from './AddZoneModal';
 import ViewZonesModal from './ViewZonesModal';
-import { apiFetch } from '';
+import { apiFetch } from '../../lib/apiClient';
 
 
 export interface ZoneData {

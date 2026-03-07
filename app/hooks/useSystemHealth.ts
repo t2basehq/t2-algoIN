@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { waitForBackendReady } from '../utils/backendReady';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 /**

@@ -7,7 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import TelegramConnectionModal from './TelegramConnectionModal';
 import ActiveStrategies from './ActiveStrategies';
 import CustomLoader from './CustomLoader';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 export default function DhanAPIDashboard() {

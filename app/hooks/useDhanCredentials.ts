@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface DhanCredentials {

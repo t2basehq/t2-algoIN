@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { waitForBackendReady } from '../utils/backendReady';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 export function useUnreadNotificationCount() {
