@@ -59,7 +59,7 @@ export class HealthService {
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly supabaseService: SupabaseService,
         private readonly marketService: MarketService,
-    ) {}
+    ) { }
 
     /**
      * Set OrdersPollingService (called after initialization to avoid circular dependency)
@@ -150,13 +150,13 @@ export class HealthService {
             marketWsStatus === 'connected'
                 ? 'operational'
                 : marketWsStatus === 'stale'
-                  ? 'degraded'
-                  : 'down',
+                    ? 'degraded'
+                    : 'down',
             tradingApiStatus === 'ok'
                 ? 'operational'
                 : tradingApiStatus === 'warning'
-                  ? 'degraded'
-                  : 'down',
+                    ? 'degraded'
+                    : 'down',
             notificationsStatus === 'ok' ? 'operational' : 'down',
         ];
 
@@ -454,22 +454,12 @@ export class HealthService {
                 const activeUsersCount =
                     this.ordersPollingService.getActiveUsersCount();
                 hasActiveUsers = activeUsersCount > 0;
-                this.logger.debug(
-                    `Orders polling: activeUsersCount=${activeUsersCount}, hasActiveUsers=${hasActiveUsers}`,
-                );
             } catch (error) {
                 // If we can't check, assume no active users (idle state)
-                this.logger.debug(
-                    'Could not check active users count for orders polling:',
-                    error,
-                );
                 hasActiveUsers = false;
             }
         } else {
             // Service not available or method doesn't exist - assume idle (not an error)
-            this.logger.debug(
-                'Orders polling service not available or method missing, assuming idle state',
-            );
             hasActiveUsers = false;
         }
 
@@ -481,9 +471,6 @@ export class HealthService {
             // This is fine, not an error - ALWAYS return 'idle' in this case
             // Do NOT check heartbeat when there are no active users
             ordersPollingStatus = 'idle';
-            this.logger.debug(
-                `Orders polling: no active users, status=idle (heartbeat check skipped)`,
-            );
         } else {
             // There are active users - check heartbeat status to determine if worker is operational
             const heartbeatStatus = this.getWorkerStatus(
@@ -491,9 +478,6 @@ export class HealthService {
                 now,
             );
             ordersPollingStatus = heartbeatStatus;
-            this.logger.debug(
-                `Orders polling: hasActiveUsers=true, heartbeatStatus=${heartbeatStatus}, finalStatus=${ordersPollingStatus}`,
-            );
         }
 
         // Market feed worker (use last tick from WS service)
@@ -540,7 +524,7 @@ export class HealthService {
             // Check age of last successful notification
             const ageSeconds = Math.floor(
                 (now.getTime() - this.lastNotificationSuccessAt.getTime()) /
-                    1000,
+                1000,
             );
 
             if (ageSeconds <= NOTIFICATIONS_THRESHOLDS.LAST_SUCCESS_AGE_OK) {

@@ -4,6 +4,7 @@ import { KillSwitchProvider } from './contexts/KillSwitchContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { WebSocketProvider } from './contexts/WebSocketContext';
 import { Toaster } from 'react-hot-toast';
+import PageLoader from './components/PageLoader';
 
 export const metadata: Metadata = {
     title: 'Trade Automation - Indian Stock Market',
@@ -25,7 +26,7 @@ export default function RootLayout({
                 <AuthProvider>
                     <KillSwitchProvider>
                         <WebSocketProvider>
-                            <Toaster 
+                            <Toaster
                                 position="top-center"
                                 toastOptions={{
                                     duration: 4000,
@@ -49,6 +50,7 @@ export default function RootLayout({
                                     },
                                 }}
                             />
+                            <PageLoader />
                             {children}
                         </WebSocketProvider>
                     </KillSwitchProvider>

@@ -1,5 +1,6 @@
 'use client';
 
+import CustomLoader from './CustomLoader';
 import React, { useState, useEffect, useRef } from 'react';
 import { useSystemHealth } from '../hooks/useSystemHealth';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
@@ -268,8 +269,8 @@ function getWorkersHealthStatus(
     const isOrdersPollingWorking = ordersPolling.status === 'idle'
         ? true // Idle is fine - no users to poll
         : ordersPolling.lastHeartbeatAt
-        ? new Date(ordersPolling.lastHeartbeatAt).getTime() > fiveMinutesAgo
-        : false;
+            ? new Date(ordersPolling.lastHeartbeatAt).getTime() > fiveMinutesAgo
+            : false;
 
     const isMarketFeedWorking = marketFeedWorker.lastHeartbeatAt
         ? new Date(marketFeedWorker.lastHeartbeatAt).getTime() > fiveMinutesAgo
@@ -277,11 +278,11 @@ function getWorkersHealthStatus(
 
     // TP Engine: if status is 'idle', it's not an error - it's just not monitoring anything
     // Treat 'idle' as working (not an error state)
-    const isTpEngineWorking = tpEngine.status === 'idle' 
+    const isTpEngineWorking = tpEngine.status === 'idle'
         ? true // Idle is fine - no orders to monitor
         : tpEngine.lastHeartbeatAt
-        ? new Date(tpEngine.lastHeartbeatAt).getTime() > fiveMinutesAgo
-        : false;
+            ? new Date(tpEngine.lastHeartbeatAt).getTime() > fiveMinutesAgo
+            : false;
 
     const isNotificationsWorking = notifications.lastHeartbeatAt
         ? new Date(notifications.lastHeartbeatAt).getTime() > fiveMinutesAgo
@@ -907,10 +908,7 @@ export default function SystemHealth() {
             <div className="system-health-container">
                 <div className="system-health-content">
                     <div className="text-center py-12">
-                        <div
-                            className="animate-spin rounded-full h-12 w-12 border-b-2 mx-auto"
-                            style={{ borderColor: 'var(--primary-color)' }}
-                        ></div>
+                        <CustomLoader size="lg" color="var(--primary-color)" />
                         <p
                             className="mt-4 font-medium"
                             style={{ color: 'var(--text-secondary)' }}
@@ -1144,8 +1142,8 @@ export default function SystemHealth() {
                 label: 'Market Feed',
                 value: workersStatus.marketFeedWorker.lastHeartbeatAt
                     ? formatTimeAgo(
-                          workersStatus.marketFeedWorker.lastHeartbeatAt,
-                      )
+                        workersStatus.marketFeedWorker.lastHeartbeatAt,
+                    )
                     : 'N/A',
                 color: 'danger',
             });

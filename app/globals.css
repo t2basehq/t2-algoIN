@@ -52,12 +52,10 @@
     /* Gradients */
     --gradient-primary: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
     --gradient-success: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
-    --gradient-bg: linear-gradient(
-        135deg,
-        #0a0e27 0%,
-        #0f172a 50%,
-        #1e293b 100%
-    );
+    --gradient-bg: linear-gradient(135deg,
+            #0a0e27 0%,
+            #0f172a 50%,
+            #1e293b 100%);
     --gradient-card: linear-gradient(135deg, #1e293b 0%, #253548 100%);
 
     /* Transitions */
@@ -71,6 +69,7 @@
     from {
         opacity: 0;
     }
+
     to {
         opacity: 1;
     }
@@ -81,6 +80,7 @@
         opacity: 0;
         transform: translateY(20px) scale(0.95);
     }
+
     to {
         opacity: 1;
         transform: translateY(0) scale(1);
@@ -126,16 +126,12 @@ body::before {
     width: 100%;
     height: 100%;
     background-image:
-        radial-gradient(
-            circle at 20% 50%,
+        radial-gradient(circle at 20% 50%,
             rgba(59, 130, 246, 0.05) 0%,
-            transparent 50%
-        ),
-        radial-gradient(
-            circle at 80% 80%,
+            transparent 50%),
+        radial-gradient(circle at 80% 80%,
             rgba(139, 92, 246, 0.05) 0%,
-            transparent 50%
-        );
+            transparent 50%);
     pointer-events: none;
     z-index: 0;
 }
@@ -295,7 +291,8 @@ header {
     justify-content: center;
     gap: 1rem;
     padding: 0.625rem 1rem;
-    padding-right: 3rem; /* Space for close button */
+    padding-right: 3rem;
+    /* Space for close button */
     border-radius: 6px;
     font-size: 0.875rem;
     font-weight: 500;
@@ -429,17 +426,14 @@ header {
     z-index: 1001;
 }
 
-.notification-item.notification-with-tooltip
-    .notification-message:hover::before,
-.notification-item.notification-with-tooltip
-    .notification-message:hover::after {
+.notification-item.notification-with-tooltip .notification-message:hover::before,
+.notification-item.notification-with-tooltip .notification-message:hover::after {
     opacity: 1;
     visibility: visible;
     transform: translateX(-50%) translateY(-4px);
 }
 
-.notification-item.notification-with-tooltip
-    .notification-message:hover::after {
+.notification-item.notification-with-tooltip .notification-message:hover::after {
     transform: translateX(-50%);
 }
 
@@ -452,6 +446,7 @@ header {
         opacity: 0;
         transform: translateY(-10px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -464,6 +459,7 @@ header {
         transform: translateY(-100%);
         max-height: 0;
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -477,6 +473,7 @@ header {
         transform: translateY(0);
         max-height: 500px;
     }
+
     to {
         opacity: 0;
         transform: translateY(-100%);
@@ -494,7 +491,8 @@ header {
     align-items: center;
     margin: 0;
     padding: 0;
-    background: rgba(12, 18, 32, 0.85); /* Deep Navy Glass fallback #0C1220 */
+    background: rgba(12, 18, 32, 0.85);
+    /* Deep Navy Glass fallback #0C1220 */
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border-radius: 0;
@@ -664,18 +662,18 @@ header::before {
     gap: 1rem;
 }
 
-.notifications-header > div:first-child {
+.notifications-header>div:first-child {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 0.5rem;
 }
 
-.notifications-header > div:first-child h1 {
+.notifications-header>div:first-child h1 {
     margin: 0;
 }
 
-.notifications-header > div:first-child > div {
+.notifications-header>div:first-child>div {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -1022,18 +1020,6 @@ header::before {
     opacity: 0.7;
 }
 
-.nifty-loader {
-    display: inline-block;
-    width: 14px;
-    height: 14px;
-    border: 2px solid var(--border-color);
-    border-top-color: var(--primary-color);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    vertical-align: middle;
-    margin: 0 2px;
-}
-
 /* Subscription Toggle Switch */
 .subscription-toggle {
     position: relative;
@@ -1080,26 +1066,26 @@ header::before {
     box-shadow: var(--shadow-sm);
 }
 
-.subscription-toggle input:checked + .toggle-slider {
+.subscription-toggle input:checked+.toggle-slider {
     background-color: var(--success-color);
     border-color: var(--success-color);
 }
 
-.subscription-toggle input:checked + .toggle-slider:before {
+.subscription-toggle input:checked+.toggle-slider:before {
     transform: translateX(20px);
     background-color: var(--text-primary);
 }
 
-.subscription-toggle input:disabled + .toggle-slider {
+.subscription-toggle input:disabled+.toggle-slider {
     opacity: 0.5;
     cursor: not-allowed;
 }
 
-.subscription-toggle:hover input:not(:disabled) + .toggle-slider {
+.subscription-toggle:hover input:not(:disabled)+.toggle-slider {
     box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
 }
 
-.subscription-toggle input:checked + .toggle-slider:hover {
+.subscription-toggle input:checked+.toggle-slider:hover {
     box-shadow: 0 0 12px rgba(16, 185, 129, 0.6);
 }
 
@@ -1203,11 +1189,13 @@ header::before {
 }
 
 @keyframes pulse {
+
     0%,
     100% {
         opacity: 1;
         transform: scale(1);
     }
+
     50% {
         opacity: 0.6;
         transform: scale(1.1);
@@ -1450,7 +1438,8 @@ header::before {
 /* Ensure position cards don't shrink and have fixed width */
 .positions-grid .position-card {
     flex: 0 0 auto;
-    width: calc((100% - 48px) / 3); /* 3 cards with 2 gaps (24px each) */
+    width: calc((100% - 48px) / 3);
+    /* 3 cards with 2 gaps (24px each) */
     min-width: 320px;
     max-width: 400px;
 }
@@ -1930,13 +1919,16 @@ header::before {
 }
 
 @keyframes shake {
+
     0%,
     100% {
         transform: translateX(0);
     }
+
     25% {
         transform: translateX(-5px);
     }
+
     75% {
         transform: translateX(5px);
     }
@@ -2018,10 +2010,12 @@ header::before {
 }
 
 @keyframes float {
+
     0%,
     100% {
         transform: translateY(0);
     }
+
     50% {
         transform: translateY(-10px);
     }
@@ -2249,11 +2243,13 @@ header::before {
 }
 
 @keyframes pulse {
+
     0%,
     100% {
         opacity: 1;
         box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
     }
+
     50% {
         opacity: 0.8;
         box-shadow: 0 0 12px rgba(16, 185, 129, 0.6);
@@ -2321,6 +2317,7 @@ header::before {
         opacity: 0;
         transform: translateX(-50%) translateY(4px);
     }
+
     to {
         opacity: 1;
         transform: translateX(-50%) translateY(0);
@@ -2399,11 +2396,13 @@ header::before {
 }
 
 @keyframes timePulse {
+
     0%,
     100% {
         opacity: 1;
         transform: scale(1);
     }
+
     50% {
         opacity: 0.9;
         transform: scale(1.02);
@@ -2722,6 +2721,7 @@ header::before {
 
 /* Responsive positions table */
 @media (max-width: 1400px) {
+
     .positions-table-header,
     .positions-table-row {
         grid-template-columns: 2fr 1fr 0.9fr 0.8fr 0.8fr 1fr 1fr 1.2fr 1.5fr;
@@ -2737,6 +2737,7 @@ header::before {
 }
 
 @media (max-width: 1200px) {
+
     .positions-table-header,
     .positions-table-row {
         grid-template-columns: 2fr 1fr 0.8fr 0.8fr 1fr 1fr 1.2fr 1.5fr;
@@ -2759,6 +2760,7 @@ header::before {
 }
 
 @media (max-width: 768px) {
+
     .positions-table-header,
     .positions-table-row {
         grid-template-columns: 1.8fr 0.8fr 1fr 1fr 1.2fr 1.5fr;
@@ -2871,6 +2873,7 @@ header::before {
         opacity: 0;
         transform: translateY(20px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -2882,6 +2885,7 @@ header::before {
         opacity: 0;
         transform: translateX(-15px);
     }
+
     to {
         opacity: 1;
         transform: translateX(0);
@@ -2891,9 +2895,11 @@ header::before {
 .card:nth-child(1) {
     animation-delay: 0.1s;
 }
+
 .card:nth-child(2) {
     animation-delay: 0.2s;
 }
+
 .card:nth-child(3) {
     animation-delay: 0.3s;
 }
@@ -3298,6 +3304,7 @@ input:focus {
     from {
         opacity: 0;
     }
+
     to {
         opacity: 1;
     }
@@ -3308,6 +3315,7 @@ input:focus {
         transform: translateY(20px);
         opacity: 0;
     }
+
     to {
         transform: translateY(0);
         opacity: 1;
@@ -3504,6 +3512,7 @@ input:focus {
     from {
         opacity: 0;
     }
+
     to {
         opacity: 1;
     }
@@ -3514,6 +3523,7 @@ input:focus {
         transform: translateY(20px);
         opacity: 0;
     }
+
     to {
         transform: translateY(0);
         opacity: 1;
@@ -3593,11 +3603,9 @@ input:focus {
 
 .confirmation-dialog {
     position: relative;
-    background: linear-gradient(
-        135deg,
-        var(--bg-card) 0%,
-        var(--bg-tertiary) 100%
-    );
+    background: linear-gradient(135deg,
+            var(--bg-card) 0%,
+            var(--bg-tertiary) 100%);
     border: 1px solid var(--border-color);
     border-radius: 12px;
     box-shadow:
@@ -3620,11 +3628,9 @@ input:focus {
     left: 0;
     right: 0;
     height: 2px;
-    background: linear-gradient(
-        90deg,
-        var(--primary-color),
-        var(--secondary-color)
-    );
+    background: linear-gradient(90deg,
+            var(--primary-color),
+            var(--secondary-color));
     opacity: 0.6;
 }
 
@@ -3640,6 +3646,7 @@ input:focus {
     from {
         opacity: 0;
     }
+
     to {
         opacity: 1;
     }
@@ -3650,6 +3657,7 @@ input:focus {
         opacity: 0;
         transform: scale(0.95) translateY(-10px);
     }
+
     to {
         opacity: 1;
         transform: scale(1) translateY(0);
@@ -3713,7 +3721,7 @@ input:focus {
     overflow: hidden;
 }
 
-.confirmation-dialog-button > * {
+.confirmation-dialog-button>* {
     position: relative;
     z-index: 1;
 }
@@ -3882,35 +3890,36 @@ input:focus {
     outline: none;
 }
 
-.notification-icon-button:hover,
-.profile-icon-button:hover {
+.notification-icon-button:hover {
     background: var(--bg-elevated);
     border-color: var(--border-light);
     color: var(--text-primary);
     transform: scale(1.05);
 }
 
-.notification-icon-button:active,
-.profile-icon-button:active {
+.profile-icon-button:hover {
+    background: var(--bg-elevated);
+    border-color: var(--border-light);
+    color: var(--text-primary);
+}
+
+.notification-icon-button:active {
     transform: scale(0.95);
 }
 
-.notification-icon-button:focus,
-.profile-icon-button:focus {
+.notification-icon-button:focus {
     outline: 2px solid var(--primary-color);
     outline-offset: 2px;
 }
 
-.notification-icon-button.active,
-.profile-icon-button.active {
+.notification-icon-button.active {
     background: rgba(59, 130, 246, 0.15);
     border-color: var(--primary-color);
     color: var(--primary-color);
     box-shadow: 0 0 12px rgba(59, 130, 246, 0.3);
 }
 
-.notification-icon-button.active:hover,
-.profile-icon-button.active:hover {
+.notification-icon-button.active:hover {
     background: rgba(59, 130, 246, 0.25);
     border-color: var(--primary-color);
     color: var(--primary-color);
@@ -3949,10 +3958,13 @@ input:focus {
 
 /* Pulse animation for notification badge */
 @keyframes pulse {
-    0%, 100% {
+
+    0%,
+    100% {
         transform: scale(1);
         opacity: 1;
     }
+
     50% {
         transform: scale(1.1);
         opacity: 0.9;
@@ -4174,10 +4186,7 @@ input:focus {
     transition: all var(--transition-base);
 }
 
-.profile-icon-button:hover .user-avatar {
-    border-color: var(--primary-color);
-    box-shadow: 0 0 12px rgba(59, 130, 246, 0.3);
-}
+/* Removed profile icon avatar hover animation */
 
 .user-avatar-img {
     width: 100%;
@@ -4901,12 +4910,15 @@ input:focus {
     min-height: 0;
     gap: 16px;
     width: 100%;
-    scrollbar-width: none; /* Firefox - hide scrollbar */
-    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
+    scrollbar-width: none;
+    /* Firefox - hide scrollbar */
+    -ms-overflow-style: none;
+    /* IE and Edge - hide scrollbar */
 }
 
 .system-health-content::-webkit-scrollbar {
-    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    display: none;
+    /* Chrome, Safari, Opera - hide scrollbar */
     width: 0;
     height: 0;
 }
@@ -4929,12 +4941,15 @@ input:focus {
 }
 
 .health-card-scroll {
-    scrollbar-width: none; /* Firefox - hide scrollbar */
-    -ms-overflow-style: none; /* IE and Edge - hide scrollbar */
+    scrollbar-width: none;
+    /* Firefox - hide scrollbar */
+    -ms-overflow-style: none;
+    /* IE and Edge - hide scrollbar */
 }
 
 .health-card-scroll::-webkit-scrollbar {
-    display: none; /* Chrome, Safari, Opera - hide scrollbar */
+    display: none;
+    /* Chrome, Safari, Opera - hide scrollbar */
     width: 0;
     height: 0;
 }
@@ -5115,7 +5130,7 @@ input:focus {
     margin: 0 4px;
 }
 
-.dhan-progress-step.completed + .dhan-progress-connector {
+.dhan-progress-step.completed+.dhan-progress-connector {
     border-color: var(--success-color);
 }
 
@@ -5440,6 +5455,7 @@ input:focus {
         transform: translateY(-100%);
         opacity: 0;
     }
+
     to {
         transform: translateY(0);
         opacity: 1;
@@ -5447,10 +5463,12 @@ input:focus {
 }
 
 @keyframes pulse {
+
     0%,
     100% {
         opacity: 1;
     }
+
     50% {
         opacity: 0.6;
     }
@@ -6176,11 +6194,9 @@ input:focus {
 }
 
 .telegram-help-box {
-    background: linear-gradient(
-        135deg,
-        var(--bg-tertiary) 0%,
-        var(--bg-elevated) 100%
-    );
+    background: linear-gradient(135deg,
+            var(--bg-tertiary) 0%,
+            var(--bg-elevated) 100%);
     border: 1px solid var(--border-color);
     border-radius: 12px;
     padding: 0;
@@ -6237,6 +6253,7 @@ input:focus {
         max-height: 0;
         transform: translateY(-10px);
     }
+
     to {
         opacity: 1;
         max-height: 500px;
@@ -6443,6 +6460,7 @@ input:focus {
         opacity: 0;
         transform: translateY(30px) scale(0.95);
     }
+
     to {
         opacity: 1;
         transform: translateY(0) scale(1);
