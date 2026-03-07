@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ZoneData } from './ClientPage';
 import CustomLoader from '../../components/CustomLoader';
-import { apiFetch } from '';
+import { apiFetch } from '../../lib/apiClient';
 
 
 interface ViewZonesModalProps {

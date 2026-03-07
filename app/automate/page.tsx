@@ -17,7 +17,7 @@ import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import './automate.css';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const fetcher = (url: string) => apiFetch(url, { cache: 'no-store' }).then(r => r.json());

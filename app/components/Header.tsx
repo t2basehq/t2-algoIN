@@ -9,7 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useUnreadNotificationCount } from '../hooks/useUnreadNotificationCount';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface HeaderProps {

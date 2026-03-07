@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const API_BASE = '/api';

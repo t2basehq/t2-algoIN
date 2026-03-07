@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 export interface Notification {

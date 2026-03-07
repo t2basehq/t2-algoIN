@@ -4,7 +4,7 @@ import React from 'react';
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const authFetcher = ([url, token]: [string, string]) => 

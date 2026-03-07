@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import toast from 'react-hot-toast';
 import { useAuth } from './AuthContext';
 import ConfirmationDialog from '../components/ConfirmationDialog';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 interface KillSwitchContextType {

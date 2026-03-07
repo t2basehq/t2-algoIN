@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { apiFetch } from '';
+import { apiFetch } from '../../lib/apiClient';
 
 
 interface ZoneRow {

@@ -6,7 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 const API_BASE = '/api';

@@ -19,7 +19,7 @@ import PositionCard from '../components/PositionCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ConnectionBanner from '../components/ConnectionBanner';
 import CustomLoader from '../components/CustomLoader';
-import { apiFetch } from '';
+import { apiFetch } from '../lib/apiClient';
 
 
 /**
