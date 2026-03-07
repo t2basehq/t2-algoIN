@@ -6,6 +6,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { apiFetch } from '../lib/apiClient';
+
 
 interface DhanCredentials {
     dhan_access_token?: string;
@@ -47,7 +49,7 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
 
-            const response = await fetch(`${API_BASE}/dhan-credentials`, {
+            const response = await apiFetch(`${API_BASE}/dhan-credentials`, {
                 method: 'GET',
                 headers: {
                     Authorization: `Bearer ${session.access_token}`,
@@ -114,7 +116,7 @@ export function useDhanCredentials(): UseDhanCredentialsReturn {
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
 
-                const response = await fetch(`${API_BASE}/dhan-credentials`, {
+                const response = await apiFetch(`${API_BASE}/dhan-credentials`, {
                     method: 'PUT',
                     headers: {
                         Authorization: `Bearer ${session.access_token}`,

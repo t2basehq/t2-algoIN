@@ -18,6 +18,9 @@ import PageLayout from '../components/PageLayout';
 import PositionCard from '../components/PositionCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ConnectionBanner from '../components/ConnectionBanner';
+import CustomLoader from '../components/CustomLoader';
+import { apiFetch } from '../lib/apiClient';
+
 
 /**
  * Helper function to extract instrument config from an order
@@ -151,8 +154,8 @@ export default function TradePage() {
         ordersData.orders.forEach((order) => {
             if (order.exchangeSegment) {
                 // Normalize MCX_COMM to MCX_COM
-                const normalized = order.exchangeSegment === 'MCX_COMM' 
-                    ? 'MCX_COM' 
+                const normalized = order.exchangeSegment === 'MCX_COMM'
+                    ? 'MCX_COM'
                     : order.exchangeSegment;
                 segments.add(normalized);
             }
@@ -169,8 +172,8 @@ export default function TradePage() {
             return ordersData.orders;
         }
         return ordersData.orders.filter((order) => {
-            const normalized = order.exchangeSegment === 'MCX_COMM' 
-                ? 'MCX_COM' 
+            const normalized = order.exchangeSegment === 'MCX_COMM'
+                ? 'MCX_COM'
                 : order.exchangeSegment;
             return normalized === selectedExchangeSegment;
         });
@@ -221,7 +224,7 @@ export default function TradePage() {
 
         try {
             // First, sync orders from DhanHQ API
-            const syncResponse = await fetch('/api/v1/orders/sync', {
+            const syncResponse = await apiFetch('/api/v1/orders/sync', {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session.access_token}`,
@@ -267,7 +270,7 @@ export default function TradePage() {
                                     <h2>Orders</h2>
                                     <div className="positions-grid">
                                         <div className="loading-placeholder">
-                                            <div className="spinner"></div>
+                                            <CustomLoader size="md" color="var(--primary-color)" />
                                         </div>
                                     </div>
                                 </div>
@@ -317,7 +320,7 @@ export default function TradePage() {
                                             title="Sync from DhanHQ and refresh orders"
                                         >
                                             {ordersLoading || isSyncing ? (
-                                                <span className="button-spinner"></span>
+                                                <CustomLoader size="sm" color="var(--primary-color)" />
                                             ) : (
                                                 '🔄'
                                             )}
@@ -358,7 +361,7 @@ export default function TradePage() {
 
                                 {ordersLoading || isSyncing ? (
                                     <div className="positions-loading">
-                                        <div className="spinner"></div>
+                                        <CustomLoader size="md" color="var(--primary-color)" />
                                         {isSyncing && (
                                             <p
                                                 style={{
@@ -383,7 +386,7 @@ export default function TradePage() {
                                         >
                                             {ordersLoading || isSyncing ? (
                                                 <>
-                                                    <span className="button-spinner"></span>
+                                                    <CustomLoader size="sm" color="var(--primary-color)" />
                                                     <span>
                                                         {isSyncing
                                                             ? 'Syncing...'
@@ -396,7 +399,7 @@ export default function TradePage() {
                                         </button>
                                     </div>
                                 ) : !ordersData ||
-                                  ordersData.orders.length === 0 ? (
+                                    ordersData.orders.length === 0 ? (
                                     <div className="positions-empty">
                                         <div className="empty-state-icon">
                                             📋
@@ -417,7 +420,7 @@ export default function TradePage() {
                                         >
                                             {ordersLoading || isSyncing ? (
                                                 <>
-                                                    <span className="button-spinner"></span>
+                                                    <CustomLoader size="sm" color="var(--primary-color)" />
                                                     <span>
                                                         {isSyncing
                                                             ? 'Syncing...'
@@ -467,8 +470,8 @@ export default function TradePage() {
                                                 const orderMarketData =
                                                     marketDataKey
                                                         ? marketDataMap.get(
-                                                              marketDataKey,
-                                                          )
+                                                            marketDataKey,
+                                                        )
                                                         : null;
 
                                                 return (

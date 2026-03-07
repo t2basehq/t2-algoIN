@@ -3,6 +3,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
+import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '../lib/apiClient';
+
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
@@ -87,7 +90,7 @@ export function useMarketData() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-      const response = await fetch(`${API_BASE}/status`, {
+      const response = await apiFetch(`${API_BASE}/status`, {
         signal: controller.signal,
         headers: {
           'Cache-Control': 'no-cache',
@@ -175,7 +178,7 @@ export function useMarketData() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-      const response = await fetch(`${API_BASE}/market-time`, {
+      const response = await apiFetch(`${API_BASE}/market-time`, {
         signal: controller.signal,
         headers: {
           'Cache-Control': 'no-cache',
@@ -243,37 +246,59 @@ export function useMarketData() {
       return;
     }
 
-    // Initial load with error handling (force fetch on mount)
-    const isInitialMount = isInitialMountRef.current;
-    if (isInitialMount) {
-      isInitialMountRef.current = false;
-      Promise.all([checkStatus(true), updateMarketTime(true)])
-        .then((results) => {
-          // Only show success message if both calls succeeded and killswitch is still not active
-          const statusSuccess = results[0] !== null;
-          if (!isKilled && statusSuccess) {
-            addActivity('System initialized and connected', 'success');
-          } else if (!statusSuccess) {
-            addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
-          }
-        })
-        .catch((error) => {
-          console.error('[useMarketData] Initial load error:', error);
-          addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
-        });
-    }
+    let statusInterval: NodeJS.Timeout;
+    let marketTimeCheckInterval: NodeJS.Timeout;
+    let isActive = true;
 
-    // Set up status check interval (every 30 seconds)
-    const statusInterval = setInterval(() => {
-      checkStatus(false); // Use cache if available
-    }, UPDATE_INTERVALS.STATUS);
+    const startPolling = async () => {
+      const isReady = await waitForBackendReady();
+      if (!isActive) return;
 
-    // Check every minute if we need to update market time (at 9:15 AM or 3:30 PM)
-    const marketTimeCheckInterval = setInterval(() => {
-      if (shouldUpdateMarketTime()) {
-        updateMarketTime(true); // Force update at market open/close
+      if (!isReady) {
+        if (!isKilled) {
+          addActivity('Failed to connect to backend API after full startup wait.', 'error');
+          setConnectionStatus('disconnected');
+          setIsConnected(false);
+        }
+        return;
       }
-    }, 60000); // Check every minute
+
+      // Initial load with error handling (force fetch on mount)
+      const isInitialMount = isInitialMountRef.current;
+      if (isInitialMount) {
+        isInitialMountRef.current = false;
+        Promise.all([checkStatus(true), updateMarketTime(true)])
+          .then((results) => {
+            if (!isActive) return;
+            // Only show success message if both calls succeeded and killswitch is still not active
+            const statusSuccess = results[0] !== null;
+            if (!isKilled && statusSuccess) {
+              addActivity('System initialized and connected', 'success');
+            } else if (!statusSuccess) {
+              addActivity('Failed to connect to backend API. Please check if the server is running.', 'error');
+            }
+          })
+          .catch((error) => {
+            if (!isActive) return;
+            console.error('[useMarketData] Initial load error:', error);
+            addActivity('Failed to initialize system. Please check your connection and ensure the backend server is running.', 'error');
+          });
+      }
+
+      // Set up status check interval (every 30 seconds)
+      statusInterval = setInterval(() => {
+        checkStatus(false); // Use cache if available
+      }, UPDATE_INTERVALS.STATUS);
+
+      // Check every minute if we need to update market time (at 9:15 AM or 3:30 PM)
+      marketTimeCheckInterval = setInterval(() => {
+        if (shouldUpdateMarketTime()) {
+          updateMarketTime(true); // Force update at market open/close
+        }
+      }, 60000); // Check every minute
+    };
+
+    startPolling();
 
     // Handle visibility change (page refresh/focus) with debouncing
     const handleVisibilityChange = () => {
@@ -300,8 +325,9 @@ export function useMarketData() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      clearInterval(statusInterval);
-      clearInterval(marketTimeCheckInterval);
+      isActive = false;
+      if (statusInterval) clearInterval(statusInterval);
+      if (marketTimeCheckInterval) clearInterval(marketTimeCheckInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (visibilityDebounceRef.current) {
         clearTimeout(visibilityDebounceRef.current);

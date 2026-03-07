@@ -18,10 +18,12 @@ import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import { io, Socket } from 'socket.io-client';
 import './automate.css';
+import { apiFetch } from '../lib/apiClient';
 
-const fetcher = (url: string) => fetch(url, { cache: 'no-store' }).then(r => r.json());
+
+const fetcher = (url: string) => apiFetch(url, { cache: 'no-store' }).then(r => r.json());
 const authFetcher = ([url, token]: [string, string]) =>
-    fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
+    apiFetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
         if (!r.ok) throw new Error('Network error');
         return r.json();
     });
@@ -541,7 +543,7 @@ export default function AutomatePage() {
         if (!selectedInstrument) return;
         setIsActivatingSession(true);
         try {
-            const res = await fetch(`/api/v1/strategies/${strategyId}/activate`, {
+            const res = await apiFetch(`/api/v1/strategies/${strategyId}/activate`, {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -569,7 +571,7 @@ export default function AutomatePage() {
         if (!symbolIdToUse) return;
         setIsStartingSession(true);
         try {
-            const res = await fetch(`/api/v1/sessions/start`, {
+            const res = await apiFetch(`/api/v1/sessions/start`, {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -595,7 +597,7 @@ export default function AutomatePage() {
     const handleStopTradeSession = async (sessionId: string) => {
         setIsStoppingSession(true);
         try {
-            const res = await fetch(`/api/v1/sessions/stop/${sessionId}`, {
+            const res = await apiFetch(`/api/v1/sessions/stop/${sessionId}`, {
                 method: 'PATCH',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -621,7 +623,7 @@ export default function AutomatePage() {
         if (!selectedStrategyTab) return;
         setIsSavingLots(true);
         try {
-            const res = await fetch(`/api/v1/strategies/instance/${selectedStrategyTab.instance_id}`, {
+            const res = await apiFetch(`/api/v1/strategies/instance/${selectedStrategyTab.instance_id}`, {
                 method: 'PATCH',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -788,7 +790,7 @@ export default function AutomatePage() {
 
         try {
             const action = isCurrentEngineActive ? 'stop' : 'start';
-            const res = await fetch(`/api/v1/automation/engine/${activeEngine.toLowerCase()}/${action}`, {
+            const res = await apiFetch(`/api/v1/automation/engine/${activeEngine.toLowerCase()}/${action}`, {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,
@@ -1710,7 +1712,7 @@ export default function AutomatePage() {
                     ? 'http://localhost:3000'
                     : '';
 
-                const response = await fetch(`${apiBaseUrl}/api/v1/market/symbols?q=${encodeURIComponent(searchQuery)}`);
+                const response = await apiFetch(`${apiBaseUrl}/api/v1/market/symbols?q=${encodeURIComponent(searchQuery)}`);
                 if (response.ok) {
                     const resData = await response.json();
                     if (resData.success) {

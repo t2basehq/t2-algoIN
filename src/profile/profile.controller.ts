@@ -64,7 +64,7 @@ export class ProfileController {
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly telegramNotificationService: TelegramNotificationService,
-    ) {}
+    ) { }
 
     /**
      * GET /api/v1/profile
@@ -197,7 +197,7 @@ export class ProfileController {
             if (updateData.telegram_chat_id !== undefined) {
                 profileData.telegram_chat_id =
                     updateData.telegram_chat_id === null ||
-                    updateData.telegram_chat_id === ''
+                        updateData.telegram_chat_id === ''
                         ? null
                         : updateData.telegram_chat_id;
             }
@@ -656,41 +656,26 @@ export class ProfileController {
         @CurrentUserId() userId: string,
     ): Promise<DhanProfileResponseDto> {
         const startTime = Date.now();
-        this.logger.log(
-            `[dhan-profile] STEP 1: API called for user: ${userId} at ${new Date().toISOString()}`,
-        );
 
         try {
             // STEP 2: Validate userId
-            this.logger.log(`[dhan-profile] STEP 2: Validating userId...`);
+
             if (!userId || typeof userId !== 'string') {
-                this.logger.error(
-                    `[dhan-profile] STEP 2 FAILED: Invalid userId provided: ${userId} (type: ${typeof userId})`,
-                );
                 throw new HttpException(
                     'Invalid user ID. Please authenticate again.',
                     HttpStatus.UNAUTHORIZED,
                 );
             }
-            this.logger.log(
-                `[dhan-profile] STEP 2 SUCCESS: userId validated (length: ${userId.length})`,
-            );
 
             // STEP 3: Fetch profile from database
-            this.logger.log(
-                `[dhan-profile] STEP 3: Fetching profile from database...`,
-            );
+
             const profileFetchStart = Date.now();
             const profileRaw = await this.supabaseService.getProfileRaw(userId);
             const profileFetchTime = Date.now() - profileFetchStart;
-            this.logger.log(
-                `[dhan-profile] STEP 3 COMPLETE: Profile fetch took ${profileFetchTime}ms. Profile exists: ${!!profileRaw}`,
-            );
+
 
             if (!profileRaw) {
-                this.logger.error(
-                    `[dhan-profile] STEP 3 FAILED: No profile found in database for user ${userId}`,
-                );
+
                 throw new HttpException(
                     'DhanHQ access token not found. Please set your credentials in the profile settings.',
                     HttpStatus.BAD_REQUEST,
@@ -698,38 +683,22 @@ export class ProfileController {
             }
 
             if (!profileRaw.dhan_access_token) {
-                this.logger.error(
-                    `[dhan-profile] STEP 3 FAILED: Profile exists but dhan_access_token is missing for user ${userId}. Profile keys: ${Object.keys(profileRaw).join(', ')}`,
-                );
                 throw new HttpException(
                     'DhanHQ access token not found. Please set your credentials in the profile settings.',
                     HttpStatus.BAD_REQUEST,
                 );
             }
-            this.logger.log(
-                `[dhan-profile] STEP 3 SUCCESS: Token found in profile (encrypted length: ${profileRaw.dhan_access_token?.length || 0})`,
-            );
 
             // STEP 4: Decrypt the access token
-            this.logger.log(
-                `[dhan-profile] STEP 4: Decrypting access token...`,
-            );
+
             const decryptStart = Date.now();
             let accessToken: string;
             try {
                 accessToken = await decrypt(profileRaw.dhan_access_token);
                 const decryptTime = Date.now() - decryptStart;
-                this.logger.log(
-                    `[dhan-profile] STEP 4 SUCCESS: Token decrypted in ${decryptTime}ms. Decrypted length: ${accessToken.length}`,
-                );
+
             } catch (decryptError) {
                 const decryptTime = Date.now() - decryptStart;
-                this.logger.error(
-                    `[dhan-profile] STEP 4 FAILED: Decryption failed after ${decryptTime}ms for user ${userId}:`,
-                    decryptError instanceof Error
-                        ? decryptError.message
-                        : String(decryptError),
-                );
                 throw new HttpException(
                     'Failed to decrypt access token. Please update your credentials.',
                     HttpStatus.INTERNAL_SERVER_ERROR,
@@ -737,15 +706,13 @@ export class ProfileController {
             }
 
             // STEP 5: Prepare DhanHQ API request
-            this.logger.log(
-                `[dhan-profile] STEP 5: Preparing DhanHQ API request...`,
-            );
+
             const dhanConfig = config.dhan;
             const apiUrl = `${dhanConfig.baseUrl}/v2/profile`;
-            this.logger.log(`[dhan-profile] STEP 5: API URL: ${apiUrl}`);
+
 
             // STEP 6: Call DhanHQ API
-            this.logger.log(`[dhan-profile] STEP 6: Calling DhanHQ API...`);
+
             const apiCallStart = Date.now();
             const response = await fetch(apiUrl, {
                 method: 'GET',
@@ -755,17 +722,12 @@ export class ProfileController {
                 },
             });
             const apiCallTime = Date.now() - apiCallStart;
-            this.logger.log(
-                `[dhan-profile] STEP 6 COMPLETE: DhanHQ API responded in ${apiCallTime}ms. Status: ${response.status} ${response.statusText}`,
-            );
+
 
             if (!response.ok) {
                 const errorTextStart = Date.now();
                 const errorText = await response.text();
                 const errorTextTime = Date.now() - errorTextStart;
-                this.logger.error(
-                    `[dhan-profile] STEP 6 FAILED: DhanHQ API error (${response.status}) - Response read in ${errorTextTime}ms. Error: ${errorText.substring(0, 200)}`,
-                );
 
                 // Handle 401 errors (invalid/expired token) with structured response
                 if (response.status === 401) {
@@ -782,14 +744,10 @@ export class ProfileController {
                                 await this.telegramNotificationService.sendTokenExpiredNotification(
                                     userId,
                                 );
-                                this.logger.log(
-                                    `[dhan-profile] Telegram notification sent for expired token to user ${userId}`,
-                                );
+
                             } catch (telegramError: any) {
                                 // Silent error handling - don't fail API call if Telegram fails
-                                this.logger.debug(
-                                    `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
-                                );
+
                             }
 
                             return {
@@ -812,14 +770,10 @@ export class ProfileController {
                                 await this.telegramNotificationService.sendTokenExpiredNotification(
                                     userId,
                                 );
-                                this.logger.log(
-                                    `[dhan-profile] Telegram notification sent for expired token to user ${userId}`,
-                                );
+
                             } catch (telegramError: any) {
                                 // Silent error handling - don't fail API call if Telegram fails
-                                this.logger.debug(
-                                    `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
-                                );
+
                             }
 
                             return {
@@ -835,9 +789,7 @@ export class ProfileController {
                 }
 
                 // For other errors, throw exception as before
-                this.logger.error(
-                    `[dhan-profile] STEP 6: Throwing exception for non-401 error`,
-                );
+
                 throw new HttpException(
                     `DhanHQ API error: ${response.status} - ${errorText}`,
                     HttpStatus.BAD_GATEWAY,
@@ -845,20 +797,13 @@ export class ProfileController {
             }
 
             // STEP 7: Parse response JSON
-            this.logger.log(
-                `[dhan-profile] STEP 7: Parsing DhanHQ API response JSON...`,
-            );
+
             const parseStart = Date.now();
             const data = await response.json();
             const parseTime = Date.now() - parseStart;
-            this.logger.log(
-                `[dhan-profile] STEP 7 SUCCESS: JSON parsed in ${parseTime}ms. Data keys: ${Object.keys(data || {}).join(', ')}`,
-            );
 
             // STEP 8: Prepare response data
-            this.logger.log(
-                `[dhan-profile] STEP 8: Preparing response data...`,
-            );
+
             const prepareStart = Date.now();
             // Add status field to indicate token is active when response is successful
             // Ensure status is explicitly set to 'Active' for valid token responses
@@ -875,27 +820,17 @@ export class ProfileController {
                     await this.telegramNotificationService.sendTokenExpiredNotification(
                         userId,
                     );
-                    this.logger.log(
-                        `[dhan-profile] Telegram notification sent for expired token (from response) to user ${userId}`,
-                    );
                 } catch (telegramError: any) {
                     // Silent error handling - don't fail API call if Telegram fails
-                    this.logger.debug(
-                        `[dhan-profile] Failed to send Telegram notification: ${telegramError.message}`,
-                    );
+
                 }
             }
 
             const prepareTime = Date.now() - prepareStart;
-            this.logger.log(
-                `[dhan-profile] STEP 8 SUCCESS: Response prepared in ${prepareTime}ms. Status: ${responseData.status}, Keys: ${Object.keys(responseData).join(', ')}`,
-            );
 
             // STEP 9: Return success response
             const totalTime = Date.now() - startTime;
-            this.logger.log(
-                `[dhan-profile] STEP 9: Returning success response. Total API time: ${totalTime}ms`,
-            );
+
 
             return {
                 success: true,
@@ -904,22 +839,12 @@ export class ProfileController {
             };
         } catch (error) {
             const totalTime = Date.now() - startTime;
-            this.logger.error(
-                `[dhan-profile] ERROR: Exception caught after ${totalTime}ms`,
-            );
+
 
             if (error instanceof HttpException) {
-                this.logger.error(
-                    `[dhan-profile] ERROR: HttpException - ${error.message}, Status: ${error.getStatus()}`,
-                );
                 throw error;
             }
 
-            this.logger.error(
-                `[dhan-profile] ERROR: Unexpected error after ${totalTime}ms:`,
-                error instanceof Error ? error.message : String(error),
-                error instanceof Error ? error.stack : undefined,
-            );
             throw new HttpException(
                 'Failed to fetch DhanHQ profile',
                 HttpStatus.INTERNAL_SERVER_ERROR,

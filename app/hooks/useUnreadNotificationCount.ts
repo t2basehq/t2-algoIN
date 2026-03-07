@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '../lib/apiClient';
+
 
 export function useUnreadNotificationCount() {
   const { session } = useAuth();
@@ -16,7 +19,7 @@ export function useUnreadNotificationCount() {
 
     setIsLoading(true);
     try {
-      const response = await fetch('/api/v1/notifications/unread-count', {
+      const response = await apiFetch('/api/v1/notifications/unread-count', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
@@ -43,14 +46,29 @@ export function useUnreadNotificationCount() {
   }, [session?.access_token]);
 
   useEffect(() => {
-    fetchUnreadCount();
-    
-    // Poll for updates every 30 seconds
-    const interval = setInterval(() => {
-      fetchUnreadCount();
-    }, 30000);
+    let interval: NodeJS.Timeout;
+    let isActive = true;
 
-    return () => clearInterval(interval);
+    const startPolling = async () => {
+      const isReady = await waitForBackendReady();
+      if (!isActive) return;
+
+      if (isReady) {
+        fetchUnreadCount();
+        
+        // Poll for updates every 30 seconds
+        interval = setInterval(() => {
+          fetchUnreadCount();
+        }, 30000);
+      }
+    };
+    
+    startPolling();
+
+    return () => {
+      isActive = false;
+      if (interval) clearInterval(interval);
+    };
   }, [fetchUnreadCount]);
 
   return { unreadCount, isLoading, refetch: fetchUnreadCount };

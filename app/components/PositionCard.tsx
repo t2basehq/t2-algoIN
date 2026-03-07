@@ -6,6 +6,9 @@ import { MarketData } from '../hooks/useDhanMarketData';
 import { MarketDataMap } from '../hooks/useMarketDataForOrders';
 import { useSpotPrice } from '../hooks/useSpotPrice';
 import ConfirmationDialog from './ConfirmationDialog';
+import CustomLoader from './CustomLoader';
+import { apiFetch } from '../lib/apiClient';
+
 
 interface Order {
     orderId: string;
@@ -221,7 +224,7 @@ export default function PositionCard({
     useEffect(() => {
         const fetchPrimaryInstrument = async () => {
             try {
-                const response = await fetch(
+                const response = await apiFetch(
                     '/api/v1/market/primary-instrument',
                 );
                 if (response.ok) {
@@ -515,7 +518,7 @@ export default function PositionCard({
                 s2Value = parsed;
             }
 
-            const response = await fetch(`/api/v1/orders/${order.orderId}`, {
+            const response = await apiFetch(`/api/v1/orders/${order.orderId}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -531,7 +534,7 @@ export default function PositionCard({
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(
                     errorData.message ||
-                        `HTTP ${response.status}: Failed to update order`,
+                    `HTTP ${response.status}: Failed to update order`,
                 );
             }
 
@@ -559,7 +562,7 @@ export default function PositionCard({
     const handleStopComparingConfirm = async () => {
         setIsStopping(true);
         try {
-            const response = await fetch(
+            const response = await apiFetch(
                 `/api/v1/orders/${order.orderId}/stop-comparing`,
                 {
                     method: 'POST',
@@ -573,7 +576,7 @@ export default function PositionCard({
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(
                     errorData.message ||
-                        `HTTP ${response.status}: Failed to stop comparing`,
+                    `HTTP ${response.status}: Failed to stop comparing`,
                 );
             }
 
@@ -608,7 +611,7 @@ export default function PositionCard({
 
         setIsDeleting(true);
         try {
-            const response = await fetch(
+            const response = await apiFetch(
                 `/api/v1/orders/${order.orderId}/swing/${deleteSwingType}/delete`,
                 {
                     method: 'POST',
@@ -622,7 +625,7 @@ export default function PositionCard({
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(
                     errorData.message ||
-                        `HTTP ${response.status}: Failed to delete swing`,
+                    `HTTP ${response.status}: Failed to delete swing`,
                 );
             }
 
@@ -756,9 +759,9 @@ export default function PositionCard({
                                     : isOrderConnected && !!orderMarketData;
                                 const hasPrice =
                                     displayMarketData?.data?.lastTradedPrice !==
-                                        undefined &&
+                                    undefined &&
                                     displayMarketData?.data?.lastTradedPrice !==
-                                        null;
+                                    null;
                                 const livePrice = hasPrice
                                     ? displayMarketData.data.lastTradedPrice
                                     : null;
@@ -843,8 +846,8 @@ export default function PositionCard({
                                             {hasPrice
                                                 ? formatCurrency(livePrice)
                                                 : isConnected
-                                                  ? '—'
-                                                  : 'Connecting...'}
+                                                    ? '—'
+                                                    : 'Connecting...'}
                                         </span>
                                     </div>
                                 );
@@ -889,7 +892,7 @@ export default function PositionCard({
                                         fontWeight: '600',
                                         color:
                                             order.s1_sp_data !== null &&
-                                            order.s1_sp_data !== undefined
+                                                order.s1_sp_data !== undefined
                                                 ? '#10b981'
                                                 : '#64748b',
                                         fontFamily:
@@ -898,10 +901,10 @@ export default function PositionCard({
                                     }}
                                 >
                                     {order.s1_sp_data !== null &&
-                                    order.s1_sp_data !== undefined
+                                        order.s1_sp_data !== undefined
                                         ? formatCurrency(
-                                              Number(order.s1_sp_data),
-                                          )
+                                            Number(order.s1_sp_data),
+                                        )
                                         : '—'}
                                 </span>
                                 {/* Comparing Indicator for Swing 1 */}
@@ -1033,8 +1036,8 @@ export default function PositionCard({
                                         fontWeight: '600',
                                         color:
                                             order.is_s2 &&
-                                            order.s2_sp_data !== null &&
-                                            order.s2_sp_data !== undefined
+                                                order.s2_sp_data !== null &&
+                                                order.s2_sp_data !== undefined
                                                 ? '#3b82f6'
                                                 : '#64748b',
                                         fontFamily:
@@ -1043,11 +1046,11 @@ export default function PositionCard({
                                     }}
                                 >
                                     {order.is_s2 &&
-                                    order.s2_sp_data !== null &&
-                                    order.s2_sp_data !== undefined
+                                        order.s2_sp_data !== null &&
+                                        order.s2_sp_data !== undefined
                                         ? formatCurrency(
-                                              Number(order.s2_sp_data),
-                                          )
+                                            Number(order.s2_sp_data),
+                                        )
                                         : '—'}
                                 </span>
                                 {/* Comparing Indicator for Swing 2 */}
@@ -1314,8 +1317,8 @@ export default function PositionCard({
                                                 fontWeight: '600',
                                                 color:
                                                     spotPrice !== null &&
-                                                    spotPrice !== undefined &&
-                                                    isSpotPriceSupported
+                                                        spotPrice !== undefined &&
+                                                        isSpotPriceSupported
                                                         ? '#10b981'
                                                         : '#64748b',
                                                 lineHeight: '1',
@@ -1328,8 +1331,8 @@ export default function PositionCard({
                                                 ? '—'
                                                 : spotPrice !== null &&
                                                     spotPrice !== undefined
-                                                  ? formatCurrency(spotPrice)
-                                                  : '—'}
+                                                    ? formatCurrency(spotPrice)
+                                                    : '—'}
                                         </div>
                                         {spotPrice !== null &&
                                             spotPrice !== undefined &&
@@ -1435,7 +1438,7 @@ export default function PositionCard({
                                             </label>
                                             {order.s2_sp_data !== null &&
                                                 order.s2_sp_data !==
-                                                    undefined && (
+                                                undefined && (
                                                     <button
                                                         onClick={() =>
                                                             handleDeleteSwingClick(
@@ -1537,7 +1540,7 @@ export default function PositionCard({
                                 >
                                     {isSaving ? (
                                         <>
-                                            <span className="button-spinner"></span>
+                                            <CustomLoader size="sm" color="var(--primary-color)" />
                                             <span>Saving...</span>
                                         </>
                                     ) : (
