@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRouter, usePathname } from 'next/navigation';
 import { isSupabaseConfigured } from '../lib/supabase';
+import CustomLoader from '../components/CustomLoader';
 
 export default function LoginPage() {
     const {
@@ -56,7 +57,7 @@ export default function LoginPage() {
             console.error('Sign in error:', err);
             setError(
                 err.message ||
-                    'Failed to sign in with Google. Please try again.',
+                'Failed to sign in with Google. Please try again.',
             );
             setIsSigningIn(false);
         }
@@ -69,7 +70,7 @@ export default function LoginPage() {
                     <div className="login-container">
                         <div className="login-card">
                             <div className="login-loading">
-                                <div className="spinner"></div>
+                                <CustomLoader size="md" color="var(--primary-color)" />
                                 <p>Loading...</p>
                             </div>
                         </div>
@@ -205,7 +206,7 @@ export default function LoginPage() {
                         >
                             {isSigningIn ? (
                                 <>
-                                    <div className="button-spinner"></div>
+                                    <CustomLoader size="sm" color="var(--primary-color)" />
                                     <span>Signing in...</span>
                                 </>
                             ) : (

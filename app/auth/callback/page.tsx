@@ -10,6 +10,7 @@ import { useEffect, Suspense, useState, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
+import CustomLoader from '../../components/CustomLoader';
 
 function AuthCallbackContent() {
     const router = useRouter();
@@ -147,15 +148,15 @@ function AuthCallbackContent() {
         return (
             <div className="container">
                 <main>
-                    <div style={{ 
-                        display: 'flex', 
-                        justifyContent: 'center', 
-                        alignItems: 'center', 
+                    <div style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
                         minHeight: '100vh',
                         flexDirection: 'column',
                         gap: '1rem'
                     }}>
-                        <div className="spinner"></div>
+                        <CustomLoader size="md" color="var(--primary-color)" />
                         <p>Completing sign in...</p>
                     </div>
                 </main>
@@ -172,15 +173,15 @@ export default function AuthCallbackPage() {
         <Suspense fallback={
             <div className="container">
                 <main>
-                    <div style={{ 
-                        display: 'flex', 
-                        justifyContent: 'center', 
-                        alignItems: 'center', 
+                    <div style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
                         minHeight: '100vh',
                         flexDirection: 'column',
                         gap: '1rem'
                     }}>
-                        <div className="spinner"></div>
+                        <CustomLoader size="md" color="var(--primary-color)" />
                         <p>Loading...</p>
                     </div>
                 </main>

@@ -1,11 +1,12 @@
 'use client';
 
+import CustomLoader from './CustomLoader';
 import { useSystemHealth } from '../hooks/useSystemHealth';
 
 interface MarketStatusCardProps {
-  exchange?: string;
-  marketHours?: string;
-  isMarketOpen?: boolean;
+    exchange?: string;
+    marketHours?: string;
+    isMarketOpen?: boolean;
 }
 
 /**
@@ -110,18 +111,18 @@ function getWorkersHealthStatus(
     const isOrdersPollingWorking = ordersPolling.status === 'idle'
         ? true
         : ordersPolling.lastHeartbeatAt
-        ? new Date(ordersPolling.lastHeartbeatAt).getTime() > fiveMinutesAgo
-        : false;
+            ? new Date(ordersPolling.lastHeartbeatAt).getTime() > fiveMinutesAgo
+            : false;
 
     const isMarketFeedWorking = marketFeedWorker.lastHeartbeatAt
         ? new Date(marketFeedWorker.lastHeartbeatAt).getTime() > fiveMinutesAgo
         : false;
 
-    const isTpEngineWorking = tpEngine.status === 'idle' 
+    const isTpEngineWorking = tpEngine.status === 'idle'
         ? true
         : tpEngine.lastHeartbeatAt
-        ? new Date(tpEngine.lastHeartbeatAt).getTime() > fiveMinutesAgo
-        : false;
+            ? new Date(tpEngine.lastHeartbeatAt).getTime() > fiveMinutesAgo
+            : false;
 
     const isNotificationsWorking = notifications.lastHeartbeatAt
         ? new Date(notifications.lastHeartbeatAt).getTime() > fiveMinutesAgo
@@ -242,17 +243,16 @@ function CompactSystemHealth() {
 
     if (isLoading && healthItems.length === 0) {
         return (
-            <div style={{ 
-                display: 'flex', 
-                justifyContent: 'center', 
+            <div style={{
+                display: 'flex',
+                justifyContent: 'center',
                 alignItems: 'center',
                 gap: '0.5rem',
                 padding: '0.5rem 0',
                 fontSize: '0.75rem',
                 color: 'var(--text-tertiary)'
             }}>
-                <div className="animate-spin rounded-full h-3 w-3 border-b-2" 
-                     style={{ borderColor: 'var(--primary-color)' }}></div>
+                <CustomLoader size="sm" color="var(--primary-color)" />
                 <span>Loading...</span>
             </div>
         );
@@ -276,11 +276,11 @@ function CompactSystemHealth() {
         }}>
             {healthItems.map((item) => {
                 const statusColor = getStatusColor(item.status);
-                const statusText = item.status === 'green' 
-                    ? 'Operational' 
-                    : item.status === 'yellow' 
-                    ? 'Degraded' 
-                    : 'Down';
+                const statusText = item.status === 'green'
+                    ? 'Operational'
+                    : item.status === 'yellow'
+                        ? 'Degraded'
+                        : 'Down';
                 return (
                     <div
                         key={item.label}
@@ -297,11 +297,11 @@ function CompactSystemHealth() {
                             style={{
                                 fontSize: '1.5rem',
                                 lineHeight: 1,
-                                filter: item.status === 'green' 
-                                    ? 'none' 
+                                filter: item.status === 'green'
+                                    ? 'none'
                                     : item.status === 'yellow'
-                                    ? 'grayscale(0.3) brightness(0.9)'
-                                    : 'grayscale(0.6) brightness(0.7)',
+                                        ? 'grayscale(0.3) brightness(0.9)'
+                                        : 'grayscale(0.6) brightness(0.7)',
                                 transition: 'all 0.3s ease',
                             }}
                         >
@@ -335,30 +335,30 @@ function CompactSystemHealth() {
 }
 
 export default function MarketStatusCard({
-  exchange = 'NSE',
-  marketHours = '09:15 - 15:30 IST',
+    exchange = 'NSE',
+    marketHours = '09:15 - 15:30 IST',
 }: MarketStatusCardProps) {
 
-  return (
-    <div className="card market-status-card">
-      <div className="card-header">
-        <h2>Market Status</h2>
-        <span className="card-icon">📊</span>
-      </div>
-      <div className="card-content">
-        <CompactSystemHealth />
-        <div className="market-info">
-          <div className="info-item">
-            <span className="label">Exchange:</span>
-            <span className="value">{exchange}</span>
-          </div>
-          <div className="info-item">
-            <span className="label">Market Hours:</span>
-            <span className="value">{marketHours}</span>
-          </div>
+    return (
+        <div className="card market-status-card">
+            <div className="card-header">
+                <h2>Market Status</h2>
+                <span className="card-icon">📊</span>
+            </div>
+            <div className="card-content">
+                <CompactSystemHealth />
+                <div className="market-info">
+                    <div className="info-item">
+                        <span className="label">Exchange:</span>
+                        <span className="value">{exchange}</span>
+                    </div>
+                    <div className="info-item">
+                        <span className="label">Market Hours:</span>
+                        <span className="value">{marketHours}</span>
+                    </div>
+                </div>
+            </div>
         </div>
-      </div>
-    </div>
-  );
+    );
 }
 

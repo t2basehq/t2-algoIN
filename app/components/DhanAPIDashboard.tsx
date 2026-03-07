@@ -6,6 +6,7 @@ import { useDhanCredentials } from '../hooks/useDhanCredentials';
 import { useAuth } from '../contexts/AuthContext';
 import TelegramConnectionModal from './TelegramConnectionModal';
 import ActiveStrategies from './ActiveStrategies';
+import CustomLoader from './CustomLoader';
 
 export default function DhanAPIDashboard() {
     const { profileData, isLoading, error, refreshProfile } = useDhanProfile();
@@ -457,7 +458,7 @@ export default function DhanAPIDashboard() {
                     <div className="dhan-table-container">
                         {credentialsLoading ? (
                             <div className="dhan-loading">
-                                <div className="spinner"></div>
+                                <CustomLoader size="md" color="var(--primary-color)" />
                                 <p>Loading credentials...</p>
                             </div>
                         ) : (

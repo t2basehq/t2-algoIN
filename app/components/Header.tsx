@@ -1,5 +1,6 @@
 'use client';
 
+import CustomLoader from './CustomLoader';
 import { useDhanMarketData } from '../hooks/useDhanMarketData';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
@@ -293,39 +294,38 @@ export default function Header({ connectionStatus }: HeaderProps) {
                     <div className="nifty-indicator">
                         <span className="nifty-label">Nifty 50</span>
                         <span
-                            className={`nifty-value ${
-                                isKilled
+                            className={`nifty-value ${isKilled
                                     ? 'killed'
                                     : !isMarketDataConnected
-                                      ? ''
-                                      : !isSubscriptionEnabled
-                                        ? 'paused'
-                                        : priceChange.direction === 'up'
-                                          ? 'price-up'
-                                          : priceChange.direction === 'down'
-                                            ? 'price-down'
-                                            : ''
-                            }`}
+                                        ? ''
+                                        : !isSubscriptionEnabled
+                                            ? 'paused'
+                                            : priceChange.direction === 'up'
+                                                ? 'price-up'
+                                                : priceChange.direction === 'down'
+                                                    ? 'price-down'
+                                                    : ''
+                                }`}
                         >
                             {isKilled ? (
                                 lastKnownPrice !== null ||
-                                (crudeoilPrice !== undefined &&
-                                    crudeoilPrice !== null) ? (
+                                    (crudeoilPrice !== undefined &&
+                                        crudeoilPrice !== null) ? (
                                     formattedPrice
                                 ) : (
                                     '--'
                                 )
                             ) : !isMarketDataConnected ? (
-                                <span className="nifty-loader"></span>
+                                <CustomLoader size="sm" />
                             ) : !isSubscriptionEnabled ? (
                                 'Paused'
                             ) : !isSubscribed ? (
-                                <span className="nifty-loader"></span>
+                                <CustomLoader size="sm" />
                             ) : crudeoilPrice !== undefined &&
-                              crudeoilPrice !== null ? (
+                                crudeoilPrice !== null ? (
                                 formattedPrice
                             ) : isPriceLoading ? (
-                                <span className="nifty-loader"></span>
+                                <CustomLoader size="sm" />
                             ) : (
                                 '--'
                             )}
@@ -372,20 +372,19 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         }}
                     >
                         <span
-                            className={`market-status-dot ${
-                                isPreMarket
+                            className={`market-status-dot ${isPreMarket
                                     ? 'market-pre-market'
                                     : isMarketOpen
-                                      ? 'market-open'
-                                      : 'market-closed'
-                            }`}
+                                        ? 'market-open'
+                                        : 'market-closed'
+                                }`}
                         ></span>
                         <span className="market-status-text">
                             {isPreMarket
                                 ? 'Pre Market Session'
                                 : isMarketOpen
-                                  ? 'Market Open'
-                                  : 'Market Closed'}
+                                    ? 'Market Open'
+                                    : 'Market Closed'}
                         </span>
                     </div>
                     <div
@@ -399,13 +398,12 @@ export default function Header({ connectionStatus }: HeaderProps) {
                         }}
                     >
                         <span
-                            className={`status-dot ${
-                                connectionStatus === 'connected'
+                            className={`status-dot ${connectionStatus === 'connected'
                                     ? 'connected'
                                     : connectionStatus === 'disconnected'
-                                      ? 'disconnected'
-                                      : ''
-                            }`}
+                                        ? 'disconnected'
+                                        : ''
+                                }`}
                             style={{
                                 opacity: 1,
                                 filter: 'none',

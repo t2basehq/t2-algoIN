@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '../contexts/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
+import CustomLoader from './CustomLoader';
 
 interface ProtectedRouteProps {
     children: React.ReactNode;
@@ -181,7 +182,7 @@ export default function ProtectedRoute({
             <div className="container">
                 <main>
                     <div className="loading-container">
-                        <div className="spinner"></div>
+                        <CustomLoader size="lg" color="var(--primary-color)" />
                         <p>Loading...</p>
                     </div>
                 </main>

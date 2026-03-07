@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import CustomLoader from './CustomLoader';
 
 interface ConfirmationDialogProps {
     isOpen: boolean;
@@ -60,7 +61,7 @@ export default function ConfirmationDialog({
 
     return (
         <div className="confirmation-dialog-backdrop" onClick={onCancel}>
-            <div 
+            <div
                 className="confirmation-dialog"
                 onClick={(e) => e.stopPropagation()}
             >
@@ -70,11 +71,11 @@ export default function ConfirmationDialog({
                     </span>
                     <h3 className="confirmation-dialog-title">{title}</h3>
                 </div>
-                
+
                 <div className="confirmation-dialog-body">
                     <p className="confirmation-dialog-message">{message}</p>
                 </div>
-                
+
                 <div className="confirmation-dialog-footer">
                     <button
                         className="confirmation-dialog-button cancel-button"
@@ -90,14 +91,7 @@ export default function ConfirmationDialog({
                     >
                         {isLoading ? (
                             <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span 
-                                    className="button-spinner" 
-                                    style={{ 
-                                        width: '16px', 
-                                        height: '16px',
-                                        borderWidth: '2px',
-                                    }}
-                                ></span>
+                                <CustomLoader size="sm" color="inherit" />
                                 <span>Processing...</span>
                             </span>
                         ) : (
