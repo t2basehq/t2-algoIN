@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 /**
  * System Health Data Types
@@ -125,7 +127,7 @@ export function useSystemHealth(): UseSystemHealthReturn {
                 return new Promise((resolve) => {
                     setTimeout(async () => {
                         try {
-                            const response = await fetch(url);
+                            const response = await apiFetch(url);
                             resolve(response);
                         } catch (error) {
                             resolve({ ok: false, status: 500 } as Response);
@@ -135,7 +137,7 @@ export function useSystemHealth(): UseSystemHealthReturn {
             };
 
             const [healthRes, wsRes, dbRes, tradingRes, workersRes] = await Promise.allSettled([
-                fetch(`${API_BASE}/system/health`),
+                apiFetch(`${API_BASE}/system/health`),
                 fetchWithDelay(`${API_BASE}/system/websocket/status`, 100),
                 fetchWithDelay(`${API_BASE}/database/status`, 200),
                 fetchWithDelay(`${API_BASE}/trading/status`, 300),

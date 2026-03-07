@@ -6,6 +6,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update orders every 30 seconds (fallback polling)
@@ -93,7 +95,7 @@ export function useOrdersDataGlobal() {
                         method: 'GET',
                     };
 
-                    const response = await fetch(url, fetchOptions);
+                    const response = await apiFetch(url, fetchOptions);
                     clearTimeout(timeoutId);
 
                     if (!response.ok) {

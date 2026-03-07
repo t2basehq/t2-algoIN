@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ZoneData } from './ClientPage';
 import CustomLoader from '../../components/CustomLoader';
+import { apiFetch } from '';
+
 
 interface ViewZonesModalProps {
     isOpen: boolean;
@@ -28,7 +30,7 @@ export default function ViewZonesModal({ isOpen, onClose, onDeleteSuccess, instr
         e.stopPropagation();
         try {
             setDeletingId(zoneId);
-            const res = await fetch(`/api/v1/zones/${zoneId}`, {
+            const res = await apiFetch(`/api/v1/zones/${zoneId}`, {
                 method: 'DELETE',
             });
             if (res.ok) {

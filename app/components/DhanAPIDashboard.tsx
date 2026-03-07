@@ -7,6 +7,8 @@ import { useAuth } from '../contexts/AuthContext';
 import TelegramConnectionModal from './TelegramConnectionModal';
 import ActiveStrategies from './ActiveStrategies';
 import CustomLoader from './CustomLoader';
+import { apiFetch } from '';
+
 
 export default function DhanAPIDashboard() {
     const { profileData, isLoading, error, refreshProfile } = useDhanProfile();
@@ -383,7 +385,7 @@ export default function DhanAPIDashboard() {
 
             try {
                 setIsLoadingTelegram(true);
-                const response = await fetch('/api/v1/profile', {
+                const response = await apiFetch('/api/v1/profile', {
                     method: 'GET',
                     headers: {
                         Authorization: `Bearer ${session.access_token}`,
@@ -705,7 +707,7 @@ export default function DhanAPIDashboard() {
                     setShowTelegramModal(false);
                     // Refresh chat ID after modal closes
                     if (session?.access_token) {
-                        fetch('/api/v1/profile', {
+                        apiFetch('/api/v1/profile', {
                             method: 'GET',
                             headers: {
                                 Authorization: `Bearer ${session.access_token}`,

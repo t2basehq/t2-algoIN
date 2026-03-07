@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 const API_BASE = '/api/v1/market';
 
@@ -61,7 +63,7 @@ export function useGoldData() {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-            const response = await fetch(`${API_BASE}/data`, {
+            const response = await apiFetch(`${API_BASE}/data`, {
                 signal: controller.signal,
                 headers: {
                     'Cache-Control': 'no-cache',

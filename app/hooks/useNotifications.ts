@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { apiFetch } from '';
+
 
 export interface Notification {
   id: string;
@@ -44,7 +46,7 @@ export function useNotifications(): UseNotificationsReturn {
     setError(null);
 
     try {
-      const response = await fetch('/api/v1/notifications', {
+      const response = await apiFetch('/api/v1/notifications', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
@@ -81,7 +83,7 @@ export function useNotifications(): UseNotificationsReturn {
     if (!session?.access_token) return;
 
     try {
-      const response = await fetch(`/api/v1/notifications/${id}/read`, {
+      const response = await apiFetch(`/api/v1/notifications/${id}/read`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
@@ -112,7 +114,7 @@ export function useNotifications(): UseNotificationsReturn {
     if (!session?.access_token) return;
 
     try {
-      const response = await fetch('/api/v1/notifications/read-all', {
+      const response = await apiFetch('/api/v1/notifications/read-all', {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${session.access_token}`,

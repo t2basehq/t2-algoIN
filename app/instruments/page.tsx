@@ -9,6 +9,8 @@ import { useMarketData } from '../hooks/useMarketData';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
 import CustomLoader from '../components/CustomLoader';
+import { apiFetch } from '';
+
 
 interface SyncStatus {
     running: boolean;
@@ -74,7 +76,7 @@ export default function InstrumentsPage() {
         if (session?.access_token) {
             headers.set('Authorization', `Bearer ${session.access_token}`);
         }
-        return fetch(url, { ...options, headers, cache: 'no-store' });
+        return apiFetch(url, { ...options, headers, cache: 'no-store' });
     }, [session?.access_token]);
 
     // Initial Load & Poller

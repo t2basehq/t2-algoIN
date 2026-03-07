@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 export function useUnreadNotificationCount() {
   const { session } = useAuth();
@@ -17,7 +19,7 @@ export function useUnreadNotificationCount() {
 
     setIsLoading(true);
     try {
-      const response = await fetch('/api/v1/notifications/unread-count', {
+      const response = await apiFetch('/api/v1/notifications/unread-count', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${session.access_token}`,

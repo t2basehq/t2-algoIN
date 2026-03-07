@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { apiFetch } from '';
+
 
 interface ZoneRow {
     id: string;
@@ -80,7 +82,7 @@ export default function AddZoneModal({ isOpen, onClose, instrumentName, symbolId
         setError(null);
 
         try {
-            const res = await fetch('/api/v1/zones/bulk', {
+            const res = await apiFetch('/api/v1/zones/bulk', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ zones: payloadZones }),

@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 const API_BASE = '/api';
 const UPDATE_INTERVALS = {
@@ -88,7 +90,7 @@ export function useMarketData() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-      const response = await fetch(`${API_BASE}/status`, {
+      const response = await apiFetch(`${API_BASE}/status`, {
         signal: controller.signal,
         headers: {
           'Cache-Control': 'no-cache',
@@ -176,7 +178,7 @@ export function useMarketData() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-      const response = await fetch(`${API_BASE}/market-time`, {
+      const response = await apiFetch(`${API_BASE}/market-time`, {
         signal: controller.signal,
         headers: {
           'Cache-Control': 'no-cache',
