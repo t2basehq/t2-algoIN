@@ -10,9 +10,10 @@ import { StrikeSelectionModule } from '../strike-selection/strike-selection.modu
 import { PremiumModule } from '../premium/premium.module.js';
 import { SlModule } from '../sl/sl.module.js';
 import { CoreModule } from '../core/core.module.js';
+import { AutomationWebsocketModule } from '../automation/websocket/automation-websocket.module.js';
 
 @Module({
-    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule],
+    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, AutomationWebsocketModule],
     controllers: [SessionsController],
     providers: [
         SessionsService,

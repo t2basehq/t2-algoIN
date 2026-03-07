@@ -4,6 +4,7 @@ import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js'
 import { SupabaseService } from '../services/supabase.service.js';
 import { SessionEvents, SessionState } from './session.events.js';
 import type { SlCalculatedEvent } from './session.events.js';
+import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
 
 interface BreakoutSessionState {
     sessionId: string;
@@ -27,7 +28,8 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
     constructor(
         private readonly dhanWs: DhanHQWebSocketService,
         private readonly supabaseService: SupabaseService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly wsEmitter: LifecycleEmitterService
     ) { }
 
     onModuleInit() {
@@ -154,7 +156,12 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
             return;
         }
 
-        await this.evaluateBreakout(securityIdStr, data.lastTradedPrice);
+        const sessionState = this.activeSessions.get(securityIdStr);
+        if (sessionState) {
+            // Emitting real-time price tick directly to the session room on the frontend UI
+            this.wsEmitter.emitPriceUpdate(sessionState.sessionId, { price: data.lastTradedPrice });
+            await this.evaluateBreakout(securityIdStr, data.lastTradedPrice);
+        }
     }
 
     /**
@@ -212,13 +219,16 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
                 .update({ state: SessionState.BREAKOUT_DETECTED })
                 .eq('id', sessionId);
 
+            // Re-emit new live state to UI
+            this.wsEmitter.emitSessionUpdate(sessionId, { state: SessionState.BREAKOUT_DETECTED });
+
             // Audit log
             await client.from('audit_logs').insert({
                 trading_session_id: sessionId,
                 zone_group_id: zoneGroupId,
                 level: 'SUCCESS',
                 event_type: SessionEvents.BREAKOUT_DETECTED,
-                message: `Real-time breakout detected on ${direction} side at price ${price}.`,
+                message: `Detected a breakout at ${price}`,
                 context: {
                     price,
                     direction,

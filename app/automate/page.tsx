@@ -16,6 +16,7 @@ import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { io, Socket } from 'socket.io-client';
 import './automate.css';
 
 const fetcher = (url: string) => fetch(url, { cache: 'no-store' }).then(r => r.json());
@@ -353,6 +354,40 @@ export default function AutomatePage() {
     );
     const strategySymbols = Array.isArray(strategySymbolsData) ? strategySymbolsData : (strategySymbolsData?.data || []);
 
+    // Derive active session for Twin Pair Engine to fetch logs
+    const sessionsList = Array.isArray(sessionsData) ? sessionsData : sessionsData?.data || [];
+    const derivedTwinActiveSession = useMemo(() => {
+        if (!selectedStrategyTab) return null;
+        const isTwin = selectedStrategyTab.strategy_name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2';
+
+        if (!isTwin) return null;
+
+        const strategyId = selectedStrategyTab.strategy_id;
+        const symbolId = selectedTwinSymbolId || selectedStrategyTab.symbol_id;
+
+        const activeFound = sessionsList.find((s: any) => {
+            const rowSymbolId = typeof s.symbol_id === 'object' ? s.symbol_id?.id : s.symbol_id;
+            const rowStrategyId = s.strategy_instance?.strategy_id || s.strategy_id;
+            return rowSymbolId === symbolId && rowStrategyId === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL');
+        });
+
+        console.log('[DEBUG Frontend SWR Mapping] strategyId:', strategyId, 'symbolId:', symbolId, 'activeFound:', activeFound?.id, 'list_length:', sessionsList.length);
+
+        return activeFound;
+    }, [selectedStrategyTab, selectedTwinSymbolId, sessionsList]);
+
+    // Fetch active session's audit logs properly at top-level
+    const { data: auditLogsData } = useSWR<{ success: boolean; data: any[] }>(
+        derivedTwinActiveSession?.id && session?.access_token
+            ? [`/api/v1/sessions/${derivedTwinActiveSession.id}/audit`, session.access_token]
+            : null,
+        authFetcher,
+        { refreshInterval: 2000 } // Poll every 2s for live feel
+    );
+    const auditLogs = useMemo(() => auditLogsData?.data || [], [auditLogsData]);
+
     // Set default symbol when symbols list loads
     useEffect(() => {
         if (strategySymbols.length > 0 && !selectedTwinSymbolId) {
@@ -390,6 +425,39 @@ export default function AutomatePage() {
             setEditLotSize(1);
         }
     }, [selectedStrategyTab]);
+
+    const [automationSocket, setAutomationSocket] = useState<Socket | null>(null);
+
+    // Initialize Automation Socket correctly
+    useEffect(() => {
+        if (!derivedTwinActiveSession) return;
+
+        const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+        const host = window.location.hostname;
+        const port = window.location.port === '3001' ? ':3000' : (window.location.port ? `:${window.location.port}` : '');
+        const socketUrl = `${protocol}//${host}${port}/automation`;
+
+        const socketBaseUrl = socketUrl.includes('3001') ? socketUrl.replace(':3001', ':3000') : socketUrl;
+
+        console.log("Connecting to specific automation engine WS:", socketBaseUrl);
+        const socketInstance = io(socketBaseUrl, {
+            transports: ['websocket', 'polling'],
+            reconnection: true,
+            reconnectionDelay: 1000,
+            reconnectionDelayMax: 5000,
+        });
+
+        socketInstance.on('connect', () => {
+            console.log("Automation WS connected, joining session room...", derivedTwinActiveSession.id);
+            socketInstance.emit('subscribe_session', { session_id: derivedTwinActiveSession.id });
+        });
+
+        setAutomationSocket(socketInstance);
+
+        return () => {
+            socketInstance.disconnect();
+        };
+    }, [derivedTwinActiveSession?.id]);
 
     // Derive selectedInstrument implicitly from the active tab symbol_id
     const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
@@ -564,6 +632,84 @@ export default function AutomatePage() {
             setIsSavingLots(false);
         }
     };
+
+    // ─── WebSocket State Hooks for TWIN Pair Active Session ───
+    const [sessionLiveState, setSessionLiveState] = useState<string | null>(null);
+    const [zoneLiveState, setZoneLiveState] = useState<{ high: number, low: number, width: number, trades: number } | null>(null);
+    const [strikeLiveState, setStrikeLiveState] = useState<{ ce: number, pe: number } | null>(null);
+    const [slLiveState, setSlLiveState] = useState<{ ce_sl: number, pe_sl: number } | null>(null);
+    const [priceLiveState, setPriceLiveState] = useState<number | null>(null);
+
+    // Initial Status Fetcher mapped onto states
+    useEffect(() => {
+        const fetchInitialSessionState = async () => {
+            if (!derivedTwinActiveSession) {
+                setSessionLiveState(null);
+                setZoneLiveState(null);
+                setStrikeLiveState(null);
+                setSlLiveState(null);
+                setPriceLiveState(null);
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/v1/sessions/${derivedTwinActiveSession.id}/status`, {
+                    headers: { 'Authorization': `Bearer ${session?.access_token}` }
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.session_state) setSessionLiveState(data.session_state);
+                    if (data.zone) setZoneLiveState(data.zone);
+                    if (data.strike_ce || data.strike_pe) {
+                        setStrikeLiveState({
+                            ce: data.strike_ce || 0,
+                            pe: data.strike_pe || 0
+                        });
+                    }
+                    if (data.sl_ce || data.sl_pe) {
+                        setSlLiveState({
+                            ce_sl: data.sl_ce || 0,
+                            pe_sl: data.sl_pe || 0
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to fetch initial session status", err);
+            }
+        };
+
+        fetchInitialSessionState();
+    }, [derivedTwinActiveSession?.id, session?.access_token]);
+
+    // WebSocket Subscriber Hook
+    useEffect(() => {
+        if (!derivedTwinActiveSession || !automationSocket) return;
+
+        const onSessionUpdate = (data: { state: string }) => setSessionLiveState(data.state);
+        const onZoneUpdate = (data: any) => setZoneLiveState(data);
+        const onStrikeUpdate = (data: { ce: number, pe: number }) => setStrikeLiveState(data);
+        const onSlUpdate = (data: { ce_sl: number, pe_sl: number }) => setSlLiveState(data);
+        const onPriceUpdate = (data: { price: number }) => setPriceLiveState(data.price);
+        const onZoneTradeUpdate = (data: { trades: number }) => setZoneLiveState(prev => prev ? { ...prev, trades: data.trades } : null);
+
+        automationSocket.on('session_update', onSessionUpdate);
+        automationSocket.on('zone_update', onZoneUpdate);
+        automationSocket.on('strike_update', onStrikeUpdate);
+        automationSocket.on('sl_update', onSlUpdate);
+        automationSocket.on('price_update', onPriceUpdate);
+        automationSocket.on('zone_trade_update', onZoneTradeUpdate);
+
+        return () => {
+            automationSocket.off('session_update', onSessionUpdate);
+            automationSocket.off('zone_update', onZoneUpdate);
+            automationSocket.off('strike_update', onStrikeUpdate);
+            automationSocket.off('sl_update', onSlUpdate);
+            automationSocket.off('price_update', onPriceUpdate);
+            automationSocket.off('zone_trade_update', onZoneTradeUpdate);
+        };
+    }, [derivedTwinActiveSession?.id, automationSocket]);
+
 
     // Set default selected instrument to Nifty 50
     useEffect(() => {
@@ -836,23 +982,23 @@ export default function AutomatePage() {
             // Sessions data might be an array or an object with a data property
             const sessionsList = Array.isArray(sessionsData) ? sessionsData : sessionsData?.data || [];
 
-            const activeSession = sessionsList.find((s: any) =>
-                s.symbol_id === symbolId && s.strategy_id === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL')
-            );
-            const isSessionStopped = sessionsList.some((s: any) =>
-                s.symbol_id === symbolId && s.strategy_id === strategyId && s.status === 'CLOSED'
-            );
+            const activeSession = derivedTwinActiveSession;
+            const isSessionStopped = sessionsList.some((s: any) => {
+                const rowStrategyId = s.strategy_instance?.strategy_id || s.strategy_id;
+                return s.symbol_id === symbolId && rowStrategyId === strategyId && s.status === 'CLOSED';
+            });
 
             const isActive = !!activeSession;
-            const isInitial = activeSession?.status === 'INITIAL';
+            const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
+            const isInitial = currentState === 'INITIAL';
 
             const steps = [
                 { label: 'INITIALIZED', status: 'completed' },
-                { label: 'ZONE CREATED', status: 'active' },
-                { label: 'STRIKES PREPARED', status: (isActive && !isInitial) ? 'completed' : 'pending' },
-                { label: 'PREMIUM FETCHED', status: (isActive && !isInitial) ? 'completed' : 'pending' },
-                { label: 'SL COMPUTED', status: (isActive && !isInitial) ? 'active' : 'pending' },
-                { label: 'BREAKOUT WAITING', status: 'pending' },
+                { label: 'ZONE CREATED', status: (currentState === 'ZONE_CALCULATING' || currentState === 'ZONE_WAITING') ? 'active' : (currentState !== 'INITIAL' ? 'completed' : 'pending') },
+                { label: 'STRIKES PREPARED', status: currentState === 'STRIKE_SELECTED' ? 'active' : (['PREMIUM_FETCHED', 'SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'PREMIUM FETCHED', status: currentState === 'PREMIUM_FETCHED' ? 'active' : (['SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'SL COMPUTED', status: currentState === 'SL_CALCULATED' ? 'active' : (['WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'BREAKOUT WAITING', status: currentState === 'WAITING_BREAKOUT' ? 'active' : (currentState === 'BREAKOUT_DETECTED' ? 'completed' : 'pending') },
             ];
 
             return (
@@ -1182,51 +1328,67 @@ export default function AutomatePage() {
                                     <div className="panel-title">CURRENT STATUS</div>
                                     <div className="panel-price-box">
                                         <div className="price-label">Current Price</div>
-                                        <div className="price-value">44,521.85</div>
+                                        <div className="price-value">{priceLiveState ? formatLtp(priceLiveState) : '---.--'}</div>
                                     </div>
                                 </div>
 
-                                <div className="scanning-pill">
-                                    <span className="dot yellow"></span> Scanning for Zone
+                                <div className="scanning-pill" style={{
+                                    color: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                    border: `1px solid ${currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(210, 168, 25, 0.3)'}`,
+                                    background: currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(210, 168, 25, 0.05)'
+                                }}>
+                                    <span className="dot" style={{
+                                        background: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                        boxShadow: `0 0 4px ${currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819'}`
+                                    }}></span>
+                                    {currentState.replace(/_/g, ' ')}
                                 </div>
 
                                 <div className="zone-detected-card">
                                     <div className="card-header">
                                         <div className="card-title">
                                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
-                                            Zone Detected
+                                            {zoneLiveState ? 'Zone Detected' : 'Awaiting Zone'}
                                         </div>
-                                        <div className="card-time">10:15 AM</div>
                                     </div>
                                     <div className="card-grid">
                                         <div className="grid-item">
                                             <div className="grid-label">Zone High</div>
-                                            <div className="grid-value">44,560.00</div>
+                                            <div className="grid-value">{zoneLiveState?.high ? formatLtp(zoneLiveState.high) : '---.--'}</div>
                                         </div>
                                         <div className="grid-item">
                                             <div className="grid-label">Zone Low</div>
-                                            <div className="grid-value">44,490.00</div>
+                                            <div className="grid-value">{zoneLiveState?.low ? formatLtp(zoneLiveState.low) : '---.--'}</div>
                                         </div>
                                         <div className="grid-item">
                                             <div className="grid-label">Zone Width</div>
-                                            <div className="grid-value">70 pts</div>
+                                            <div className="grid-value">{zoneLiveState?.width ? `${zoneLiveState.width.toFixed(2)} pts` : '-- pts'}</div>
                                         </div>
                                         <div className="grid-item">
                                             <div className="grid-label">Trades in Zone</div>
-                                            <div className="grid-value">0/2</div>
+                                            <div className="grid-value">{zoneLiveState?.trades || 0}/2</div>
                                         </div>
                                     </div>
-                                </div>
+                                    <div className="card-divider"></div>
 
-                                <div className="breakout-distance-section">
-                                    <div className="distance-label">Distance to Breakout</div>
-                                    <div className="distance-bar-wrapper">
-                                        <div className="distance-bar-bg"></div>
-                                        <div className="distance-marker" style={{ left: '25%' }}></div>
+                                    <div className="card-section">
+                                        <div className="grid-label">Strike Selected</div>
+                                        <div className="grid-value">
+                                            {strikeLiveState?.ce ? `CE ${strikeLiveState.ce}` : 'CE ---'}
+                                            <span className="separator">|</span>
+                                            {strikeLiveState?.pe ? `PE ${strikeLiveState.pe}` : 'PE ---'}
+                                        </div>
                                     </div>
-                                    <div className="distance-labels">
-                                        <span className="buy-label">High (Buy)</span>
-                                        <span className="sell-label">Low (Sell)</span>
+
+                                    <div className="card-divider"></div>
+
+                                    <div className="card-section" style={{ marginBottom: '8px' }}>
+                                        <div className="grid-label">Calculated SL</div>
+                                        <div className="grid-value sl-value">
+                                            {slLiveState?.ce_sl ? `CE SL: ${formatLtp(slLiveState.ce_sl)}` : 'CE SL: ---.--'}
+                                            <span className="separator">|</span>
+                                            {slLiveState?.pe_sl ? `PE SL: ${formatLtp(slLiveState.pe_sl)}` : 'PE SL: ---.--'}
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1242,20 +1404,23 @@ export default function AutomatePage() {
                                         <span></span><span></span><span></span>
                                     </div>
                                 </div>
-                                <div className="terminal-body">
-                                    <div className="term-line success">T2 Execution Environment v2.4.1</div>
+                                <div className="terminal-body" style={{ display: 'flex', flexDirection: 'column-reverse' }}>
+                                    {[...auditLogs].reverse().slice(0, 20).map((log: any, i: number) => {
+                                        const date = new Date(log.created_at);
+                                        const timeStr = date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+                                        let lineClass = "term-line";
+                                        if (log.level === 'ERROR' || log.level === 'WARNING') lineClass += " warning";
+                                        else if (log.level === 'SUCCESS' || log.event_type.includes('DETECTED') || log.event_type.includes('INITIALIZED')) lineClass += " success";
+
+                                        return (
+                                            <div key={log.id || i} className={lineClass}>
+                                                <span>[{timeStr}]</span> {log.event_type}: {log.message}
+                                            </div>
+                                        );
+                                    })}
                                     <div className="term-line success">Establishing secure connection to broker API... OK</div>
-                                    <br />
-                                    <div className="term-line"><span>[09:15:00]</span> SYNC_START: Initializing strategy parameters</div>
-                                    <div className="term-line"><span>[09:15:05]</span> MKT_DATA: Subscribed to NIFTY50 Index feed</div>
-                                    <div className="term-line"><span>[09:45:12]</span> ZONE_COMPUTE: Volatility check... <span className="warning">Normal</span></div>
-                                    <div className="term-line"><span>[10:15:00]</span> ZONE_ESTABLISHED: Range 44490-44560</div>
-                                    <div className="term-line"><span>[10:15:02]</span> PREP_STRIKE: Computing ATM options...</div>
-                                    <div className="term-line"><span>[10:15:05]</span> STRIKE_READY: CE 44500, PE 44600 selected</div>
-                                    <div className="term-line"><span>[10:32:18]</span> TICK_UPDATE: Price approaching upper bound (44558.18)</div>
-                                    <div className="term-line warning"><span>[10:32:19]</span> ALERT: Potential upside breakout detected</div>
-                                    <div className="term-line"><span>[10:32:25]</span> TICK_UPDATE: Price receded (44542.30)</div>
-                                    <div className="term-line"><span>[10:45:00]</span> ACTIVE_CHECK: Engine nominal</div>
+                                    <div className="term-line success">T2 Execution Environment v2.4.1</div>
                                 </div>
                             </div>
                         </div>
@@ -1267,46 +1432,46 @@ export default function AutomatePage() {
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
                                     Session Event Feed
                                 </div>
-                                <div className="feed-tabs">
-                                    <div className="feed-tab active">All</div>
-                                    <div className="feed-tab">Alerts</div>
-                                    <div className="feed-tab">Executions</div>
-                                </div>
                             </div>
 
                             <div className="feed-list">
-                                <div className="feed-item">
-                                    <div className="feed-time">10:45:12</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Routine health check completed. All monitoring subsystems nominal. Maintaining zone watch.</div>
+                                {auditLogs.length > 0 ? (
+                                    auditLogs.map((log: any, i: number) => {
+                                        // Format timestamp
+                                        const date = new Date(log.created_at);
+                                        const timeStr = date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+                                        // Determine CSS classes based on log level or event type
+                                        let itemClass = "feed-item";
+                                        let isWarning = log.level === 'WARNING' || log.level === 'ERROR' || log.event_type.includes('ERROR');
+                                        let isSuccess = log.level === 'SUCCESS' || log.event_type.includes('DETECTED') || log.event_type.includes('FOUND');
+
+                                        if (isWarning) itemClass += " warning";
+                                        else if (isSuccess) itemClass += " highlight-blue";
+
+                                        // Replace raw UUID with human readable symbol name if present
+                                        const displayMessage = selectedInstrument?.symbol && log.message.includes(selectedInstrument.id)
+                                            ? log.message.replace(selectedInstrument.id, selectedInstrument.symbol)
+                                            : log.message;
+
+                                        return (
+                                            <div key={log.id || i} className={itemClass}>
+                                                <div className="feed-time">{timeStr}</div>
+                                                <div className="feed-content">
+                                                    <div className="feed-title-highlight">{log.event_type.replace(/_/g, ' ')}</div>
+                                                    <div className="feed-desc">{displayMessage}</div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                ) : (
+                                    <div className="feed-item">
+                                        <div className="feed-time">--:--:--</div>
+                                        <div className="feed-content">
+                                            <div className="feed-desc" style={{ color: '#8b949e' }}>No events recorded for this session yet. Start the session to begin monitoring.</div>
+                                        </div>
                                     </div>
-                                </div>
-                                <div className="feed-item warning">
-                                    <div className="feed-time">10:32:19</div>
-                                    <div className="feed-content">
-                                        <div className="feed-title-highlight">Breakout Warning</div>
-                                        <div className="feed-desc">Price approached within 0.05% of upper zone bound. Execution readiness confirmed for CE side.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item">
-                                    <div className="feed-time">10:15:05</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Strikes prepared successfully. Selected NIFTY 44500 CE and 44600 PE based on current ATM and zone width.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item highlight-blue">
-                                    <div className="feed-time">10:15:00</div>
-                                    <div className="feed-content">
-                                        <div className="feed-title-highlight">Zone Established</div>
-                                        <div className="feed-desc">Initial range calculated based on opening volatility. High: 44,560.00, Low: 44,490.00. Monitoring initiated.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item">
-                                    <div className="feed-time">09:15:00</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Market open detected. Engine initialized. Waiting for sufficient tick data to compute initial zone parameters.</div>
-                                    </div>
-                                </div>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -1347,8 +1512,8 @@ export default function AutomatePage() {
                         .node-active-text { color: #60a5fa; text-shadow: 0 0 10px rgba(59,130,246,0.3); }
                         .node-pending-text { color: #6e7681; }
 
-                        .dashboard-wrapper { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; box-sizing: border-box; }
-                        .dashboard-top-row { display: flex; gap: 16px; width: 100%; }
+                        .dashboard-wrapper { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; flex: 1; min-height: 0; }
+                        .dashboard-top-row { display: flex; gap: 16px; width: 100%; flex-shrink: 0; }
                         .status-panel, .terminal-panel, .event-feed-panel { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 16px; box-sizing: border-box; }
                         .status-panel { flex: 1.2; display: flex; flex-direction: column; gap: 16px; }
                         .terminal-panel { flex: 1; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -1365,17 +1530,13 @@ export default function AutomatePage() {
                         .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
                         .card-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #58a6ff; }
                         .card-time { font-size: 11px; color: #8b949e; }
-                        .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+                        .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
                         .grid-label { font-size: 11px; color: #8b949e; margin-bottom: 4px; }
-                        .grid-value { font-size: 16px; font-weight: 600; color: #fff; }
-                        
-                        .breakout-distance-section { margin-top: auto; padding-top: 16px; }
-                        .distance-label { font-size: 11px; color: #8b949e; margin-bottom: 8px; }
-                        .distance-bar-wrapper { position: relative; height: 4px; width: 100%; margin-bottom: 8px; }
-                        .distance-bar-bg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(90deg, #10b981 0%, #30363d 50%, #f87171 100%); border-radius: 2px; opacity: 0.3; }
-                        .distance-marker { position: absolute; top: -3px; width: 4px; height: 10px; background: #58a6ff; border-radius: 2px; box-shadow: 0 0 6px #58a6ff; }
-                        .distance-labels { display: flex; justify-content: space-between; font-size: 11px; font-weight: 500; }
-                        .buy-label { color: #10b981; } .sell-label { color: #f87171; }
+                        .grid-value { font-size: 16px; font-weight: 600; color: #fff; font-family: monospace; }
+                        .card-divider { height: 1px; background: rgba(255, 255, 255, 0.05); margin: 12px 0; }
+                        .card-section { display: flex; flex-direction: column; gap: 4px; }
+                        .separator { color: #30363d; margin: 0 8px; font-weight: 300; }
+                        .sl-value { color: #f87171; }
                         
                         .terminal-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
                         .terminal-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -1389,12 +1550,12 @@ export default function AutomatePage() {
                         .term-line.success { color: #10b981; }
                         .term-line.warning, .term-line .warning { color: #d2a819; }
                         
-                        .event-feed-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-                        .feed-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
+                        .event-feed-panel { flex: 1; display: flex; flex-direction: column; padding: 0; min-height: 0; }
+                        .feed-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; flex-shrink: 0; }
                         .feed-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
                         .feed-tabs { display: flex; gap: 16px; }
                         .feed-tab { font-size: 12px; color: #8b949e; cursor: pointer; font-weight: 500; } .feed-tab.active { color: #fff; }
-                        .feed-list { display: flex; flex-direction: column; background: #0d1117; }
+                        .feed-list { display: flex; flex-direction: column; background: #0d1117; flex: 1; overflow-y: auto; }
                         .feed-item { display: flex; padding: 12px 16px; gap: 24px; border-bottom: 1px solid #161b22; }
                         .feed-item:last-child { border-bottom: none; }
                         .feed-item.warning { background: rgba(210, 168, 25, 0.05); border-left: 2px solid #d2a819; }

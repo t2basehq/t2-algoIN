@@ -6,6 +6,7 @@ import { StrikeSelectionService } from '../strike-selection/strike-selection.ser
 import { PremiumFetchService } from '../premium/premium-fetch.service.js';
 import { SlCalculationService } from '../sl/sl-calculation.service.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
 import type {
     SessionStartedEvent,
     CandlesSyncedEvent,
@@ -32,7 +33,8 @@ export class SessionEngineListener {
         private readonly strikeSelectionService: StrikeSelectionService,
         private readonly premiumFetchService: PremiumFetchService,
         private readonly slCalculationService: SlCalculationService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly wsEmitter: LifecycleEmitterService
     ) { }
 
     /**
@@ -86,6 +88,9 @@ export class SessionEngineListener {
                 message,
                 context
             });
+
+            // Emit real-time state change to UI session room
+            this.wsEmitter.emitSessionUpdate(sessionId, { state: newState });
 
             return true;
         } catch (error) {
@@ -183,15 +188,29 @@ export class SessionEngineListener {
 
                 // Verify a zone was actually found and saved
                 if (result && result.zones && result.zones.length > 0) {
-                    // Determine group ID (all zones in the same evaluation share the group)
                     const zoneGroupId = result.zones[0].zone_group_id;
+
+                    const highZone = result.zones.find((z: any) => z.zone_type === 'HIGH');
+                    const lowZone = result.zones.find((z: any) => z.zone_type === 'LOW');
+                    const zoneHighText = highZone && highZone.high !== null ? highZone.high.toFixed(2) : 'N/A';
+                    const zoneLowText = lowZone && lowZone.low !== null ? lowZone.low.toFixed(2) : 'N/A';
+
+                    // Emit real-time Zone payload
+                    if (highZone && lowZone && highZone.high !== null && lowZone.low !== null) {
+                        this.wsEmitter.emitZoneUpdate(sessionId, {
+                            high: highZone.high,
+                            low: lowZone.low,
+                            width: Math.abs(highZone.high - lowZone.low),
+                            trades: 0
+                        });
+                    }
 
                     await this.updateStateAndLog(
                         sessionId,
                         SessionState.ZONE_FOUND,
                         SessionEvents.ZONE_FOUND,
                         'SUCCESS',
-                        `Zone dynamically calculated from active synced candles. Found ${result.zones.length / 2} zone pairs.`,
+                        `Zones detected at High: ${zoneHighText} and Low : ${zoneLowText}.`,
                         { timestamp: new Date(), count: result.zones.length },
                         { zoneGroupId }
                     );
@@ -209,7 +228,7 @@ export class SessionEngineListener {
                         SessionState.INITIAL,
                         'ZONE_WAITING',
                         'WARN',
-                        'Candles synced, but no valid pattern was resolved yet. Staying in INITIAL.',
+                        'Waiting for the zones to be formed.',
                         { timestamp: new Date() }
                     );
                 }
@@ -248,10 +267,18 @@ export class SessionEngineListener {
                 SessionState.STRIKE_SELECTED,
                 SessionEvents.STRIKE_SELECTED,
                 'SUCCESS',
-                `Strikes selected: CE=${result.high_side.strike}, PE=${result.low_side.strike}`,
+                `ATM strike price fetched for the two zones.`,
                 result,
                 { zoneGroupId }
             );
+
+            if (result && result.high_side && result.low_side) {
+                // High side is associated with CE (bullish breakout), Low side is associated with PE (bearish breakdown)
+                this.wsEmitter.emitStrikeUpdate(sessionId, {
+                    ce: result.high_side.option_type === 'CE' ? result.high_side.strike : result.low_side.strike,
+                    pe: result.low_side.option_type === 'PE' ? result.low_side.strike : result.high_side.strike
+                });
+            }
 
             // Note: The prepareStrikesForZones method doesn't inherently return the contract DB IDs,
             // but we can query them or adjust the return payload. It's better to verify the structure.
@@ -296,7 +323,7 @@ export class SessionEngineListener {
                     SessionState.PREMIUM_FETCHED,
                     SessionEvents.PREMIUM_FETCHED,
                     'SUCCESS',
-                    `Premium candles fetched successfully for both strikes.`,
+                    `Premiuim price for the two strikes are fetched.`,
                     result,
                     { zoneGroupId }
                 );
@@ -338,10 +365,28 @@ export class SessionEngineListener {
                 SessionState.SL_CALCULATED,
                 SessionEvents.SL_CALCULATED,
                 'SUCCESS',
-                `SL calculated successfully for ${result.results.length} strikes.`,
+                `Stop-loss calculated for the two premiuim prices.`,
                 result,
                 { zoneGroupId }
             );
+
+            // Fetch the SL prices internally or from the service result
+            const client = this.supabaseService.getServiceRoleClient();
+            if (client) {
+                const { data: optionData } = await client.from('strike_selections').select('option_contract_id, option_type').eq('zone_group_id', zoneGroupId);
+                if (optionData) {
+                    const ceId = optionData.find(o => o.option_type === 'CE')?.option_contract_id;
+                    const peId = optionData.find(o => o.option_type === 'PE')?.option_contract_id;
+                    const { data: slData } = await client.from('stop_losses').select('option_contract_id, sl_price').in('option_contract_id', [ceId, peId].filter(Boolean));
+                    if (slData && ceId && peId) {
+                        const ceSl = slData.find(s => s.option_contract_id === ceId)?.sl_price;
+                        const peSl = slData.find(s => s.option_contract_id === peId)?.sl_price;
+                        if (ceSl && peSl) {
+                            this.wsEmitter.emitSlUpdate(sessionId, { ce_sl: ceSl, pe_sl: peSl });
+                        }
+                    }
+                }
+            }
 
             this.eventEmitter.emit(SessionEvents.SL_CALCULATED, {
                 sessionId,
@@ -372,7 +417,7 @@ export class SessionEngineListener {
                 SessionState.WAITING_BREAKOUT,
                 'ENGINE_READY',
                 'INFO',
-                `Session is fully armed and waiting for breakout.`,
+                `Engine ready to detect breakout.`,
                 { timestamp: new Date() },
                 { zoneGroupId }
             );
