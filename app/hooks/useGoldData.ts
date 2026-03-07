@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { extractAndDispatchNotification } from '../lib/api-utils';
+import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '../lib/apiClient';
+
 
 const API_BASE = '/api/v1/market';
 
@@ -60,7 +63,7 @@ export function useGoldData() {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
-            const response = await fetch(`${API_BASE}/data`, {
+            const response = await apiFetch(`${API_BASE}/data`, {
                 signal: controller.signal,
                 headers: {
                     'Cache-Control': 'no-cache',
@@ -105,15 +108,27 @@ export function useGoldData() {
     }, []);
 
     useEffect(() => {
-        // Initial fetch
-        fetchGoldData();
+        let interval: NodeJS.Timeout;
+        let isActive = true;
 
-        // Set up polling interval for real-time updates
-        const interval = setInterval(fetchGoldData, UPDATE_INTERVAL);
+        const startPolling = async () => {
+            const isReady = await waitForBackendReady();
+            if (!isActive) return;
+
+            if (isReady) {
+                // Initial fetch
+                fetchGoldData();
+
+                // Set up polling interval for real-time updates
+                interval = setInterval(fetchGoldData, UPDATE_INTERVAL);
+            }
+        };
+
+        startPolling();
 
         // Handle visibility change - refresh when tab becomes visible
         const handleVisibilityChange = () => {
-            if (!document.hidden) {
+            if (!document.hidden && isActive) {
                 fetchGoldData();
             }
         };
@@ -121,7 +136,8 @@ export function useGoldData() {
         document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
-            clearInterval(interval);
+            isActive = false;
+            if (interval) clearInterval(interval);
             document.removeEventListener(
                 'visibilitychange',
                 handleVisibilityChange,

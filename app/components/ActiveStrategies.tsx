@@ -4,9 +4,11 @@ import React from 'react';
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { apiFetch } from '../lib/apiClient';
+
 
 const authFetcher = ([url, token]: [string, string]) => 
-    fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
+    apiFetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
         if (!r.ok) throw new Error('Network error');
         return r.json();
     });
@@ -37,7 +39,7 @@ export default function ActiveStrategies() {
                  setShowActivationModal(true);
             } else if (instanceId) {
                 // Pause it
-                const res = await fetch(`/api/v1/strategies/instance/${instanceId}/pause`, {
+                const res = await apiFetch(`/api/v1/strategies/instance/${instanceId}/pause`, {
                     method: 'POST',
                     headers: {
                         Authorization: `Bearer ${session?.access_token}`,
@@ -63,7 +65,7 @@ export default function ActiveStrategies() {
         
         setIsActivating(true);
         try {
-            const res = await fetch(`/api/v1/strategies/${activationData.strategyId}/activate`, {
+            const res = await apiFetch(`/api/v1/strategies/${activationData.strategyId}/activate`, {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session?.access_token}`,

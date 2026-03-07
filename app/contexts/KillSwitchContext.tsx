@@ -4,6 +4,8 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import toast from 'react-hot-toast';
 import { useAuth } from './AuthContext';
 import ConfirmationDialog from '../components/ConfirmationDialog';
+import { apiFetch } from '../lib/apiClient';
+
 
 interface KillSwitchContextType {
     isKilled: boolean;
@@ -74,7 +76,7 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
                 headers['Authorization'] = `Bearer ${session.access_token}`;
             }
 
-            const response = await fetch('/api/v1/system/kill', {
+            const response = await apiFetch('/api/v1/system/kill', {
                 method: 'POST',
                 headers,
             });
@@ -105,7 +107,7 @@ export function KillSwitchProvider({ children }: { children: ReactNode }) {
                 headers['Authorization'] = `Bearer ${session.access_token}`;
             }
 
-            const response = await fetch('/api/v1/system/restart', {
+            const response = await apiFetch('/api/v1/system/restart', {
                 method: 'POST',
                 headers,
             });

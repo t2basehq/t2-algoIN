@@ -9,6 +9,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useDhanCredentials } from './useDhanCredentials';
 import { extractAndDispatchNotification } from '../lib/api-utils';
+import { apiFetch } from '../lib/apiClient';
+
 
 interface DhanProfileData {
   applicationName?: string;
@@ -61,7 +63,7 @@ export function useDhanProfile(): UseDhanProfileReturn {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
 
-      const response = await fetch(`${API_BASE}/dhan-profile`, {
+      const response = await apiFetch(`${API_BASE}/dhan-profile`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${session.access_token}`,

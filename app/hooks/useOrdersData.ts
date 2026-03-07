@@ -6,6 +6,8 @@ import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
 import { Socket, io } from 'socket.io-client';
+import { apiFetch } from '../lib/apiClient';
+
 
 const API_BASE = '/api';
 
@@ -52,7 +54,7 @@ export function useOrdersData() {
 
     // SWR native fetcher function
     const fetcher = async (url: string) => {
-        const response = await fetch(url, {
+        const response = await apiFetch(url, {
             headers: {
                 'Authorization': `Bearer ${session?.access_token}`,
                 'Content-Type': 'application/json',

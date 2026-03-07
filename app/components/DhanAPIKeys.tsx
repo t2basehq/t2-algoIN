@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useDhanProfile } from '../hooks/useDhanProfile';
+import CustomLoader from './CustomLoader';
 
 export default function DhanAPIKeys() {
   const { profileData, isLoading, error, refreshProfile } = useDhanProfile();
@@ -41,7 +42,7 @@ export default function DhanAPIKeys() {
       <div className="dhan-table-container">
         {isLoading ? (
           <div className="dhan-loading">
-            <div className="spinner"></div>
+            <CustomLoader size="md" color="var(--primary-color)" />
             <p>Loading API keys...</p>
           </div>
         ) : error && !profileData ? (

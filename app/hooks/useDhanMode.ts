@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { apiFetch } from '../lib/apiClient';
+
 
 interface DhanModeData {
     isLiveMode: boolean;
@@ -35,7 +37,7 @@ export function useDhanMode(): UseDhanModeReturn {
             setIsLoading(true);
             setError(null);
 
-            const response = await fetch('/api/v1/profile/dhan-mode', {
+            const response = await apiFetch('/api/v1/profile/dhan-mode', {
                 method: 'GET',
                 headers: {
                     Authorization: `Bearer ${session.access_token}`,
@@ -96,7 +98,7 @@ export function useDhanMode(): UseDhanModeReturn {
                 console.log('[useDhanMode] Updating mode to:', isLiveMode);
                 setError(null);
 
-                const response = await fetch('/api/v1/profile/dhan-mode', {
+                const response = await apiFetch('/api/v1/profile/dhan-mode', {
                     method: 'PATCH',
                     headers: {
                         Authorization: `Bearer ${session.access_token}`,
