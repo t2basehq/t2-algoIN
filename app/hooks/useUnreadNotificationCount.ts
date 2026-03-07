@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { waitForBackendReady } from '../utils/backendReady';
 
 export function useUnreadNotificationCount() {
   const { session } = useAuth();
@@ -43,14 +44,29 @@ export function useUnreadNotificationCount() {
   }, [session?.access_token]);
 
   useEffect(() => {
-    fetchUnreadCount();
-    
-    // Poll for updates every 30 seconds
-    const interval = setInterval(() => {
-      fetchUnreadCount();
-    }, 30000);
+    let interval: NodeJS.Timeout;
+    let isActive = true;
 
-    return () => clearInterval(interval);
+    const startPolling = async () => {
+      const isReady = await waitForBackendReady();
+      if (!isActive) return;
+
+      if (isReady) {
+        fetchUnreadCount();
+        
+        // Poll for updates every 30 seconds
+        interval = setInterval(() => {
+          fetchUnreadCount();
+        }, 30000);
+      }
+    };
+    
+    startPolling();
+
+    return () => {
+      isActive = false;
+      if (interval) clearInterval(interval);
+    };
   }, [fetchUnreadCount]);
 
   return { unreadCount, isLoading, refetch: fetchUnreadCount };

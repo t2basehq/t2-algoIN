@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { waitForBackendReady } from '../utils/backendReady';
 
 /**
  * System Health Data Types
@@ -202,20 +203,27 @@ export function useSystemHealth(): UseSystemHealthReturn {
             intervalRef.current = null;
         }
 
-        // Don't poll if kill switch is active
-        if (isKilled) {
-            return;
-        }
+        let isActive = true;
 
-        // Initial fetch
-        fetchHealthData();
+        const startPolling = async () => {
+            const isReady = await waitForBackendReady();
+            if (!isActive || isKilled) return;
 
-        // Poll every 45 seconds (staggered between 30-60s as per spec)
-        intervalRef.current = setInterval(() => {
-            fetchHealthData();
-        }, 45000);
+            if (isReady) {
+                // Initial fetch
+                fetchHealthData();
+
+                // Poll every 45 seconds (staggered between 30-60s as per spec)
+                intervalRef.current = setInterval(() => {
+                    fetchHealthData();
+                }, 45000);
+            }
+        };
+
+        startPolling();
 
         return () => {
+            isActive = false;
             if (intervalRef.current) {
                 clearInterval(intervalRef.current);
                 intervalRef.current = null;

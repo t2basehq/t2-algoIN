@@ -5,6 +5,7 @@ import { useKillSwitch } from '../contexts/KillSwitchContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { extractAndDispatchNotification } from '../lib/api-utils';
+import { waitForBackendReady } from '../utils/backendReady';
 
 const API_BASE = '/api';
 const UPDATE_INTERVAL = 30000; // Update orders every 30 seconds (fallback polling)
@@ -307,22 +308,35 @@ export function useOrdersDataGlobal() {
             return;
         }
 
-        // Initial load from database
-        fetchOrders(true).catch(() => {
-            // Silently handle errors - error state is already set in fetchOrders
-        });
+        let interval: NodeJS.Timeout;
+        let isActive = true;
 
-        // Set up fallback interval (less frequent since we have WebSocket)
-        const interval = setInterval(() => {
-            if (!isKilled) {
-                fetchOrders(false).catch(() => {
-                    // Silently handle errors
+        const startPolling = async () => {
+            const isReady = await waitForBackendReady();
+            if (!isActive || isKilled) return;
+
+            if (isReady) {
+                // Initial load from database
+                fetchOrders(true).catch(() => {
+                    // Silently handle errors - error state is already set in fetchOrders
                 });
+
+                // Set up fallback interval (less frequent since we have WebSocket)
+                interval = setInterval(() => {
+                    if (!isKilled) {
+                        fetchOrders(false).catch(() => {
+                            // Silently handle errors
+                        });
+                    }
+                }, UPDATE_INTERVAL);
             }
-        }, UPDATE_INTERVAL);
+        };
+
+        startPolling();
 
         return () => {
-            clearInterval(interval);
+            isActive = false;
+            if (interval) clearInterval(interval);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isMounted, isKilled]);

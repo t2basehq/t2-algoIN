@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { extractAndDispatchNotification } from '../lib/api-utils';
+import { waitForBackendReady } from '../utils/backendReady';
 
 const API_BASE = '/api/v1/market';
 
@@ -105,15 +106,27 @@ export function useGoldData() {
     }, []);
 
     useEffect(() => {
-        // Initial fetch
-        fetchGoldData();
+        let interval: NodeJS.Timeout;
+        let isActive = true;
 
-        // Set up polling interval for real-time updates
-        const interval = setInterval(fetchGoldData, UPDATE_INTERVAL);
+        const startPolling = async () => {
+            const isReady = await waitForBackendReady();
+            if (!isActive) return;
+
+            if (isReady) {
+                // Initial fetch
+                fetchGoldData();
+
+                // Set up polling interval for real-time updates
+                interval = setInterval(fetchGoldData, UPDATE_INTERVAL);
+            }
+        };
+
+        startPolling();
 
         // Handle visibility change - refresh when tab becomes visible
         const handleVisibilityChange = () => {
-            if (!document.hidden) {
+            if (!document.hidden && isActive) {
                 fetchGoldData();
             }
         };
@@ -121,7 +134,8 @@ export function useGoldData() {
         document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
-            clearInterval(interval);
+            isActive = false;
+            if (interval) clearInterval(interval);
             document.removeEventListener(
                 'visibilitychange',
                 handleVisibilityChange,
