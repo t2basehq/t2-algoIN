@@ -21,6 +21,10 @@ import { config } from '../../config/config.js';
 export class SupabaseAuthGuard implements CanActivate {
     private readonly logger = new Logger(SupabaseAuthGuard.name);
     private supabaseClient: SupabaseClient | null = null;
+    
+    // Track recent expired tokens to prevent log spam (hash -> timestamp)
+    private readonly recentExpiredTokens = new Map<string, number>();
+    private readonly EXPIRED_TOKEN_COOLDOWN_MS = 60000; // 60 seconds
 
     constructor() {
         const supabaseConfig = config.supabase;
@@ -83,7 +87,7 @@ export class SupabaseAuthGuard implements CanActivate {
         if (!this.supabaseClient) {
             this.logger.error('Supabase client not initialized');
             throw new UnauthorizedException(
-                'Authentication service not configured',
+                'Authentication service configuration error',
             );
         }
 
@@ -91,17 +95,32 @@ export class SupabaseAuthGuard implements CanActivate {
         const authHeader = request.headers.authorization;
 
         if (!authHeader) {
-            this.logger.warn('No authorization header found');
             throw new UnauthorizedException('No authorization token provided');
         }
 
         // Extract Bearer token
         const token = authHeader.replace('Bearer ', '').trim();
         if (!token) {
-            this.logger.warn('No token found in authorization header');
             throw new UnauthorizedException(
                 'Invalid authorization token format',
             );
+        }
+
+        // 1. OPTIMIZATION: Local JWT Decode Pre-Check
+        try {
+            const parts = token.split('.');
+            if (parts.length === 3) {
+                const payloadStr = Buffer.from(parts[1], 'base64').toString('utf-8');
+                const payload = JSON.parse(payloadStr);
+
+                // If explicitly expired based on local payload, reject immediately
+                if (payload.exp && payload.exp * 1000 < Date.now()) {
+                    this.handleExpiredTokenLog(token, 'Local decode: token is expired');
+                    throw new UnauthorizedException('TOKEN_EXPIRED');
+                }
+            }
+        } catch (e) {
+            // Silently ignore decode errors; Supabase will catch format errors
         }
 
         try {
@@ -141,33 +160,29 @@ export class SupabaseAuthGuard implements CanActivate {
                         `4. Environment variables: SUPABASE_URL=${hasSupabaseUrl ? 'SET' : 'NOT SET'}, NEXT_PUBLIC_SUPABASE_URL=${hasNextPublicUrl ? 'SET' : 'NOT SET'}`,
                     );
                     throw new UnauthorizedException(
-                        'Authentication service configuration error. Please check SUPABASE_URL or NEXT_PUBLIC_SUPABASE_URL environment variable.',
+                        'Authentication service configuration error',
                     );
                 }
 
-                // Handle expired tokens more gracefully (common case, not an error)
+                // Handle expired tokens gracefully
                 const isExpired =
-                    errorMessage.includes('expired') ||
-                    errorMessage.includes('token is expired');
+                    errorMessage.includes('token is expired') ||
+                    errorMessage.includes('JWT expired') ||
+                    errorMessage.includes('expired');
 
                 if (isExpired) {
-                    // Expired tokens are expected - log at debug level only
-                    this.logger.debug(`Token expired: ${errorMessage}`);
+                    this.handleExpiredTokenLog(token, errorMessage);
+                    throw new UnauthorizedException('TOKEN_EXPIRED');
                 } else {
                     // Other token errors are logged as warnings
-                    this.logger.warn(
-                        `Token verification failed: ${errorMessage}`,
-                    );
+                    this.logger.warn(`Token verification failed: ${errorMessage}`);
+                    throw new UnauthorizedException('Invalid token');
                 }
-
-                throw new UnauthorizedException(
-                    `Invalid token: ${errorMessage}`,
-                );
             }
 
             if (!user) {
                 this.logger.warn('No user found in token');
-                throw new UnauthorizedException('Invalid or expired token');
+                throw new UnauthorizedException('Invalid token');
             }
 
             // Attach user to request object for use in controllers
@@ -177,7 +192,6 @@ export class SupabaseAuthGuard implements CanActivate {
             return true;
         } catch (error) {
             // If it's already an UnauthorizedException, just re-throw it
-            // Don't log it again as an error since we've already logged it above
             if (error instanceof UnauthorizedException) {
                 throw error;
             }
@@ -196,13 +210,34 @@ export class SupabaseAuthGuard implements CanActivate {
                     `Please verify SUPABASE_URL is correct: ${config.supabase.url}`,
                 );
                 throw new UnauthorizedException(
-                    'Authentication service configuration error. Please check SUPABASE_URL environment variable.',
+                    'Authentication service configuration error',
                 );
             }
 
             // Only log unexpected errors with full stack trace
             this.logger.error('Unexpected error verifying token:', error);
-            throw new UnauthorizedException('Token verification failed');
+            throw new UnauthorizedException('Invalid token');
+        }
+    }
+
+    /**
+     * Handles expired token logging with a debounce to prevent log flooding
+     */
+    private handleExpiredTokenLog(token: string, message: string): void {
+        const now = Date.now();
+        // Use a simple hash/substring as identifiers for memory limits
+        const tokenHash = token.substring(token.length - 20); 
+        
+        const lastLogged = this.recentExpiredTokens.get(tokenHash);
+
+        if (!lastLogged || (now - lastLogged) > this.EXPIRED_TOKEN_COOLDOWN_MS) {
+            this.logger.debug(`Token expired: ${message}`);
+            this.recentExpiredTokens.set(tokenHash, now);
+        }
+
+        // Periodically clean up map to prevent memory leaks over days/months
+        if (this.recentExpiredTokens.size > 1000) {
+            this.recentExpiredTokens.clear();
         }
     }
 }

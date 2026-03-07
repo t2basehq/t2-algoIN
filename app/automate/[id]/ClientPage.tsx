@@ -13,6 +13,8 @@ import '../detail.css';
 import { INSTRUMENTS } from './data';
 import AddZoneModal from './AddZoneModal';
 import ViewZonesModal from './ViewZonesModal';
+import { apiFetch } from '';
+
 
 export interface ZoneData {
     id: string;
@@ -118,7 +120,7 @@ export default function ClientPage({
     const fetchZones = async () => {
         try {
             setIsLoadingZones(true);
-            const res = await fetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}`, {
+            const res = await apiFetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}`, {
                 cache: 'no-store', // Bypass Next.js cache
                 headers: {
                     'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -140,7 +142,7 @@ export default function ClientPage({
     const fetchStrategyLogs = async () => {
         try {
             setIsLoadingLogs(true);
-            const res = await fetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}/strategies`, {
+            const res = await apiFetch(`/api/v1/zones/${encodeURIComponent(trueSymbolId)}/strategies`, {
                 cache: 'no-store',
                 headers: {
                     'Cache-Control': 'no-cache, no-store, must-revalidate'
@@ -290,7 +292,7 @@ export default function ClientPage({
             
             // 1. Reset the DB Strategy Tracking States so the Mock starts completely fresh
             setToastMsg(`Resetting mock strategy trackers for ${targetType}...`);
-            await fetch(`${backendUrl}/api/v1/mock-price/reset-test`, {
+            await apiFetch(`${backendUrl}/api/v1/mock-price/reset-test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ symbol_id: trueSymbolId })
@@ -334,7 +336,7 @@ export default function ClientPage({
                 scenario.push(targetP - 4);
             }
 
-            const res = await fetch(`${backendUrl}/api/v1/mock-price/start-test`, {
+            const res = await apiFetch(`${backendUrl}/api/v1/mock-price/start-test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

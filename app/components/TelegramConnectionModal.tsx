@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { apiFetch } from '';
+
 
 interface TelegramConnectionModalProps {
     isOpen: boolean;
@@ -63,7 +65,7 @@ export default function TelegramConnectionModal({
         setIsSaving(true);
 
         try {
-            const response = await fetch('/api/v1/profile', {
+            const response = await apiFetch('/api/v1/profile', {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -104,7 +106,7 @@ export default function TelegramConnectionModal({
         setIsSaving(true);
 
         try {
-            const response = await fetch('/api/v1/profile', {
+            const response = await apiFetch('/api/v1/profile', {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',

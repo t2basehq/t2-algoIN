@@ -7,6 +7,8 @@ import { MarketDataMap } from '../hooks/useMarketDataForOrders';
 import { useSpotPrice } from '../hooks/useSpotPrice';
 import ConfirmationDialog from './ConfirmationDialog';
 import CustomLoader from './CustomLoader';
+import { apiFetch } from '';
+
 
 interface Order {
     orderId: string;
@@ -222,7 +224,7 @@ export default function PositionCard({
     useEffect(() => {
         const fetchPrimaryInstrument = async () => {
             try {
-                const response = await fetch(
+                const response = await apiFetch(
                     '/api/v1/market/primary-instrument',
                 );
                 if (response.ok) {
@@ -516,7 +518,7 @@ export default function PositionCard({
                 s2Value = parsed;
             }
 
-            const response = await fetch(`/api/v1/orders/${order.orderId}`, {
+            const response = await apiFetch(`/api/v1/orders/${order.orderId}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -560,7 +562,7 @@ export default function PositionCard({
     const handleStopComparingConfirm = async () => {
         setIsStopping(true);
         try {
-            const response = await fetch(
+            const response = await apiFetch(
                 `/api/v1/orders/${order.orderId}/stop-comparing`,
                 {
                     method: 'POST',
@@ -609,7 +611,7 @@ export default function PositionCard({
 
         setIsDeleting(true);
         try {
-            const response = await fetch(
+            const response = await apiFetch(
                 `/api/v1/orders/${order.orderId}/swing/${deleteSwingType}/delete`,
                 {
                     method: 'POST',

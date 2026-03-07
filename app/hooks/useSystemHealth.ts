@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
+import { waitForBackendReady } from '../utils/backendReady';
+import { apiFetch } from '';
+
 
 /**
  * System Health Data Types
@@ -124,7 +127,7 @@ export function useSystemHealth(): UseSystemHealthReturn {
                 return new Promise((resolve) => {
                     setTimeout(async () => {
                         try {
-                            const response = await fetch(url);
+                            const response = await apiFetch(url);
                             resolve(response);
                         } catch (error) {
                             resolve({ ok: false, status: 500 } as Response);
@@ -134,7 +137,7 @@ export function useSystemHealth(): UseSystemHealthReturn {
             };
 
             const [healthRes, wsRes, dbRes, tradingRes, workersRes] = await Promise.allSettled([
-                fetch(`${API_BASE}/system/health`),
+                apiFetch(`${API_BASE}/system/health`),
                 fetchWithDelay(`${API_BASE}/system/websocket/status`, 100),
                 fetchWithDelay(`${API_BASE}/database/status`, 200),
                 fetchWithDelay(`${API_BASE}/trading/status`, 300),
@@ -202,20 +205,27 @@ export function useSystemHealth(): UseSystemHealthReturn {
             intervalRef.current = null;
         }
 
-        // Don't poll if kill switch is active
-        if (isKilled) {
-            return;
-        }
+        let isActive = true;
 
-        // Initial fetch
-        fetchHealthData();
+        const startPolling = async () => {
+            const isReady = await waitForBackendReady();
+            if (!isActive || isKilled) return;
 
-        // Poll every 45 seconds (staggered between 30-60s as per spec)
-        intervalRef.current = setInterval(() => {
-            fetchHealthData();
-        }, 45000);
+            if (isReady) {
+                // Initial fetch
+                fetchHealthData();
+
+                // Poll every 45 seconds (staggered between 30-60s as per spec)
+                intervalRef.current = setInterval(() => {
+                    fetchHealthData();
+                }, 45000);
+            }
+        };
+
+        startPolling();
 
         return () => {
+            isActive = false;
             if (intervalRef.current) {
                 clearInterval(intervalRef.current);
                 intervalRef.current = null;

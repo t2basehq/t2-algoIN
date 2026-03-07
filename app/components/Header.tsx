@@ -9,6 +9,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useUnreadNotificationCount } from '../hooks/useUnreadNotificationCount';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { apiFetch } from '';
+
 
 interface HeaderProps {
     connectionStatus: 'connected' | 'disconnected' | 'connecting';
@@ -43,7 +45,7 @@ export default function Header({ connectionStatus }: HeaderProps) {
     useEffect(() => {
         const fetchPrimaryInstrument = async () => {
             try {
-                const response = await fetch(
+                const response = await apiFetch(
                     '/api/v1/market/primary-instrument',
                 );
                 if (response.ok) {

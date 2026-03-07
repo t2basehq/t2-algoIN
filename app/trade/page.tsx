@@ -19,6 +19,8 @@ import PositionCard from '../components/PositionCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ConnectionBanner from '../components/ConnectionBanner';
 import CustomLoader from '../components/CustomLoader';
+import { apiFetch } from '';
+
 
 /**
  * Helper function to extract instrument config from an order
@@ -222,7 +224,7 @@ export default function TradePage() {
 
         try {
             // First, sync orders from DhanHQ API
-            const syncResponse = await fetch('/api/v1/orders/sync', {
+            const syncResponse = await apiFetch('/api/v1/orders/sync', {
                 method: 'POST',
                 headers: {
                     Authorization: `Bearer ${session.access_token}`,
