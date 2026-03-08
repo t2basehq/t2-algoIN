@@ -850,7 +850,7 @@ export default function AutomatePage() {
                                 This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
                             </p>
                             <p style={{ marginTop: '16px', fontSize: '14px' }}>
-                                Head over to <strong style={{ color: 'white' }}>Profile → Active Strategies</strong> to reactivate it.
+                                Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
                             </p>
                         </div>
                     )}
@@ -1287,7 +1287,7 @@ export default function AutomatePage() {
                                 This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
                             </p>
                             <p style={{ marginTop: '16px', fontSize: '14px' }}>
-                                Head over to <strong style={{ color: 'white' }}>Profile → Active Strategies</strong> to reactivate it.
+                                Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
                             </p>
                         </div>
                     )}
