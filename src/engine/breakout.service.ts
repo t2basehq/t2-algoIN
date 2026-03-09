@@ -7,6 +7,11 @@ import { TickStreamService } from '../services/tick-stream.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EngineGateway } from '../websocket/engine.gateway.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { BreakoutLockManager } from './breakout-lock.manager.js';
+import { TradeCountLimiter } from './trade-count.limiter.js';
+import { ZoneValidityChecker } from './zone-validity.checker.js';
+import { ReverseBreakoutLogic } from './reverse-breakout.logic.js';
+import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 
 @Injectable()
 export class BreakoutService {
@@ -17,13 +22,20 @@ export class BreakoutService {
     private readonly redis: RedisService,
     private readonly engineGateway: EngineGateway,
     private readonly tickStreamService: TickStreamService,
-    private readonly eventEmitter: EventEmitter2
+    private readonly eventEmitter: EventEmitter2,
+    private readonly breakoutLockManager: BreakoutLockManager,
+    private readonly tradeCountLimiter: TradeCountLimiter,
+    private readonly zoneValidityChecker: ZoneValidityChecker,
+    private readonly reverseBreakoutLogic: ReverseBreakoutLogic,
+    private readonly zoneLifecycleService: ZoneLifecycleService
   ) {}
 
   async handleBreakout(dto: EngineBreakoutDetectedPayload) {
+    
     const startTime = performance.now();
     TradingLogger.logStepStart('BREAKOUT_EXECUTION_STARTED', { strategy_instance_id: dto.strategy_instance_id, side: dto.breakout_side });
     this.logger.log(`[BREAKOUT EVENT] Received: ${JSON.stringify(dto)}`);
+    let dbLockAcquired = false;
 
     try {
       const client = this.supabaseService.getAdminClient();
@@ -134,6 +146,32 @@ export class BreakoutService {
       if (activeTradeData && activeTradeData.length > 0) {
         this.logger.warn(`Trade already active for strategy ${dto.strategy_instance_id}. Ignoring.`);
         return { message: 'Trade already active' };
+      }
+
+      // Step 3.1: Zone Lifecycle Checks
+      const isZoneValid = await this.zoneValidityChecker.isZoneValid(dto.zone_group_id, dto.strategy_instance_id);
+      if (!isZoneValid) {
+         this.logger.warn(`Zone ${dto.zone_group_id} is not valid for breakout.`);
+         throw new BadRequestException('Zone invalid or expired');
+      }
+
+      const isCountAllowed = await this.tradeCountLimiter.isTradeAllowed(dto.zone_group_id);
+      if (!isCountAllowed) {
+         this.logger.warn(`Zone ${dto.zone_group_id} max trade limit reached.`);
+         throw new BadRequestException('Zone max trades reached');
+      }
+
+      const isReverseAllowed = await this.reverseBreakoutLogic.isBreakoutAllowed(dto.zone_group_id, dto.breakout_side);
+      if (!isReverseAllowed) {
+         this.logger.warn(`Zone ${dto.zone_group_id} reverse breakout logic rejected side ${dto.breakout_side}.`);
+         throw new BadRequestException('Invalid breakout side logic');
+      }
+
+      // Step 3.2: Database Lock for Trade Creation
+      dbLockAcquired = await this.breakoutLockManager.acquireLock(dto.zone_group_id);
+      if (!dbLockAcquired) {
+         this.logger.warn(`Zone ${dto.zone_group_id} is locked by another process.`);
+         return { message: 'Zone locked' };
       }
 
       // Step 4: Fetch Execution Plan From Redis
@@ -295,6 +333,9 @@ export class BreakoutService {
       TradingLogger.logStepSuccess('TRADE_CREATED', { trade_id: tradeId, contract_id: executionPlan.option_contract_id, quantity: executionPlan.quantity });
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
 
+      // Step 8.1 Increment trade count
+      await this.zoneLifecycleService.incrementTradeCountAndSetFirstSide(dto.zone_group_id, dto.breakout_side);
+
       // Emit Internal Event for Trade Monitoring Engine
       this.eventEmitter.emit('TRADE_CREATED', {
           tradeId,
@@ -395,6 +436,12 @@ export class BreakoutService {
       };
 
     } catch (error: any) {
+        // IMPORTANT: Release lock if an exception occurs mid-execution (after lock is acquired)
+        // Since we acquire it before execution plan, and if anything throws later, we must release.
+        if (dbLockAcquired && dto.zone_group_id) {
+           await this.breakoutLockManager.releaseLock(dto.zone_group_id);
+        }
+
         const endTime = performance.now();
         const latency = Math.round(endTime - startTime);
         TradingLogger.logStepError('BREAKOUT_EXECUTION_FAILED', error, { strategy_instance_id: dto.strategy_instance_id, latency_ms: latency });

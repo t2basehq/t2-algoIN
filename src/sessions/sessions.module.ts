@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { SessionsController } from './sessions.controller.js';
 import { SessionsService } from './sessions.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
+import { SessionStateManager } from './session-state.manager.js';
+import { SessionResetHandler } from './session-reset.handler.js';
 import { DhanSyncService } from '../services/dhan-sync.service.js';
 import { SessionEngineListener } from './session.engine.listener.js';
 import { MarketDataListener } from './market-data.listener.js';
@@ -23,7 +25,10 @@ import { ExecutionModule } from '../execution/execution.module.js';
         SessionEngineListener,
         MarketDataListener,
         ZoneCalculationService,
-        BreakoutEngineService
+        BreakoutEngineService,
+        SessionStateManager,
+        SessionResetHandler
     ],
+    exports: [SessionStateManager],
 })
 export class SessionsModule { }

@@ -59,7 +59,7 @@ export class TradeExitService {
             return;
         }
 
-        const { error } = await client
+        const { data: updatedTrade, error } = await client
             .from('trades')
             .update({
                 exit_price: exitPriceFormatted,
@@ -68,7 +68,9 @@ export class TradeExitService {
                 status: 'CLOSED',
                 pnl: pnlFormatted
             })
-            .eq('id', trade.tradeId);
+            .eq('id', trade.tradeId)
+            .select('strategy_instance_id, zone_group_id')
+            .single();
 
         if (error) {
             this.logger.error(`[Trade Exit] Failed to update DB for trade ${trade.tradeId}:`, error);
@@ -90,6 +92,16 @@ export class TradeExitService {
                     quantity: trade.quantity,
                     pnl: pnlFormatted
                 }
+            });
+
+            // 5. Emit TRADE_EXIT event
+            const emitReason = reason === ExitReason.TARGET_HIT ? 'TARGET' : reason;
+            this.eventEmitter.emit('TRADE_EXIT', {
+                tradeId: trade.tradeId,
+                sessionId: trade.tradingSessionId,
+                strategyInstanceId: updatedTrade?.strategy_instance_id,
+                zoneGroupId: updatedTrade?.zone_group_id,
+                reason: emitReason
             });
         }
     }

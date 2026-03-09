@@ -12,6 +12,9 @@ export const SessionState = {
     EXECUTION_PRECOMPUTED: 'EXECUTION_PRECOMPUTED',
     WAITING_BREAKOUT: 'WAITING_BREAKOUT',
     BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
+    TRADE_ACTIVE: 'TRADE_ACTIVE',
+    SESSION_DECISION: 'SESSION_DECISION',
+    SEARCH_NEW_ZONE: 'SEARCH_NEW_ZONE',
     FAILED: 'FAILED',
 } as const;
 
@@ -30,6 +33,7 @@ export const SessionEvents = {
     SUBSCRIBE_MARKET_DATA: 'SUBSCRIBE_MARKET_DATA',
     ENGINE_READY: 'ENGINE_READY',
     BREAKOUT_DETECTED: 'BREAKOUT_DETECTED',
+    TRADE_EXIT: 'TRADE_EXIT',
 } as const;
 
 export type SessionEventType = typeof SessionEvents[keyof typeof SessionEvents];
@@ -109,5 +113,13 @@ export interface EngineBreakoutDetectedPayload {
     breakout_side: 'HIGH' | 'LOW';
     spot_price?: number;
     timestamp?: string;
+}
+
+export interface TradeExitEvent {
+    tradeId: string;
+    sessionId: string;
+    strategyInstanceId: string;
+    zoneGroupId: string;
+    reason: 'TARGET' | 'STOP_LOSS';
 }
 

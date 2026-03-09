@@ -1,0 +1,67 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SessionEvents, SessionState } from '../sessions/session.events.js';
+import type { TradeExitEvent } from '../sessions/session.events.js';
+import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
+import { SessionStateManager } from '../sessions/session-state.manager.js';
+import { BreakoutLockManager } from './breakout-lock.manager.js';
+
+@Injectable()
+export class SessionDecisionService {
+    private readonly logger = new Logger(SessionDecisionService.name);
+
+    constructor(
+        private readonly zoneLifecycleService: ZoneLifecycleService,
+        private readonly sessionStateManager: SessionStateManager,
+        private readonly breakoutLockManager: BreakoutLockManager,
+        private readonly eventEmitter: EventEmitter2
+    ) {}
+
+    @OnEvent(SessionEvents.TRADE_EXIT)
+    async handleTradeExit(payload: TradeExitEvent) {
+        this.logger.log(`[SessionDecision] Processing TRADE_EXIT for Session ${payload.sessionId}. Reason: ${payload.reason}`);
+
+        const { reason, sessionId, zoneGroupId, strategyInstanceId } = payload;
+
+        // 1. Always unlock the zone first
+        await this.breakoutLockManager.releaseLock(zoneGroupId);
+
+        if (reason === 'TARGET') {
+            this.logger.log(`[SessionDecision] TARGET HIT -> Marking zone CONSUMED and searching for new zone.`);
+            
+            // Mark Zone Status = CONSUMED
+            await this.zoneLifecycleService.markZoneConsumed(zoneGroupId, sessionId);
+            
+            // Session State -> SEARCH_NEW_ZONE
+            await this.sessionStateManager.transitionState(
+                sessionId,
+                SessionState.SEARCH_NEW_ZONE,
+                'SESSION_SEARCH_NEW_ZONE',
+                'INFO',
+                'Target hit, consuming zone and triggering search for new zone.',
+                { zoneGroupId, strategyInstanceId }
+            );
+
+            // Re-trigger the initial candle sync event to force the engine to find a valid new zone 
+            // starting from current time
+            this.eventEmitter.emit(SessionEvents.CANDLES_SYNCED, {
+                sessionId,
+                symbolId: null, // symbolId isn't explicitly passed in TRADE_EXIT payload, but the handler reads DB state. We pass if we have it.
+            });
+
+        } else if (reason === 'STOP_LOSS') {
+            this.logger.log(`[SessionDecision] STOP_LOSS HIT -> Keeping zone ACTIVE and returning to WAITING_BREAKOUT.`);
+            
+            // Revert state to WAITING_BREAKOUT so the engine listens for the opposite breakout
+            await this.sessionStateManager.transitionState(
+                sessionId,
+                SessionState.WAITING_BREAKOUT,
+                'SESSION_WAITING_BREAKOUT',
+                'WARN',
+                'Stop loss hit. Awaiting reverse breakout.',
+                { zoneGroupId, strategyInstanceId }
+            );
+        }
+    }
+}
