@@ -1496,8 +1496,8 @@ export default function AutomatePage() {
                                                         <div key={log.id || i} className={itemClass}>
                                                             <div className="feed-time">{timeStr}</div>
                                                             <div className="feed-content">
-                                                                <div className="feed-title-highlight">{log.event_type.replace(/_/g, ' ')}</div>
-                                                                <div className="feed-desc">{displayMessage}</div>
+                                                                <div className="feed-title-highlight">{displayMessage}</div>
+                                                                <div className="feed-desc" style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>{log.event_type.replace(/_/g, ' ')}</div>
                                                             </div>
                                                         </div>
                                                     );

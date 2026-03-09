@@ -194,7 +194,7 @@ export class SessionsService {
             // Find highest zone group ID for this session
             const { data: zones } = await client
                 .from('zones')
-                .select('group_id, high, low, zone_type, touch_count')
+                .select('zone_group_id, high, low, zone_type')
                 .eq('trading_session_id', sessionId)
                 .order('created_at', { ascending: false })
                 .limit(2); // expect 1 high, 1 low
@@ -211,10 +211,10 @@ export class SessionsService {
                         high: zoneHighVal,
                         low: zoneLowVal,
                         width: Math.abs(zoneHighVal - zoneLowVal),
-                        trade_count: (highZone.touch_count || 0) + (lowZone.touch_count || 0)
+                        trade_count: 0 // Optional, default to 0 as we aren't fetching it
                     };
 
-                    const groupId = highZone.group_id;
+                    const groupId = highZone.zone_group_id;
 
                     // 3. Fetch strikes if STRIKE_SELECTED or later
                     if (session.state !== SessionState.ZONE_FOUND) {
@@ -235,7 +235,7 @@ export class SessionsService {
                                     const optionIds = strikes.map(s => s.option_contract_id).filter(Boolean);
                                     if (optionIds.length > 0) {
                                         const { data: sls } = await client
-                                            .from('stop_losses')
+                                            .from('zone_sl_levels')
                                             .select('option_contract_id, sl_price')
                                             .in('option_contract_id', optionIds);
 

@@ -171,11 +171,11 @@ export default function ClientPage({
         if (!trueSymbolId) return;
         const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
         const eventSource = new EventSource(`${backendUrl}/api/v1/mock-price/stream/${encodeURIComponent(trueSymbolId)}`);
-        
+
         eventSource.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
-                
+
                 if (data.type === 'price.tick' && data.price) {
                     setLiveMockPrice(data.price);
                     setIsMocking(true);
@@ -183,7 +183,7 @@ export default function ClientPage({
                     // Instructed format: [BREAKOUT DETECTED] e8c6e7ff... | 25000
                     setToastMsg(`[BREAKOUT DETECTED] ${trueSymbolId} | ${data.price}`);
                     setTimeout(() => setToastMsg(null), 8000); // Give user enough time to read it
-                    
+
                     setIsMocking(false);
                     setLiveMockPrice(null);
                 }
@@ -246,13 +246,13 @@ export default function ClientPage({
         return () => {
             socket.disconnect();
         };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [trueSymbolId]);
 
     // Calculate single nearest V-HIGH and V-LOW zones, and check for BOF
     const { nearestVHigh, nearestVLow, bofZone } = React.useMemo(() => {
         if (!zones.length || !inst?.currentPrice) return { nearestVHigh: null, nearestVLow: null, bofZone: null };
-        
+
         let vHigh: ZoneData | null = null;
         let vLow: ZoneData | null = null;
         let bof: ZoneData | null = null;
@@ -289,7 +289,7 @@ export default function ClientPage({
 
         try {
             const backendUrl = process.env.NODE_ENV === 'production' ? 'https://api.yourdomain.com' : 'http://localhost:3000';
-            
+
             // 1. Reset the DB Strategy Tracking States so the Mock starts completely fresh
             setToastMsg(`Resetting mock strategy trackers for ${targetType}...`);
             await apiFetch(`${backendUrl}/api/v1/mock-price/reset-test`, {
@@ -300,10 +300,10 @@ export default function ClientPage({
 
             setIsMocking(true);
             setLiveMockPrice(null);
-            
+
             const targetP = targetZone.v_zone_price;
             const scenario: number[] = [];
-            
+
             if (targetType === 'V-HIGH') {
                 // Moving UP into V-HIGH Resistance
                 scenario.push(targetP - 29);
@@ -311,7 +311,7 @@ export default function ClientPage({
                 scenario.push(targetP - 10);
                 scenario.push(targetP - 10);
                 // 10 minor ticks to approach zone securely
-                for(let i=1; i<=10; i++) {
+                for (let i = 1; i <= 10; i++) {
                     scenario.push(targetP - 10 + i);
                 }
                 // Add post breakout ticks to confirm it is processed
@@ -326,7 +326,7 @@ export default function ClientPage({
                 scenario.push(targetP + 10);
                 scenario.push(targetP + 10);
                 // 10 minor ticks to approach zone securely
-                for(let i=1; i<=10; i++) {
+                for (let i = 1; i <= 10; i++) {
                     scenario.push(targetP + 10 - i);
                 }
                 // Add post breakdown ticks to confirm it is processed
@@ -406,7 +406,7 @@ export default function ClientPage({
                                     <div style={{ width: 2, height: 12, borderRadius: 1, background: `linear-gradient(to bottom, ${strokeColor}, transparent)` }}></div>
                                 ) : (
                                     <svg width="18" height="12" viewBox="0 0 18 12" fill="none">
-                                        <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                        <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                                         <line x1="2" y1="11" x2="16" y2="11" stroke={strokeColor} strokeOpacity="0.3" strokeWidth="1.5" strokeLinecap="round" />
                                     </svg>
                                 )}
@@ -462,7 +462,7 @@ export default function ClientPage({
                                         <div style={{ width: 2, height: 12, borderRadius: 1, background: `linear-gradient(to bottom, ${strokeColor}, transparent)` }}></div>
                                     ) : (
                                         <svg width="18" height="12" viewBox="0 0 18 12" fill="none">
-                                            <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                            <path d="M9 1L9 8M9 8L6 5M9 8L12 5" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                                             <line x1="2" y1="11" x2="16" y2="11" stroke={strokeColor} strokeOpacity="0.3" strokeWidth="1.5" strokeLinecap="round" />
                                         </svg>
                                     )}
@@ -577,7 +577,7 @@ export default function ClientPage({
                                 <div className="det-az-header">
                                     <div className="det-az-title-wrap">
                                         <div className="det-az-icon">
-                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></svg>
                                         </div>
                                         <h2 className="det-az-title">Active Zones</h2>
                                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -587,28 +587,28 @@ export default function ClientPage({
                                                     LIVE MOCK: ₹{liveMockPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                 </div>
                                             )}
-                                            <button 
-                                                className="det-az-add-btn" 
+                                            <button
+                                                className="det-az-add-btn"
                                                 style={{ background: isMocking ? '#58a6ff' : '#f85149', opacity: !nearestVHigh ? 0.5 : 1 }}
                                                 onClick={() => startMockScenario('V-HIGH')}
                                                 disabled={isMocking || !nearestVHigh}
                                                 title={!nearestVHigh ? "Requires V-HIGH Zone to Mock" : ""}
                                             >
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> 
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                                                 {isMocking ? 'Mock Volatility...' : 'Mock Breakout (VH)'}
                                             </button>
-                                            <button 
-                                                className="det-az-add-btn" 
+                                            <button
+                                                className="det-az-add-btn"
                                                 style={{ background: isMocking ? '#58a6ff' : '#3fb950', opacity: !nearestVLow ? 0.5 : 1 }}
                                                 onClick={() => startMockScenario('V-LOW')}
                                                 disabled={isMocking || !nearestVLow}
                                                 title={!nearestVLow ? "Requires V-LOW Zone to Mock" : ""}
                                             >
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> 
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                                                 {isMocking ? 'Mock Volatility...' : 'Mock Breakdown (VL)'}
                                             </button>
                                             <button className="det-az-add-btn" onClick={() => setIsAddZoneOpen(true)}>
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> 
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                                 Add Zone
                                             </button>
                                         </div>
@@ -617,7 +617,7 @@ export default function ClientPage({
                                         Updated: 10:42:15 AM
                                     </div>
                                 </div>
-                                
+
                                 <div className="det-az-cards">
                                     {isLoadingZones ? (
                                         <div style={{ padding: '20px', color: '#6e7681' }}>Loading active zones for {instrumentDisplayName}...</div>
@@ -647,7 +647,7 @@ export default function ClientPage({
                             </section>
 
                             {/* Animated Framer-Motion Strategy Lifecycle */}
-                            <StrategyLifecycle 
+                            <StrategyLifecycle
                                 activeStep={
                                     (() => {
                                         let activeIdx = -1;
@@ -673,14 +673,14 @@ export default function ClientPage({
                                 direction={liveLifecycle?.direction || (nearestVHigh && !nearestVLow ? 'SHORT' : (nearestVLow && !nearestVHigh ? 'LONG' : (bofZone?.is_v_high ? 'SHORT' : (nearestVHigh ? 'SHORT' : 'LONG'))))}
                                 zonePrice={liveLifecycle?.price || (bofZone ? bofZone.v_zone_price : (nearestVHigh || nearestVLow)?.v_zone_price)}
                                 watchedZone={
-                                    bofZone ? (bofZone.is_v_high ? 'V-HIGH BOF' : 'V-LOW BOF') : 
-                                    (nearestVHigh && nearestVLow ? 'V-HIGH / V-LOW' : 
-                                    (nearestVHigh ? 'V-HIGH' : 
-                                    (nearestVLow ? 'V-LOW' : undefined)))
+                                    bofZone ? (bofZone.is_v_high ? 'V-HIGH BOF' : 'V-LOW BOF') :
+                                        (nearestVHigh && nearestVLow ? 'V-HIGH / V-LOW' :
+                                            (nearestVHigh ? 'V-HIGH' :
+                                                (nearestVLow ? 'V-LOW' : undefined)))
                                 }
                                 stageTimes={
                                     liveLifecycle ? {
-                                        [( () => {
+                                        [(() => {
                                             switch (liveLifecycle.stage) {
                                                 case 'ZONE_FORMED': return 0;
                                                 case 'PRICE_APPROACHING': return 1;
@@ -706,15 +706,15 @@ export default function ClientPage({
                                 <section className="det-tradelog-section">
                                     <div className="det-tl-header">
                                         <div className="det-log-tabs" style={{ display: 'flex', gap: '20px', alignItems: 'center', borderBottom: '1px solid #30363d', width: '100%', marginBottom: '16px' }}>
-                                            <h3 
-                                                className="det-tl-title" 
+                                            <h3
+                                                className="det-tl-title"
                                                 style={{ cursor: 'pointer', paddingBottom: '8px', borderBottom: activeLogTab === 'LIFECYCLE' ? '2px solid #2dd4bf' : '2px solid transparent', color: activeLogTab === 'LIFECYCLE' ? '#c9d1d9' : '#8b949e', transition: 'all 0.2s', margin: 0 }}
                                                 onClick={() => setActiveLogTab('LIFECYCLE')}
                                             >
                                                 Strategy Lifecycle Logs
                                             </h3>
-                                            <h3 
-                                                className="det-tl-title" 
+                                            <h3
+                                                className="det-tl-title"
                                                 style={{ cursor: 'pointer', paddingBottom: '8px', borderBottom: activeLogTab === 'TRADE_LOG' ? '2px solid #2dd4bf' : '2px solid transparent', color: activeLogTab === 'TRADE_LOG' ? '#c9d1d9' : '#8b949e', transition: 'all 0.2s', margin: 0 }}
                                                 onClick={() => setActiveLogTab('TRADE_LOG')}
                                             >
@@ -759,10 +759,10 @@ export default function ClientPage({
                                                                         <tr key={evt.id} style={{ borderBottom: '1px solid rgba(48,54,61,0.5)' }}>
                                                                             <td className="tl-time" style={{ paddingLeft: '16px' }}>{new Date(evt.created_at).toLocaleTimeString([], { hour12: true, hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
                                                                             <td>
-                                                                                <span style={{ 
-                                                                                    color: evt.stage === 'PRICE_APPROACHING' ? '#d2a8ff' : 
-                                                                                           evt.stage === 'BREAKOUT_DETECTED' ? '#79c0ff' : 
-                                                                                           evt.stage === 'ZONE_FORMED' ? '#c9d1d9' : '#3fb950',
+                                                                                <span style={{
+                                                                                    color: evt.stage === 'PRICE_APPROACHING' ? '#d2a8ff' :
+                                                                                        evt.stage === 'BREAKOUT_DETECTED' ? '#79c0ff' :
+                                                                                            evt.stage === 'ZONE_FORMED' ? '#c9d1d9' : '#3fb950',
                                                                                     fontWeight: 600,
                                                                                     fontSize: '13px'
                                                                                 }}>
@@ -886,8 +886,8 @@ export default function ClientPage({
                 )}
             </div>
             {inst && (
-                <AddZoneModal 
-                    isOpen={isAddZoneOpen} 
+                <AddZoneModal
+                    isOpen={isAddZoneOpen}
                     onClose={(msg) => {
                         setIsAddZoneOpen(false);
                         if (msg) {
@@ -895,12 +895,12 @@ export default function ClientPage({
                             setTimeout(() => setToastMsg(null), 3500);
                             fetchZones(); // Refresh zones after new ones are added
                         }
-                    }} 
+                    }}
                     instrumentName={instrumentDisplayName}
                     symbolId={trueSymbolId}
                 />
             )}
-            
+
             {inst && (
                 <ViewZonesModal
                     isOpen={isViewZonesOpen}
@@ -909,12 +909,12 @@ export default function ClientPage({
                         if (msg) {
                             setToastMsg(msg);
                             setTimeout(() => setToastMsg(null), 3500);
-                            
+
                             // Optimistically remove the zone from the local state immediately
                             if (deletedZoneId) {
                                 setZones(prev => prev.filter(z => z.id !== deletedZoneId));
                             }
-                            
+
                             fetchZones(); // Refresh from server in the background
                         }
                     }}

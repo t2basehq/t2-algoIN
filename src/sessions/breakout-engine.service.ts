@@ -12,6 +12,7 @@ interface BreakoutSessionState {
     zoneGroupId: string;
     thresholdHigh: number;
     thresholdLow: number;
+    hasTriggeredBreakout?: boolean;
 }
 
 @Injectable()
@@ -69,8 +70,8 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
             }
 
             // 2. Calculate thresholds (0.01% buffer)
-            const thresholdHigh = highZone.high * 1.0001;
-            const thresholdLow = lowZone.low * 0.9999;
+            const thresholdHigh = highZone.high * 1.00015;
+            const thresholdLow = lowZone.low * 0.99985;
 
             this.logger.log(`[Breakout Engine] Thresholds calculated for ${sessionId}: HIGH=${thresholdHigh.toFixed(2)}, LOW=${thresholdLow.toFixed(2)}`);
 
@@ -140,9 +141,6 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
-    /**
-     * Handle live WebSocket ticks
-     */
     private async handleMarketData(data: any) {
         // DhanHQ WS provides data.securityId
         if (!data || !data.securityId || data.lastTradedPrice === undefined) {
@@ -150,6 +148,14 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
         }
 
         const securityIdStr = String(data.securityId);
+
+        // We want to emit price to the frontend even if breakout has already triggered.
+        // Find if any session (active or broken out) needs this tick.
+        // To do this simply without DB lookups per tick, we can emit the tick to a generic symbol room, 
+        //, but currently we emit to session room. The most efficient way is to keep a mapping of all active sessions 
+        // (including post-breakout) that need ticks. For now we will rely on a new `tickSessions` map or just keep them in `activeSessions` but mark them triggered. 
+        // Actually, deleting from `activeSessions` stops evaluation but also stops price emits.
+        // Let's modify `evaluateBreakout` to not delete, or just add a flag `hasBrokenOut` to `BreakoutSessionState`.
 
         // Fast-path: check if we are monitoring this securityId
         if (!this.activeSessions.has(securityIdStr)) {
@@ -160,7 +166,10 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
         if (sessionState) {
             // Emitting real-time price tick directly to the session room on the frontend UI
             this.wsEmitter.emitPriceUpdate(sessionState.sessionId, { price: data.lastTradedPrice });
-            await this.evaluateBreakout(securityIdStr, data.lastTradedPrice);
+
+            if (!sessionState.hasTriggeredBreakout) {
+                await this.evaluateBreakout(securityIdStr, data.lastTradedPrice);
+            }
         }
     }
 
@@ -187,8 +196,8 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (breakoutDirection) {
-            // First, remove from active monitoring immediately to prevent duplicate triggers
-            this.activeSessions.delete(securityIdStr);
+            // Mark the session as triggered so it no longer evaluates breakout but keeps tracking ticks
+            sessionState.hasTriggeredBreakout = true;
 
             // Execute state update atomically
             await this.executeBreakout(sessionState, breakoutDirection, currentPrice);

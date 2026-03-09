@@ -414,7 +414,7 @@ export class SupabaseService implements OnModuleInit {
     getAdminClient(): SupabaseClient | null {
         return this.serviceRoleClient || this.client || null;
     }
-    
+
     /**
      * @deprecated Use `getAdminClient()` instead
      */
@@ -575,7 +575,7 @@ export class SupabaseService implements OnModuleInit {
 
         try {
             const client = this.getAdminClient();
-            if(!client) return null;
+            if (!client) return null;
 
             const { data, error } = await client
                 .from('system_events')
@@ -1431,6 +1431,34 @@ export class SupabaseService implements OnModuleInit {
                 `Error getting notifications: ${errorMessage}`,
                 error,
             );
+            return [];
+        }
+    }
+
+    /**
+     * Get all profiles with non-null access tokens
+     * Uses service role client to bypass RLS
+     */
+    async getAllProfilesWithTokens(): Promise<{ id: string; dhan_access_token: string }[]> {
+        if (!this.isDatabaseConnected()) return [];
+
+        const clientToUse = this.serviceRoleClient || this.client;
+        if (!clientToUse) return [];
+
+        try {
+            const { data, error } = await clientToUse
+                .from('profiles')
+                .select('id, dhan_access_token')
+                .not('dhan_access_token', 'is', null);
+
+            if (error) {
+                this.logger.error(`Failed to get profiles with tokens: ${error.message}`);
+                return [];
+            }
+
+            return data || [];
+        } catch (error: any) {
+            this.logger.error('Error fetching profiles with tokens:', error);
             return [];
         }
     }
