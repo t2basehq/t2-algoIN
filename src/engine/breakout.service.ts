@@ -276,9 +276,12 @@ export class BreakoutService {
       );
 
       // Step 7: Calculate Risk and Target
-      const spotEntry = dto.spot_price || 0;
       const spotZoneHigh = executionPlan.spot_zone_high || 0;
       const spotZoneLow = executionPlan.spot_zone_low || 0;
+      
+      // Use the exact zone price instead of the trigger threshold for trade analytics
+      const spotEntry = dto.breakout_side === 'HIGH' ? spotZoneHigh : spotZoneLow;
+      
       const rrRatio = executionPlan.risk_reward_ratio || 2;
       
       let riskPoints = 0;
