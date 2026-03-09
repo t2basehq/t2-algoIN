@@ -1947,7 +1947,7 @@ export class SupabaseService implements OnModuleInit {
                 .select(`
                     strategy_instance:strategy_instance_id (
                         strategy:strategy_id (
-                            sl_limit
+                            sl_limit_spot
                         )
                     )
                 `)
@@ -1959,17 +1959,17 @@ export class SupabaseService implements OnModuleInit {
                 return 40;
             }
 
-            // Extract nested sl_limit correctly matching our schema shape
+            // Extract nested sl_limit_spot correctly matching our schema shape
             const instance = Array.isArray(session.strategy_instance) ? session.strategy_instance[0] : session.strategy_instance;
             const strategy = instance ? (Array.isArray(instance.strategy) ? instance.strategy[0] : instance.strategy) : null;
 
-            const limit = strategy?.sl_limit;
+            const limit = strategy?.sl_limit_spot;
 
             if (typeof limit === 'number') {
                 return limit;
             }
 
-            this.logger.warn(`sl_limit not found or invalid for session ${sessionId}, falling back to 40`);
+            this.logger.warn(`sl_limit_spot not found or invalid for session ${sessionId}, falling back to 40`);
             return 40;
 
         } catch (error) {
