@@ -399,6 +399,34 @@ export class BreakoutService {
       TradingLogger.logStepSuccess('TRADE_CREATED', { trade_id: tradeId, contract_id: executionPlan.option_contract_id, quantity: executionPlan.quantity });
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
 
+      // Step 8.0: Update Zones table to save exact breakout time
+      try {
+          const currentTimeStr = new Date().toISOString();
+          const { error: zoneUpdateError } = await client
+              .from('zones')
+              .update({ breakout_time: currentTimeStr })
+              .eq('zone_group_id', dto.zone_group_id)
+              .eq('zone_type', dto.breakout_side)
+              .is('breakout_time', null);
+
+          if (zoneUpdateError) {
+              this.logger.error(`[ZoneLifecycle] Failed to record breakout time for zone_group_id=${dto.zone_group_id}, zone_type=${dto.breakout_side}: ${zoneUpdateError.message}`);
+          } else {
+              this.logger.log(`[ZoneLifecycle] Breakout time recorded for zone_group_id=${dto.zone_group_id}, zone_type=${dto.breakout_side}`);
+              
+              await TradingLogger.logLifecycle(
+                  client,
+                  strategy.trading_session_id,
+                  'ZONE_BREAKOUT_TIME_RECORDED',
+                  'INFO',
+                  `Breakout time effectively recorded at ${currentTimeStr}`,
+                  { zoneGroupId: dto.zone_group_id }
+              );
+          }
+      } catch (zoneErr: any) {
+          this.logger.error(`[ZoneLifecycle] Exception recording breakout time: ${zoneErr.message}`);
+      }
+
       // Step 8.1 Increment trade count
       await this.zoneLifecycleService.incrementTradeCountAndSetFirstSide(dto.zone_group_id, dto.breakout_side);
 
