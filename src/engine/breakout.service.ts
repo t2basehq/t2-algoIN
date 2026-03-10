@@ -135,6 +135,23 @@ export class BreakoutService {
         }
       }
 
+      // Step 2.5: Active Zone Guard
+      const { data: specificZone, error: zoneFetchError } = await client
+        .from('zones')
+        .select('is_active')
+        .eq('zone_group_id', dto.zone_group_id)
+        .eq('zone_type', dto.breakout_side)
+        .single();
+        
+      if (zoneFetchError || !specificZone) {
+          throw new BadRequestException('Zone configuration missing or invalid for this breakout side');
+      }
+      
+      if (!specificZone.is_active) {
+          this.logger.warn(`[BreakoutService] Zone already consumed. Skipping trade.`);
+          return { message: 'Zone already consumed' };
+      }
+
       // Step 3: Check Active Trade
       const { data: activeTradeData, error: activeTradeError } = await client
         .from('trades')

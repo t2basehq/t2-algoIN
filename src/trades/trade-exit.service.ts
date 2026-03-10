@@ -5,6 +5,7 @@ import { MockExecutionService } from './execution/mock-execution.service.js';
 import { BrokerExecutionService } from './execution/broker-execution.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 
 @Injectable()
 export class TradeExitService {
@@ -14,7 +15,8 @@ export class TradeExitService {
         private readonly supabaseService: SupabaseService,
         private readonly mockExecution: MockExecutionService,
         private readonly brokerExecution: BrokerExecutionService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly zoneLifecycleService: ZoneLifecycleService
     ) {}
 
     async executeExit(trade: ActiveTrade, reason: ExitReason, exitPrice: number) {
@@ -69,7 +71,7 @@ export class TradeExitService {
                 pnl: pnlFormatted
             })
             .eq('id', trade.tradeId)
-            .select('strategy_instance_id, zone_group_id')
+            .select('strategy_instance_id, zone_group_id, breakout_side')
             .single();
 
         if (error) {
@@ -77,6 +79,17 @@ export class TradeExitService {
         } else {
             this.logger.log(`[Trade Exit] DB Updated. Trade ${trade.tradeId} CLOSED. PnL: ${pnlFormatted}`);
             TradingLogger.logStepSuccess('TRADE_CLOSED', { tradeId: trade.tradeId, reason, pnl: pnlFormatted });
+            
+            // Mark the specific breakout side of the zone group as consumed
+            if (updatedTrade?.zone_group_id && updatedTrade?.breakout_side) {
+                await this.zoneLifecycleService.markZoneConsumed({
+                    zone_group_id: updatedTrade.zone_group_id,
+                    breakout_side: updatedTrade.breakout_side,
+                    trading_session_id: trade.tradingSessionId
+                });
+            } else {
+                this.logger.warn(`[Trade Exit] Could not mark zone consumed. Missing zone_group_id or breakout_side for trade ${trade.tradeId}`);
+            }
 
             // 4. Audit Log
             await client.from('audit_logs').insert({

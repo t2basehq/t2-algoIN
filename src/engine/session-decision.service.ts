@@ -28,10 +28,7 @@ export class SessionDecisionService {
         await this.breakoutLockManager.releaseLock(zoneGroupId);
 
         if (reason === 'TARGET') {
-            this.logger.log(`[SessionDecision] TARGET HIT -> Marking zone CONSUMED and searching for new zone.`);
-            
-            // Mark Zone Status = CONSUMED
-            await this.zoneLifecycleService.markZoneConsumed(zoneGroupId, sessionId);
+            this.logger.log(`[SessionDecision] TARGET HIT -> Searching for new zone.`);
             
             // Session State -> SEARCH_NEW_ZONE
             await this.sessionStateManager.transitionState(
@@ -39,7 +36,7 @@ export class SessionDecisionService {
                 SessionState.SEARCH_NEW_ZONE,
                 'SESSION_SEARCH_NEW_ZONE',
                 'INFO',
-                'Target hit, consuming zone and triggering search for new zone.',
+                'Target hit, triggering search for new zone.',
                 { zoneGroupId, strategyInstanceId }
             );
 

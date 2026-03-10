@@ -8,35 +8,41 @@ export class ZoneLifecycleService {
 
     constructor(private readonly supabaseService: SupabaseService) {}
 
-    async markZoneConsumed(zoneGroupId: string, sessionId: string): Promise<boolean> {
+    async markZoneConsumed(payload: { zone_group_id: string, breakout_side: string, trading_session_id?: string }): Promise<boolean> {
         const client = this.supabaseService.getAdminClient();
         if (!client) return false;
 
         try {
             const { error } = await client
                 .from('zones')
-                .update({ status: 'CONSUMED' })
-                .eq('zone_group_id', zoneGroupId);
+                .update({ 
+                    status: 'CONSUMED',
+                    is_active: false
+                })
+                .eq('zone_group_id', payload.zone_group_id)
+                .eq('zone_type', payload.breakout_side);
 
             if (error) {
-                this.logger.error(`Failed to mark zone CONSUMED for zoneGroupId ${zoneGroupId}:`, error);
+                this.logger.error(`Failed to mark zone CONSUMED for zoneGroupId ${payload.zone_group_id} side ${payload.breakout_side}:`, error);
                 return false;
             }
 
-            this.logger.log(`[ZoneLifecycle] Zone group ${zoneGroupId} marked CONSUMED.`);
-            TradingLogger.logStepSuccess('ZONE_CONSUMED', { zoneGroupId, sessionId });
+            this.logger.log(`[ZoneLifecycle] Zone group ${payload.zone_group_id} side ${payload.breakout_side} marked CONSUMED.`);
+            TradingLogger.logStepSuccess('ZONE_CONSUMED', { zoneGroupId: payload.zone_group_id, side: payload.breakout_side, sessionId: payload.trading_session_id });
             
-            await client.from('audit_logs').insert({
-                trading_session_id: sessionId,
-                zone_group_id: zoneGroupId,
-                level: 'INFO',
-                event_type: 'ZONE_CONSUMED',
-                message: `Zone group ${zoneGroupId} has been consumed after reaching max target or max trades.`
-            });
+            if (payload.trading_session_id) {
+                await client.from('audit_logs').insert({
+                    trading_session_id: payload.trading_session_id,
+                    zone_group_id: payload.zone_group_id,
+                    level: 'INFO',
+                    event_type: 'ZONE_CONSUMED',
+                    message: `Zone ${payload.breakout_side} for group ${payload.zone_group_id} has been consumed after trade exit.`
+                });
+            }
 
             return true;
         } catch (error) {
-            this.logger.error(`Error in markZoneConsumed for zoneGroupId ${zoneGroupId}:`, error);
+            this.logger.error(`Error in markZoneConsumed for zoneGroupId ${payload.zone_group_id} side ${payload.breakout_side}:`, error);
             return false;
         }
     }
