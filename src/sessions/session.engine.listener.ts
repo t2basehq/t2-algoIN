@@ -323,7 +323,7 @@ export class SessionEngineListener {
                     SessionState.PREMIUM_FETCHED,
                     SessionEvents.PREMIUM_FETCHED,
                     'SUCCESS',
-                    `Premiuim price for the two strikes are fetched.`,
+                    `Premium price for the two strikes are fetched.`,
                     result,
                     { zoneGroupId }
                 );
@@ -365,7 +365,7 @@ export class SessionEngineListener {
                 SessionState.SL_CALCULATED,
                 SessionEvents.SL_CALCULATED,
                 'SUCCESS',
-                `Stop-loss calculated for the two premiuim prices.`,
+                `Stop-loss calculated for the two premium prices.`,
                 result,
                 { zoneGroupId }
             );
@@ -377,7 +377,7 @@ export class SessionEngineListener {
                 if (optionData) {
                     const ceId = optionData.find(o => o.option_type === 'CE')?.option_contract_id;
                     const peId = optionData.find(o => o.option_type === 'PE')?.option_contract_id;
-                    const { data: slData } = await client.from('stop_losses').select('option_contract_id, sl_price').in('option_contract_id', [ceId, peId].filter(Boolean));
+                    const { data: slData } = await client.from('zone_sl_levels').select('option_contract_id, sl_price').in('option_contract_id', [ceId, peId].filter(Boolean));
                     if (slData && ceId && peId) {
                         const ceSl = slData.find(s => s.option_contract_id === ceId)?.sl_price;
                         const peSl = slData.find(s => s.option_contract_id === peId)?.sl_price;
