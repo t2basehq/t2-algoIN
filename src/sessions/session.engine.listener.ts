@@ -189,14 +189,20 @@ export class SessionEngineListener {
 
             const state = data.state;
 
-            if (state === SessionState.INITIAL) {
+            const allowedStates = [SessionState.INITIAL, 'SEARCH_NEW_ZONE'];
+
+            if (allowedStates.includes(state as any)) {
+                this.logger.log(
+                    `[Engine] Starting zone calculation for session ${sessionId} from state ${state}`
+                );
+
                 // ATOMIC DISTRIBUTED LOCK: Claim exclusive rights to calculate zones by moving state to ZONE_CALCULATING
                 // This completely prevents multiple backend instances from calculating and duplicating zones simultaneously
                 const { data: claimData, error: claimError } = await client
                     .from('trading_sessions')
                     .update({ state: 'ZONE_CALCULATING' })
                     .eq('id', sessionId)
-                    .eq('state', SessionState.INITIAL)
+                    .eq('state', state)
                     .select('id');
 
                 if (claimError || !claimData || claimData.length === 0) {
@@ -228,14 +234,14 @@ export class SessionEngineListener {
                         zoneGroupId
                     } as ZoneFoundEvent);
                 } else {
-                    // If no zone found, we remain in INITIAL. Do not upgrade state!
-                    // We keep state at INITIAL so that the next 5-minute cron will re-scan safely.
+                    // If no zone found, we remain in the current allowed state. Do not upgrade state!
+                    // We keep state so that the next 5-minute cron will re-scan safely.
                     await this.updateStateAndLog(
                         sessionId,
-                        SessionState.INITIAL,
+                        state,
                         'ZONE_WAITING',
                         'WARN',
-                        'Candles synced, but no valid pattern was resolved yet. Staying in INITIAL.',
+                        `Candles synced, but no valid pattern was resolved yet. Staying in ${state}.`,
                         { timestamp: new Date() }
                     );
                 }
