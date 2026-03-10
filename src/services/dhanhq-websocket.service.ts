@@ -187,7 +187,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
                     throw new Error(
                         `DhanHQ credentials not found in profile for user ${userId}. Missing: ${missing.join(', ')}. ` +
-                        `Please set your credentials in the profile settings.`,
+                        `Please set your credentials in the profile settings.`
                     );
                 }
 
@@ -197,22 +197,29 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 this.currentClientId = profile.dhan_client_id;
 
                 const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
+
+                // Logs removed
+
                 this.ws = new WebSocket(wsUrl);
 
                 this.ws.on('open', () => {
-                    this.logger.log(`[DhanHQ WS] Connection Established using credentials for ${userId}`);
+                    // Logs removed
                     this.isConnected = true;
                     this.isConnecting = false;
                     this.isReconnecting = false;
                     this.resetReconnectAttempts();
-
+                    // Record reconnect timestamp
                     this.reconnectTimestamps.push(new Date());
+                    // Clean up old reconnects (older than 1 hour)
                     const oneHourAgo = Date.now() - 60 * 60 * 1000;
-                    this.reconnectTimestamps = this.reconnectTimestamps.filter(ts => ts.getTime() > oneHourAgo);
-
+                    this.reconnectTimestamps = this.reconnectTimestamps.filter(
+                        (ts) => ts.getTime() > oneHourAgo,
+                    );
                     this.notifyConnectionStatus('connected');
                     this.startPingPong();
 
+                    // Send Telegram and UI notification when WebSocket connects
+                    // The notification service has a flag to prevent spam, so it will only send once per connection session
                     if (this.currentUserId) {
                         const nowMs = Date.now();
                         if (!this.wsConnectedNotificationSent || (nowMs - this.lastWsNotificationTime > 60000)) {
@@ -220,12 +227,11 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                             this.lastWsNotificationTime = nowMs;
                             this.notificationService.notify({
                                 userId: this.currentUserId,
-                                type: 'SYSTEM_EVENT',
+                                type: 'WEBSOCKET_CONNECTED',
                                 channels: ['TELEGRAM', 'UI'],
                                 data: {
-                                    title: 'WEBSOCKET CONNECTED',
-                                    message: 'DhanHQ WebSocket connection successfully established.',
-                                    level: 'success'
+                                    broker: 'DhanHQ',
+                                    time: new Date()
                                 }
                             }).catch((error) => {
                                 // Silent error handling
@@ -252,17 +258,27 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                     // If it fails to open, clear the promise so next caller can try
                     this.connectionPromise = null;
 
-                    if (errorMessage.includes('429') || errorMessage.includes('Too Many Requests')) {
+                    // Check for rate limiting (HTTP 429)
+                    if (
+                        errorMessage.includes('429') ||
+                        errorMessage.includes('Too Many Requests')
+                    ) {
                         this.isRateLimited = true;
-                        this.rateLimitResetTime = Date.now() + 120000;
+                        // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
+                        this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
 
+                        // Log removed
+
+                        // Stop all reconnection attempts
                         this.clearReconnectTimer();
-                        this.reconnectAttempts = 0;
+                        this.reconnectAttempts = 0; // Reset attempts
 
+                        // Schedule a retry after rate limit period
                         setTimeout(() => {
                             this.isRateLimited = false;
                             this.rateLimitResetTime = null;
-                        }, 120000);
+                            // Rate limit expired
+                        }, 120000); // 2 minutes
 
                         const rateLimitErr = new Error('Rate limited by DhanHQ - too many connection attempts');
                         this.notifyConnectionStatus('error', rateLimitErr);
@@ -299,6 +315,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                                     'Authentication failed - connection rejected by server after 3 attempts. Please verify your credentials.',
                                 ),
                             );
+
                             return;
                         }
                         this.handleReconnect(false);
@@ -363,6 +380,18 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
         // Reset WebSocket connected notification flag so it can send again on next connect
         this.wsConnectedNotificationSent = false;
+
+        if (this.currentUserId) {
+            this.notificationService.notify({
+                userId: this.currentUserId,
+                type: 'WEBSOCKET_DISCONNECTED',
+                channels: ['TELEGRAM', 'UI'],
+                data: {
+                    broker: 'DhanHQ',
+                    time: new Date()
+                }
+            }).catch(() => { });
+        }
     }
 
     /**

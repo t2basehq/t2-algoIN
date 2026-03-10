@@ -157,12 +157,12 @@ System Ready For Trading.`;
                             try {
                                 await this.notificationService.notify({
                                     userId: user.userId,
-                                    type: 'SYSTEM_EVENT',
+                                    type: 'INSTRUMENT_SYNC_SUCCESS',
                                     channels: ['TELEGRAM'],
                                     data: {
-                                        title: 'Instrument Sync SUCCESS',
-                                        message: message,
-                                        level: 'success'
+                                        contracts_synced: processedSymbols, // using processedSymbols as requested by proxy string
+                                        expired_cleaned: deactivatedCount,
+                                        duration_sec: Number(durationSec)
                                     }
                                 });
                             } catch (telegramErr: any) {
@@ -209,12 +209,10 @@ Action Required.`;
                              try {
                                  await this.notificationService.notify({
                                      userId: user.userId,
-                                     type: 'SYSTEM_EVENT',
+                                     type: 'INSTRUMENT_SYNC_FAILED',
                                      channels: ['TELEGRAM'],
                                      data: {
-                                         title: 'Instrument Sync FAILED',
-                                         message: message,
-                                         level: 'error'
+                                         error: error.message || 'Unknown Error'
                                      }
                                  });
                              } catch (telegramErr: any) {

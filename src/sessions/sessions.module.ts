@@ -16,10 +16,11 @@ import { CoreModule } from '../core/core.module.js';
 import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { ExecutionModule } from '../execution/execution.module.js';
 import { AutomationWebsocketModule } from '../automation/websocket/automation-websocket.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 
 @Module({
-    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, MarketWebSocketModule, ExecutionModule, AutomationWebsocketModule],
+    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, MarketWebSocketModule, ExecutionModule, AutomationWebsocketModule, NotificationsModule],
 
     controllers: [SessionsController],
     providers: [

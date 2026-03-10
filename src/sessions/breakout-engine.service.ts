@@ -5,6 +5,7 @@ import { SupabaseService } from '../services/supabase.service.js';
 import { SessionEvents, SessionState, EngineEvents } from './session.events.js';
 import type { ExecutionPrecomputedEvent } from './session.events.js';
 import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 interface BreakoutSessionState {
     sessionId: string;
@@ -31,7 +32,8 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
         private readonly dhanWs: DhanHQWebSocketService,
         private readonly supabaseService: SupabaseService,
         private readonly eventEmitter: EventEmitter2,
-        private readonly wsEmitter: LifecycleEmitterService
+        private readonly wsEmitter: LifecycleEmitterService,
+        private readonly notificationService: NotificationService
     ) { }
 
     onModuleInit() {
@@ -257,6 +259,28 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
                     timestamp: new Date().toISOString()
                 }
             });
+            
+            // Try to notify via Telegram/UI
+            try {
+                const userSession = await client.from('trading_sessions').select('user_id').eq('id', sessionId).single();
+                if (userSession?.data?.user_id) {
+                    const symbolData = await client.from('symbols').select('symbol').eq('id', symbolId).single();
+                    const friendlySymbol = symbolData?.data?.symbol || symbolId;
+
+                    this.notificationService.notify({
+                        userId: userSession.data.user_id,
+                        type: 'BREAKOUT_DETECTED',
+                        channels: ['UI'],
+                        data: {
+                            symbol: friendlySymbol,
+                            side: direction,
+                            price
+                        }
+                    }).catch(() => {});
+                }
+            } catch (notifyErr) {
+                this.logger.warn(`Failed to send BREAKOUT notification for session ${sessionId}`);
+            }
 
             // Use the isolated Execution Engine Event
             // Required by BreakoutService via EngineBreakoutDetectedPayload

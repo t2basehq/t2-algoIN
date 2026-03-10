@@ -10,6 +10,7 @@ import {
     Logger,
     Header,
     Req,
+    OnApplicationBootstrap,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import {
@@ -40,7 +41,7 @@ import { CacheTTL } from '../common/decorators/cache.decorator.js';
 
 @ApiTags('System')
 @Controller('api/v1/system')
-export class SystemController {
+export class SystemController implements OnApplicationBootstrap {
     private readonly logger = new Logger(SystemController.name);
 
     constructor(
@@ -53,6 +54,22 @@ export class SystemController {
         private readonly marketFeedWorkerService: MarketFeedWorkerService,
         private readonly marketGateway: MarketGateway,
     ) {}
+
+    async onApplicationBootstrap() {
+        try {
+            await this.notificationService.notify({
+                type: 'SYSTEM_STARTED',
+                channels: ['TELEGRAM', 'UI'],
+                data: {
+                    env: process.env.NODE_ENV || 'development',
+                    time: new Date()
+                }
+            });
+            this.logger.log('SYSTEM_STARTED notification dispatched');
+        } catch (error: any) {
+            this.logger.error('Failed to send SYSTEM_STARTED notification:', error);
+        }
+    }
 
     /**
      * GET /api/v1/system/health
@@ -213,19 +230,10 @@ export class SystemController {
                 try {
                     await this.notificationService.notify({
                         userId,
-                        type: 'SYSTEM_EVENT',
+                        type: 'SYSTEM_STOPPED',
                         channels: ['TELEGRAM', 'UI'],
                         data: {
-                            title: 'System Disconnected',
-                            message: `System disconnected at ${istTime} IST. All connections have been killed.`,
-                            istTime,
-                            level: 'warning',
-                            metadata: {
-                                source: 'system',
-                                action: 'kill',
-                                timestamp: now.toISOString(),
-                                killTime: now.toISOString(),
-                            }
+                            time: now
                         }
                     });
                     this.logger.log(`Notification enqueued for user ${userId} after kill at ${istTime}`);

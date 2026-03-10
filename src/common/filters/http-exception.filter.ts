@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { logger } from '../../utils/logger.js';
+import { NotificationService } from '../../notifications/notification.service.js';
 
 interface ExceptionMessage {
     notification?: any;
@@ -26,6 +27,8 @@ interface ExceptionMessage {
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+    constructor(private readonly notificationService: NotificationService) {}
+
     catch(exception: unknown, host: ArgumentsHost) {
         const ctx = host.switchToHttp();
         const response = ctx.getResponse<Response>();
@@ -60,6 +63,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
         if (!isSystemRequest && !isExpiredToken) {
             logger.error('Error:', exception);
+            
+            if (status >= 500) {
+                const errorMsg = exception instanceof Error ? exception.message : (typeof message === 'string' ? message : JSON.stringify(message));
+                this.notificationService.notify({
+                    type: 'CRITICAL_ERROR',
+                    channels: ['TELEGRAM'],
+                    data: {
+                        error_type: exception?.constructor?.name || 'UnknownError',
+                        message: `[${request.method}] ${request.url} - ${errorMsg}`
+                    }
+                }).catch(() => {});
+            }
         } else if (isExpiredToken) {
             // Log expired tokens at debug level only (expected behavior)
             logger.debug(`Token expired for ${request.url}`);

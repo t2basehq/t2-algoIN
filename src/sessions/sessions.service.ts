@@ -12,6 +12,7 @@ interface StartSessionDto {
     symbolId: string;
 }
 import { SessionStatusDto } from './dto/session-status.dto.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class SessionsService {
@@ -21,6 +22,7 @@ export class SessionsService {
         private readonly supabase: SupabaseService,
         private readonly dhanSyncService: DhanSyncService,
         private readonly eventEmitter: EventEmitter2,
+        private readonly notificationService: NotificationService,
     ) { }
 
     async getSessions(userId: string) {
@@ -133,6 +135,14 @@ export class SessionsService {
             .single();
         const symbolName = symbolData?.symbol || dto.symbolId;
 
+        // Fetch strategy name
+        const { data: stratData } = await client
+            .from('strategies')
+            .select('name')
+            .eq('id', dto.strategyId)
+            .single();
+        const strategyName = stratData?.name || dto.strategyId;
+
         // 3. Insert audit log
         await client.from('audit_logs').insert({
             trading_session_id: newSession.id,
@@ -147,6 +157,19 @@ export class SessionsService {
             sessionId: newSession.id,
             symbolId: dto.symbolId
         } as SessionStartedEvent);
+
+        // Notify via Telegram/UI
+        this.notificationService.notify({
+            userId: dto.userId,
+            type: 'SESSION_STARTED',
+            channels: ['TELEGRAM', 'UI'],
+            data: {
+                symbol: symbolName,
+                strategy: strategyName
+            }
+        }).catch(err => {
+            this.logger.error(`Failed to send SESSION_STARTED notification: ${err.message}`);
+        });
 
         TradingLogger.logStepSuccess('SESSION_EVENT_EMITTED', { session_id: newSession.id, event: SessionEvents.SESSION_STARTED });
 
@@ -180,6 +203,31 @@ export class SessionsService {
                 throw new NotFoundException('Trading session not found');
             }
             throw new InternalServerErrorException(error.message);
+        }
+
+        // Try to send notification
+        if (data.user_id && data.symbol_id) {
+            // Fetch symbol name for friendly logging
+            (async () => {
+                try {
+                    const res = await client.from('symbols')
+                        .select('symbol')
+                        .eq('id', data.symbol_id)
+                        .single();
+
+                    const symbolName = res.data?.symbol || data.symbol_id;
+                    await this.notificationService.notify({
+                        userId: data.user_id,
+                        type: 'SESSION_STOPPED',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            symbol: symbolName
+                        }
+                    });
+                } catch (e) {
+                    // Ignore background notification failure
+                }
+            })();
         }
 
         return data;
