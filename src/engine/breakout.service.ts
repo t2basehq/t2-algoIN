@@ -49,7 +49,7 @@ export class BreakoutService {
         .select(`
            id, status, state, morning_start_time, morning_end_time,
            afternoon_start_time, afternoon_end_time, session_close_time,
-           ignore_time_rules, mode, user_id, symbol_id
+           ignore_time_rules, mode, user_id, symbol_id, strategy_id
         `)
         .eq('id', dto.strategy_instance_id)
         .single();
@@ -269,9 +269,9 @@ export class BreakoutService {
       await TradingLogger.logLifecycle(
           client,
           strategy.trading_session_id,
-          'PREMIUM_PRICE_CAPTURED',
+          'PREMIUM_ENTRY_CAPTURED',
           'SUCCESS',
-          `Premium fetched natively from real-time cache prior to entry.`,
+          `Premium ${resolvedEntryPrice} fetched natively from real-time cache prior to entry.`,
           { optionContractId: executionPlan.option_contract_id }
       );
 
@@ -301,8 +301,53 @@ export class BreakoutService {
       riskPoints = Number(riskPoints.toFixed(2));
       spotTarget = Number(spotTarget.toFixed(2));
 
+      // Step 7.5: Calculate Premium Risk and Validate Limit
+      const premiumRisk = Number((resolvedEntryPrice - executionPlan.sl_price).toFixed(2));
+      this.logger.log(`[Premium Risk] Entry=${resolvedEntryPrice} SL=${executionPlan.sl_price} Risk=${premiumRisk}`);
+
+      await TradingLogger.logLifecycle(
+          client,
+          strategy.trading_session_id,
+          'PREMIUM_RISK_CALCULATED',
+          'INFO',
+          `Premium Risk calculated as ${premiumRisk} (Entry: ${resolvedEntryPrice}, SL: ${executionPlan.sl_price})`
+      );
+
+      const { data: parentStrategy } = await client
+        .from('strategies')
+        .select('sl_limit_premium')
+        .eq('id', strategyData.strategy_id)
+        .single();
+
+      if (parentStrategy && parentStrategy.sl_limit_premium !== null) {
+          if (premiumRisk > parentStrategy.sl_limit_premium) {
+              const msg = `[Premium Risk Reject] Risk ${premiumRisk} exceeds allowed ${parentStrategy.sl_limit_premium}`;
+              this.logger.warn(msg);
+              
+              await TradingLogger.logLifecycle(
+                  client,
+                  strategy.trading_session_id,
+                  'TRADE_REJECTED_RISK_LIMIT',
+                  'WARN',
+                  msg,
+                  { optionContractId: executionPlan.option_contract_id }
+              );
+              
+              // Throw exception to release lock and abort trade creation
+              throw new BadRequestException('Trade rejected due to premium risk limit');
+          } else {
+              await TradingLogger.logLifecycle(
+                  client,
+                  strategy.trading_session_id,
+                  'PREMIUM_RISK_VALIDATED',
+                  'SUCCESS',
+                  `Risk ${premiumRisk} is within allowed limit ${parentStrategy.sl_limit_premium}`
+              );
+          }
+      }
+
       // Step 8: Create Trade Record
-      this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity} risk_points=${riskPoints} target=${spotTarget}`);
+      this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity} risk_points=${riskPoints} target=${spotTarget} premium_risk=${premiumRisk}`);
 
       const { data: insertTradeData, error: insertTradeError } = await client
         .from('trades')
@@ -317,6 +362,7 @@ export class BreakoutService {
           sl_price: executionPlan.sl_price,
           capital_used: executionPlan.capital_used,
           entry_price: resolvedEntryPrice, // Set resolved price immediately
+          premium_risk: premiumRisk,
           spot_entry: spotEntry,
           spot_target: spotTarget,
           risk_points: riskPoints,
