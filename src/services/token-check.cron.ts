@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { SupabaseService } from './supabase.service.js';
-import { TelegramNotificationService } from './telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import { decrypt } from '../common/utils/encryption.util.js';
 import { config } from '../config/config.js';
 
@@ -11,7 +11,7 @@ export class TokenCheckCron {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
     ) { }
 
     /**
@@ -71,19 +71,21 @@ export class TokenCheckCron {
                         );
 
                         if (!alreadyNotified) {
-                            // 1. Send Telegram Notification
-                            await this.telegramNotificationService.sendTokenExpiredNotification(profile.id);
-
-                            // 2. Create DB Notification for the UI
-                            await this.supabaseService.createNotification(profile.id, {
-                                message: message,
-                                type: 'error',
-                                title: 'Token Expired',
-                                metadata: {
-                                    source: 'token_cron_check',
-                                    action: 'token_expired',
-                                    timestamp: new Date().toISOString(),
-                                },
+                            // Send notification via BullMQ
+                            await this.notificationService.notify({
+                                userId: profile.id,
+                                type: 'TOKEN_EVENT',
+                                channels: ['TELEGRAM', 'UI'],
+                                data: {
+                                    title: 'Token Expired',
+                                    message: message,
+                                    level: 'error',
+                                    metadata: {
+                                        source: 'token_cron_check',
+                                        action: 'token_expired',
+                                        timestamp: new Date().toISOString(),
+                                    }
+                                }
                             });
 
                             this.logger.log(`TokenCheckCron: Notifications dispatched for user ${profile.id}.`);

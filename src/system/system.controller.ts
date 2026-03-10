@@ -24,7 +24,7 @@ import { DhanHQWebSocketService } from '../services/dhanhq-websocket.service.js'
 import { SupabaseService } from '../services/supabase.service.js';
 import { HealthService } from '../services/health.service.js';
 import { MarketService } from '../services/market.service.js';
-import { TelegramNotificationService } from '../services/telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import { MarketFeedWorkerService } from '../services/market-feed-worker.service.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
@@ -49,7 +49,7 @@ export class SystemController {
         private readonly supabaseService: SupabaseService,
         private readonly healthService: HealthService,
         private readonly marketService: MarketService,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
         private readonly marketFeedWorkerService: MarketFeedWorkerService,
         private readonly marketGateway: MarketGateway,
     ) {}
@@ -194,71 +194,48 @@ export class SystemController {
             // Disconnect DhanHQ WebSocket
             await this.dhanWebSocketService.disconnect();
 
-            // Send Telegram notification when system disconnects (if authenticated)
-            if (userId) {
-                try {
-                    await this.telegramNotificationService.sendSystemDisconnectedNotification(
-                        userId,
-                    );
-
-                    this.logger.log(
-                        `Telegram notification sent for system disconnection to user ${userId}`,
-                    );
-                } catch (telegramError: any) {
-                    // Silent error handling - don't fail kill if Telegram fails
-                    this.logger.debug(
-                        `Failed to send Telegram notification: ${telegramError.message}`,
-                    );
-                }
-            }
-
-            // Get current time in IST format
+            // Send notifications via BullMQ (if authenticated)
+            let enqueueStatus = null;
             const now = new Date();
-            const istTime = now.toLocaleString('en-IN', {
-                timeZone: 'Asia/Kolkata',
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: true,
-            });
-
-            // Create notification with time included (only if userId is available)
-            let notification = null;
+            
             if (userId) {
-                notification = await this.supabaseService.createNotification(
-                    userId,
-                    {
-                        message: `System disconnected at ${istTime} IST. All connections have been killed.`,
-                        type: 'warning',
-                        title: 'System Disconnected',
-                        metadata: {
-                            source: 'system',
-                            action: 'kill',
-                            timestamp: now.toISOString(),
-                            istTime: istTime,
-                            killTime: now.toISOString(),
-                        },
-                    },
-                );
+                const istTime = now.toLocaleString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true,
+                });
 
-                if (notification) {
-                    this.logger.log(
-                        `Notification created for user ${userId} after kill at ${istTime}`,
-                    );
-                    // Update health service after successful notification creation
+                try {
+                    await this.notificationService.notify({
+                        userId,
+                        type: 'SYSTEM_EVENT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            title: 'System Disconnected',
+                            message: `System disconnected at ${istTime} IST. All connections have been killed.`,
+                            istTime,
+                            level: 'warning',
+                            metadata: {
+                                source: 'system',
+                                action: 'kill',
+                                timestamp: now.toISOString(),
+                                killTime: now.toISOString(),
+                            }
+                        }
+                    });
+                    this.logger.log(`Notification enqueued for user ${userId} after kill at ${istTime}`);
                     this.healthService.updateNotificationSuccess();
-                } else {
-                    this.logger.warn(
-                        `Failed to create notification for user ${userId} after kill`,
-                    );
+                    enqueueStatus = { status: 'enqueued' };
+                } catch (notifyError: any) {
+                    this.logger.error(`Failed to enqueue kill notification: ${notifyError.message}`);
                 }
             } else {
-                this.logger.debug(
-                    'No user authenticated, skipping notification creation',
-                );
+                this.logger.debug('No user authenticated, skipping notification creation');
             }
 
             // Return response with notification data and delay
@@ -266,7 +243,7 @@ export class SystemController {
                 success: true,
                 message: 'All connections killed successfully',
                 timestamp: now.toISOString(),
-                notification: notification || null,
+                notification: enqueueStatus,
                 delay: 10000, // 10 seconds in milliseconds
             };
         } catch (error: any) {
@@ -379,22 +356,8 @@ export class SystemController {
             // Reconnect DhanHQ WebSocket
             await this.dhanWebSocketService.connect(userId);
 
-            // Send Telegram notification when system restarts
-            try {
-                await this.telegramNotificationService.sendSystemConnectedNotification(
-                    userId,
-                );
-                this.logger.log(
-                    `Telegram notification sent for system restart to user ${userId}`,
-                );
-            } catch (telegramError: any) {
-                // Silent error handling - don't fail restart if Telegram fails
-                this.logger.debug(
-                    `Failed to send Telegram notification: ${telegramError.message}`,
-                );
-            }
-
-            // Get current time in IST format
+            // Send notifications via BullMQ when system restarts
+            let enqueueStatus = null;
             const now = new Date();
             const istTime = now.toLocaleString('en-IN', {
                 timeZone: 'Asia/Kolkata',
@@ -407,33 +370,33 @@ export class SystemController {
                 hour12: true,
             });
 
-            // Create notification with time included
-            const notification = await this.supabaseService.createNotification(
-                userId,
-                {
-                    message: `System restarted successfully at ${istTime} IST. All connections have been restored.`,
-                    type: 'success',
-                    title: 'System Restarted',
-                    metadata: {
-                        source: 'system',
-                        action: 'restart',
-                        timestamp: now.toISOString(),
-                        istTime: istTime,
-                        restartTime: now.toISOString(),
-                    },
-                },
-            );
-
-            if (notification) {
-                this.logger.log(
-                    `Notification created for user ${userId} after restart at ${istTime}`,
-                );
-                // Update health service after successful notification creation
-                this.healthService.updateNotificationSuccess();
+            if (userId) {
+                try {
+                    await this.notificationService.notify({
+                        userId,
+                        type: 'SYSTEM_EVENT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            title: 'System Restarted',
+                            message: `System restarted successfully at ${istTime} IST. All connections have been restored.`,
+                            istTime,
+                            level: 'success',
+                            metadata: {
+                                source: 'system',
+                                action: 'restart',
+                                timestamp: now.toISOString(),
+                                restartTime: now.toISOString(),
+                            }
+                        }
+                    });
+                    this.logger.log(`Notification enqueued for user ${userId} after restart at ${istTime}`);
+                    this.healthService.updateNotificationSuccess();
+                    enqueueStatus = { status: 'enqueued' };
+                } catch (notifyError: any) {
+                    this.logger.error(`Failed to enqueue restart notification: ${notifyError.message}`);
+                }
             } else {
-                this.logger.warn(
-                    `Failed to create notification for user ${userId} after restart`,
-                );
+                this.logger.debug('No user authenticated, skipping notification creation');
             }
 
             // Return response with notification data and delay
@@ -441,7 +404,7 @@ export class SystemController {
                 success: true,
                 message: 'All connections restarted successfully',
                 timestamp: now.toISOString(),
-                notification: notification || null,
+                notification: enqueueStatus,
                 delay: 10000, // 10 seconds in milliseconds
             };
         } catch (error: any) {

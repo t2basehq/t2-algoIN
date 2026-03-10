@@ -15,7 +15,7 @@ import {
 import { OrdersService } from './orders.service.js';
 import { SupabaseService } from './supabase.service.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
-import { TelegramNotificationService } from './telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import { config } from '../config/config.js';
 import { logger } from '../utils/logger.js';
 
@@ -96,7 +96,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         private readonly supabaseService: SupabaseService,
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
     ) {}
 
     /**
@@ -729,117 +729,36 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
                     `Emitted ${eventName} event for order ${change.orderId}`,
                 );
 
-                // Send Telegram notification for order events
-                try {
-                    await this.telegramNotificationService.sendOrderEventNotification(
-                        userId,
-                        change.type,
-                        {
-                            orderId: change.orderId,
-                            tradingSymbol:
-                                change.current.tradingSymbol ||
-                                change.current.trading_symbol ||
-                                change.current.symbol,
-                            orderStatus: change.current.orderStatus,
-                            quantity: change.current.quantity,
-                            filledQuantity: change.current.filledQuantity,
-                            averagePrice: change.current.averagePrice,
-                        },
-                    );
-                } catch (telegramError: any) {
-                    // Silent error handling - don't fail order processing if Telegram fails
-                    this.logger.debug(
-                        `Failed to send Telegram notification for order ${change.orderId}: ${telegramError.message}`,
-                    );
-                }
-
-                // Save notification to notifications table after sending Telegram notification
+                // Send notifications via BullMQ
                 try {
                     const tradingSymbol =
                         change.current.tradingSymbol ||
                         change.current.trading_symbol ||
                         change.current.symbol ||
                         'N/A';
+                    
+                    let notificationType = 'CUSTOM';
+                    if (change.type === 'filled') notificationType = 'ORDER_FILLED';
+                    else if (change.type === 'new') notificationType = 'TRADE_CREATED'; // Or similar
 
-                    let notificationTitle = '';
-                    let notificationMessage = '';
-                    let notificationType:
-                        | 'info'
-                        | 'success'
-                        | 'warning'
-                        | 'error' = 'info';
-
-                    switch (change.type) {
-                        case 'new':
-                            notificationTitle = 'New Order Created';
-                            notificationMessage = `New order created. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
-                            if (change.current.quantity) {
-                                notificationMessage += `, Quantity: ${change.current.quantity}`;
-                            }
-                            notificationType = 'success';
-                            break;
-
-                        case 'status_change':
-                            notificationTitle = 'Order Status Changed';
-                            notificationMessage = `Order status changed. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
-                            if (change.current.orderStatus) {
-                                notificationMessage += `, Status: ${change.current.orderStatus}`;
-                            }
-                            notificationType = 'info';
-                            break;
-
-                        case 'filled':
-                            notificationTitle = 'Order Filled';
-                            notificationMessage = `Order filled. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
-                            if (change.current.filledQuantity) {
-                                notificationMessage += `, Filled Qty: ${change.current.filledQuantity}`;
-                            }
-                            if (change.current.averagePrice) {
-                                notificationMessage += `, Avg Price: ₹${change.current.averagePrice}`;
-                            }
-                            notificationType = 'success';
-                            break;
-
-                        case 'cancelled':
-                            notificationTitle = 'Order Cancelled';
-                            notificationMessage = `Order cancelled. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
-                            notificationType = 'warning';
-                            break;
-
-                        case 'updated':
-                            notificationTitle = 'Order Updated';
-                            notificationMessage = `Order updated. Order ID: ${change.orderId}, Symbol: ${tradingSymbol}`;
-                            if (change.current.orderStatus) {
-                                notificationMessage += `, Status: ${change.current.orderStatus}`;
-                            }
-                            notificationType = 'info';
-                            break;
-                    }
-
-                    await this.supabaseService.createNotification(userId, {
-                        message: notificationMessage,
+                    await this.notificationService.notify({
+                        userId,
                         type: notificationType,
-                        title: notificationTitle,
-                        metadata: {
-                            source: 'order_event',
-                            action: change.type,
-                            order_id: change.orderId,
-                            trading_symbol: tradingSymbol,
-                            order_status: change.current.orderStatus,
+                        channels: ['TELEGRAM', 'UI', 'WEBSOCKET'],
+                        data: {
+                            orderId: change.orderId,
+                            symbol: tradingSymbol,
+                            price: change.current.averagePrice,
                             quantity: change.current.quantity,
-                            filled_quantity: change.current.filledQuantity,
-                            average_price: change.current.averagePrice,
-                            timestamp: new Date().toISOString(),
-                        },
+                            filledQuantity: change.current.filledQuantity,
+                            status: change.current.orderStatus,
+                            action: change.type,
+                            level: change.type === 'cancelled' ? 'warning' : 'info'
+                        }
                     });
-
-                    this.logger.debug(
-                        `Notification saved to database for order ${change.orderId} (${change.type})`,
-                    );
                 } catch (notificationError: any) {
-                    // Silent error handling - don't fail order processing if notification save fails
-                    this.logger.debug(
-                        `Failed to save notification to database for order ${change.orderId}: ${notificationError.message}`,
+                    this.logger.error(
+                        `Failed to enqueue notification for order ${change.orderId}: ${notificationError.message}`,
                     );
                 }
             } catch (error: any) {

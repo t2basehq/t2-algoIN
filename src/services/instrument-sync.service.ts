@@ -2,7 +2,7 @@ import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import { MarketService } from './market.service.js';
 import { SupabaseService } from './supabase.service.js';
 import { SyncStateService } from './sync-state.service.js';
-import { TelegramNotificationService } from './telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class InstrumentSyncService {
@@ -12,7 +12,7 @@ export class InstrumentSyncService {
         private readonly marketService: MarketService,
         private readonly supabaseService: SupabaseService,
         private readonly syncState: SyncStateService,
-        private readonly telegramService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
     ) { }
 
     /**
@@ -155,7 +155,16 @@ System Ready For Trading.`;
 
                         for (const user of eligibleUsers) {
                             try {
-                                await this.telegramService.sendNotification(user.userId, message);
+                                await this.notificationService.notify({
+                                    userId: user.userId,
+                                    type: 'SYSTEM_EVENT',
+                                    channels: ['TELEGRAM'],
+                                    data: {
+                                        title: 'Instrument Sync SUCCESS',
+                                        message: message,
+                                        level: 'success'
+                                    }
+                                });
                             } catch (telegramErr: any) {
                                 this.logger.error(`Failed to send SUCCESS telegram to ${user.userId}: ${telegramErr.message}`);
                             }
@@ -198,7 +207,16 @@ Action Required.`;
 
                          for (const user of eligibleUsers) {
                              try {
-                                 await this.telegramService.sendNotification(user.userId, message);
+                                 await this.notificationService.notify({
+                                     userId: user.userId,
+                                     type: 'SYSTEM_EVENT',
+                                     channels: ['TELEGRAM'],
+                                     data: {
+                                         title: 'Instrument Sync FAILED',
+                                         message: message,
+                                         level: 'error'
+                                     }
+                                 });
                              } catch (telegramErr: any) {
                                  this.logger.error(`Failed to send FAILURE telegram to ${user.userId}: ${telegramErr.message}`);
                              }
