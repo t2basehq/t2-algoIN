@@ -48,9 +48,21 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
      */
     @OnEvent(SessionEvents.EXECUTION_PRECOMPUTED)
     async handleSessionArmedForBreakout(payload: ExecutionPrecomputedEvent) {
-        const { sessionId, symbolId, zoneGroupId } = payload;
-        this.logger.log(`[Breakout Engine] Armed for session ${sessionId}. Fetching zones to calculate thresholds...`);
+        this.logger.log(`[Breakout Engine] Armed for session ${payload.sessionId}. Fetching zones to calculate thresholds...`);
+        await this.armSession(payload.sessionId, payload.zoneGroupId);
+    }
 
+    @OnEvent(EngineEvents.REARM_BREAKOUT_ENGINE)
+    async handleRearm(payload: { sessionId: string; zoneGroupId: string }) {
+        this.logger.log(`[BreakoutEngine] Re-arming breakout monitoring for session ${payload.sessionId}`);
+        await this.armSession(payload.sessionId, payload.zoneGroupId);
+        this.logger.log(`[BreakoutEngine] Tick monitoring resumed for session ${payload.sessionId}`);
+    }
+
+    /**
+     * Reusable method to calculate thresholds and register session in memory map
+     */
+    public async armSession(sessionId: string, zoneGroupId: string) {
         try {
             // 1. Fetch zones for this session to get High/Low
             const activeZones = await this.supabaseService.getZonesForSession(sessionId);

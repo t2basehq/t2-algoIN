@@ -41,6 +41,7 @@ export type SessionEventType = typeof SessionEvents[keyof typeof SessionEvents];
 // --- Engine Events (Execution Layer) ---
 export const EngineEvents = {
     BREAKOUT_DETECTED: 'ENGINE_BREAKOUT_DETECTED',
+    REARM_BREAKOUT_ENGINE: 'REARM_BREAKOUT_ENGINE',
 } as const;
 
 export type EngineEventType = typeof EngineEvents[keyof typeof EngineEvents];
@@ -113,6 +114,11 @@ export interface EngineBreakoutDetectedPayload {
     breakout_side: 'HIGH' | 'LOW';
     spot_price?: number;
     timestamp?: string;
+}
+
+export interface RearmBreakoutEngineEvent {
+    sessionId: string;
+    zoneGroupId: string;
 }
 
 export interface TradeExitEvent {

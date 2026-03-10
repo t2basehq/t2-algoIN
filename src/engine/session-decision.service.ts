@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { SessionEvents, SessionState } from '../sessions/session.events.js';
+import { SessionEvents, SessionState, EngineEvents } from '../sessions/session.events.js';
 import type { TradeExitEvent } from '../sessions/session.events.js';
 import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 import { SessionStateManager } from '../sessions/session-state.manager.js';
@@ -62,6 +62,12 @@ export class SessionDecisionService {
                 'Stop loss hit. Awaiting reverse breakout.',
                 { zoneGroupId, strategyInstanceId }
             );
+
+            // Re-arm breakout engine to resume tick monitoring
+            this.eventEmitter.emit(EngineEvents.REARM_BREAKOUT_ENGINE, {
+                sessionId,
+                zoneGroupId
+            });
         }
     }
 }
