@@ -399,6 +399,41 @@ export class BreakoutService {
       TradingLogger.logStepSuccess('TRADE_CREATED', { trade_id: tradeId, contract_id: executionPlan.option_contract_id, quantity: executionPlan.quantity });
       this.logger.log(`[TRADE CREATED] Trade ID: ${tradeId}`);
 
+      // Step 8.5: Generate Correlation ID & Dhan Request Body
+      const correlationId = `trade_${tradeId}`;
+      
+      const dhanRequestBody = {
+          dhanClientId: executionPlan.dhan_client_id,
+          correlationId: correlationId,
+          transactionType: executionPlan.transaction_type,
+          exchangeSegment: executionPlan.exchange_segment || 'NSE_FNO',
+          productType: 'INTRADAY',
+          orderType: executionPlan.order_type || 'MARKET',
+          securityId: String(executionPlan.security_id),
+          quantity: executionPlan.quantity,
+          stopLossPrice: executionPlan.sl_price
+      };
+      
+      this.logger.log(`[OrderPayload] Dhan order payload generated correlationId=${correlationId}`);
+      
+      await TradingLogger.logLifecycle(
+          client,
+          strategy.trading_session_id,
+          "DHAN_ORDER_PAYLOAD_CREATED",
+          'INFO',
+          `Dhan order payload formulated internally.`,
+          {
+             correlation_id: correlationId,
+             security_id: executionPlan.security_id,
+             quantity: executionPlan.quantity
+          } as any
+      );
+
+      await client
+        .from('trades')
+        .update({ correlation_id: correlationId, dhan_request_body: dhanRequestBody })
+        .eq('id', tradeId);
+
       // Step 8.0: Update Zones table to save exact breakout time
       try {
           const currentTimeStr = new Date().toISOString();
@@ -483,15 +518,6 @@ export class BreakoutService {
               timestamp: new Date().toISOString()
           });
       }
-
-      // Step 7: Generate Correlation ID
-      const correlationId = `trade_${tradeId}`;
-      await client
-        .from('trades')
-        .update({ correlation_id: correlationId })
-        .eq('id', tradeId);
-        
-      this.logger.log(`[UPDATE] Set correlationId: ${correlationId}`);
 
       // Step 8: Execute Order
       if (strategy.strategy_mode === 'MOCK') {

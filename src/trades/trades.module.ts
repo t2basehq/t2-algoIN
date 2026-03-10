@@ -5,9 +5,11 @@ import { MockExecutionService } from './execution/mock-execution.service.js';
 import { BrokerExecutionService } from './execution/broker-execution.service.js';
 import { TradeBootstrapService } from './trade-bootstrap.service.js';
 import { TradeCreatedListener } from './trade-created.listener.js';
+import { ZonesModule } from '../zones/zones.module.js';
 
 @Global()
 @Module({
+    imports: [ZonesModule],
     providers: [
         TradeMonitorService,
         TradeExitService,
