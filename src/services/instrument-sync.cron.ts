@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { SupabaseService } from './supabase.service.js';
 import { InstrumentSyncService } from './instrument-sync.service.js';
 
-export const INSTRUMENT_SYNC_CRON_SCHEDULE = '00 08 * * *';
+export const INSTRUMENT_SYNC_CRON_SCHEDULE = '25 10 * * *';
 
 @Injectable()
 export class InstrumentSyncCron implements OnModuleInit {
@@ -26,6 +26,23 @@ export class InstrumentSyncCron implements OnModuleInit {
         this.logger.log('Starting daily instrument sync cron job at 08:00 AM IST');
 
         try {
+            // STEP 0: Deactivate expired option contracts
+            const tzDate = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+            const todayDate = new Date(tzDate);
+            const today = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
+            
+            this.logger.log(`Deactivating expired option contracts before ${today}`);
+            const { error: deactivateError } = await this.supabaseService.getClient()
+                .from('option_contracts')
+                .update({ is_active: false })
+                .lt('expiry_date', today);
+
+            if (deactivateError) {
+                this.logger.error(`Failed to deactivate expired option contracts: ${deactivateError.message}`);
+            } else {
+                this.logger.log('Successfully deactivated expired option contracts.');
+            }
+
             // STEP 1: Execute the macro global sync
             // The DhanAuthService and MarketService integration transparently handles token generation,
             // Valid token retrieval and DB locking are inside syncAllActiveSymbols.
