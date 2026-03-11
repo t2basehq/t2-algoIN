@@ -11,6 +11,7 @@ interface StartSessionDto {
     strategyId: string;
     symbolId: string;
 }
+import { SessionStatusDto } from './dto/session-status.dto.js';
 
 @Injectable()
 export class SessionsService {
@@ -124,13 +125,20 @@ export class SessionsService {
 
         TradingLogger.logStepSuccess('SESSION_CREATED', { session_id: newSession.id });
         this.logger.log(`Session created with ID: ${newSession.id}`);
+        // Fetch symbol name for friendly logging
+        const { data: symbolData } = await client
+            .from('symbols')
+            .select('symbol')
+            .eq('id', dto.symbolId)
+            .single();
+        const symbolName = symbolData?.symbol || dto.symbolId;
 
         // 3. Insert audit log
         await client.from('audit_logs').insert({
             trading_session_id: newSession.id,
             level: 'INFO',
             event_type: SessionEvents.SESSION_STARTED,
-            message: `Session started for symbol ${dto.symbolId}`,
+            message: `Session started for ${symbolName}.`,
             context: { strategyId: dto.strategyId }
         });
 
@@ -139,7 +147,7 @@ export class SessionsService {
             sessionId: newSession.id,
             symbolId: dto.symbolId
         } as SessionStartedEvent);
-        
+
         TradingLogger.logStepSuccess('SESSION_EVENT_EMITTED', { session_id: newSession.id, event: SessionEvents.SESSION_STARTED });
 
         // 5. Automatically backfill historical structural data for this session to perfectly align with cron logic.
@@ -175,5 +183,93 @@ export class SessionsService {
         }
 
         return data;
+    }
+
+    async getSessionStatus(sessionId: string): Promise<SessionStatusDto> {
+        const client = this.supabase.getServiceRoleClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        // 1. Fetch main session
+        const { data: session, error: sessionErr } = await client
+            .from('trading_sessions')
+            .select('state')
+            .eq('id', sessionId)
+            .single();
+
+        if (sessionErr || !session) {
+            throw new NotFoundException('Trading session not found');
+        }
+
+        const dto = new SessionStatusDto();
+        dto.session_state = session.state;
+
+        // 2. We only fetch sub-entities if state has advanced beyond INITIAL
+        if (session.state !== SessionState.INITIAL) {
+            // Find highest zone group ID for this session
+            const { data: zones } = await client
+                .from('zones')
+                .select('zone_group_id, high, low, zone_type')
+                .eq('trading_session_id', sessionId)
+                .order('created_at', { ascending: false })
+                .limit(2); // expect 1 high, 1 low
+
+            if (zones && zones.length > 0) {
+                const highZone = zones.find(z => z.zone_type === 'HIGH');
+                const lowZone = zones.find(z => z.zone_type === 'LOW');
+
+                if (highZone && lowZone) {
+                    const zoneHighVal = Number(highZone.high);
+                    const zoneLowVal = Number(lowZone.low);
+
+                    dto.zone = {
+                        high: zoneHighVal,
+                        low: zoneLowVal,
+                        width: Math.abs(zoneHighVal - zoneLowVal),
+                        trade_count: 0 // Optional, default to 0 as we aren't fetching it
+                    };
+
+                    const groupId = highZone.zone_group_id;
+
+                    // 3. Fetch strikes if STRIKE_SELECTED or later
+                    if (session.state !== SessionState.ZONE_FOUND) {
+                        const { data: strikes } = await client
+                            .from('strike_selections')
+                            .select('id, atm_price, option_type, option_contract_id')
+                            .eq('zone_group_id', groupId);
+
+                        if (strikes && strikes.length > 0) {
+                            const ce = strikes.find(s => s.option_type === 'CE');
+                            const pe = strikes.find(s => s.option_type === 'PE');
+
+                            if (ce && pe) {
+                                dto.strikes = { ce: ce.atm_price, pe: pe.atm_price };
+
+                                // 4. Fetch SL if SL_CALCULATED or later
+                                if (session.state !== SessionState.PREMIUM_FETCHED && session.state !== SessionState.STRIKE_SELECTED) {
+                                    const optionIds = strikes.map(s => s.option_contract_id).filter(Boolean);
+                                    if (optionIds.length > 0) {
+                                        const { data: sls } = await client
+                                            .from('zone_sl_levels')
+                                            .select('option_contract_id, sl_price')
+                                            .in('option_contract_id', optionIds);
+
+                                        if (sls && sls.length > 0) {
+                                            const ceSl = sls.find(s => s.option_contract_id === ce.option_contract_id);
+                                            const peSl = sls.find(s => s.option_contract_id === pe.option_contract_id);
+
+                                            if (ceSl && peSl) {
+                                                dto.sl = { ce: ceSl.sl_price, pe: peSl.sl_price };
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return dto;
     }
 }

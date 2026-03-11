@@ -1,10 +1,13 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards, Request } from '@nestjs/common';
+
+import { Controller, Get, Post, Patch, Param, Body, UseGuards, InternalServerErrorException } from '@nestjs/common';
 import { SessionsService } from './sessions.service.js';
+import { SessionStatusDto } from './dto/session-status.dto.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SkipCache } from '../common/decorators/cache.decorator.js';
 import { DhanHistoricalService } from '../services/dhan-historical.service.js';
 import { IntradayHistoricalRequestDto } from '../common/dto/intraday-historical-request.dto.js';
+import { SupabaseService } from '../services/supabase.service.js';
 
 @Controller('api/v1/sessions')
 @UseGuards(SupabaseAuthGuard)
@@ -12,6 +15,7 @@ export class SessionsController {
     constructor(
         private readonly sessionsService: SessionsService,
         private readonly dhanHistoricalService: DhanHistoricalService,
+        private readonly supabase: SupabaseService,
     ) { }
 
     @Get()
@@ -47,5 +51,34 @@ export class SessionsController {
             sessionId,
             body.interval,
         );
+    }
+
+    @Get(':id/audit')
+    async getSessionAuditLogs(@Param('id') sessionId: string) {
+        // We use the service role here to just quickly fetch the logs directly from the controller
+        // since this is an admin dashboard view
+        const client = this.supabase.getServiceRoleClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        const { data, error } = await client
+            .from('audit_logs')
+            .select('*')
+            .eq('trading_session_id', sessionId)
+            .order('created_at', { ascending: false });
+
+        if (error) {
+            throw new InternalServerErrorException(error.message);
+        }
+
+        return {
+            success: true,
+            data
+        };
+    }
+
+    @Get(':id/status')
+    @SkipCache()
+    async getSessionStatus(@Param('id') sessionId: string): Promise<SessionStatusDto> {
+        return this.sessionsService.getSessionStatus(sessionId);
     }
 }

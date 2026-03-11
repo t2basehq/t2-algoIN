@@ -15,9 +15,12 @@ import { SlModule } from '../sl/sl.module.js';
 import { CoreModule } from '../core/core.module.js';
 import { MarketWebSocketModule } from '../websocket/market.module.js';
 import { ExecutionModule } from '../execution/execution.module.js';
+import { AutomationWebsocketModule } from '../automation/websocket/automation-websocket.module.js';
+
 
 @Module({
     imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, MarketWebSocketModule, ExecutionModule],
+
     controllers: [SessionsController],
     providers: [
         SessionsService,

@@ -33,11 +33,27 @@ export class AutomationLifecycleGateway implements OnGatewayConnection, OnGatewa
         if (!data || !data.symbol_id) {
             return { status: 'error', message: 'symbol_id is required' };
         }
-        
+
         const roomName = `symbol:${data.symbol_id}`;
         client.join(roomName);
         this.logger.debug(`Client ${client.id} subscribed to room: ${roomName}`);
-        
+
         return { status: 'subscribed', symbol_id: data.symbol_id };
+    }
+
+    @SubscribeMessage('subscribe_session')
+    handleSubscribeSession(
+        @MessageBody() data: { session_id: string },
+        @ConnectedSocket() client: Socket
+    ) {
+        if (!data || !data.session_id) {
+            return { status: 'error', message: 'session_id is required' };
+        }
+
+        const roomName = `session:${data.session_id}`;
+        client.join(roomName);
+        this.logger.debug(`Client ${client.id} subscribed to room: ${roomName}`);
+
+        return { status: 'subscribed', session_id: data.session_id };
     }
 }

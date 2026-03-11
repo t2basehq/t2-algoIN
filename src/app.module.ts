@@ -15,6 +15,7 @@ import { PortfolioModule } from './portfolio/portfolio.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DhanSyncService } from './services/dhan-sync.service.js';
 import { SyncCron } from './services/sync.cron.js';
+import { TokenCheckCron } from './services/token-check.cron.js';
 import { ZoneCalculationService } from './services/zone-calculation.service.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { OrdersModule } from './orders/orders.module.js';
@@ -90,6 +91,7 @@ import { TradesModule } from './trades/trades.module.js';
     DhanSyncService,
     ZoneCalculationService,
     SyncCron,
+    TokenCheckCron,
   ],
 })
 export class AppModule { }

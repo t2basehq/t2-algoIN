@@ -16,6 +16,7 @@ import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { io, Socket } from 'socket.io-client';
 import './automate.css';
 import { apiFetch } from '../lib/apiClient';
 
@@ -355,6 +356,40 @@ export default function AutomatePage() {
     );
     const strategySymbols = Array.isArray(strategySymbolsData) ? strategySymbolsData : (strategySymbolsData?.data || []);
 
+    // Derive active session for Twin Pair Engine to fetch logs
+    const sessionsList = Array.isArray(sessionsData) ? sessionsData : sessionsData?.data || [];
+    const derivedTwinActiveSession = useMemo(() => {
+        if (!selectedStrategyTab) return null;
+        const isTwin = selectedStrategyTab.strategy_name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.name?.toUpperCase().includes('TWIN') ||
+            selectedStrategyTab.id === 'e3c544bd-41b6-4584-838d-ada4bc6601b2';
+
+        if (!isTwin) return null;
+
+        const strategyId = selectedStrategyTab.strategy_id;
+        const symbolId = selectedTwinSymbolId || selectedStrategyTab.symbol_id;
+
+        const activeFound = sessionsList.find((s: any) => {
+            const rowSymbolId = typeof s.symbol_id === 'object' ? s.symbol_id?.id : s.symbol_id;
+            const rowStrategyId = s.strategy_instance?.strategy_id || s.strategy_id;
+            return rowSymbolId === symbolId && rowStrategyId === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL');
+        });
+
+        console.log('[DEBUG Frontend SWR Mapping] strategyId:', strategyId, 'symbolId:', symbolId, 'activeFound:', activeFound?.id, 'list_length:', sessionsList.length);
+
+        return activeFound;
+    }, [selectedStrategyTab, selectedTwinSymbolId, sessionsList]);
+
+    // Fetch active session's audit logs properly at top-level
+    const { data: auditLogsData } = useSWR<{ success: boolean; data: any[] }>(
+        derivedTwinActiveSession?.id && session?.access_token
+            ? [`/api/v1/sessions/${derivedTwinActiveSession.id}/audit`, session.access_token]
+            : null,
+        authFetcher,
+        { refreshInterval: 2000 } // Poll every 2s for live feel
+    );
+    const auditLogs = useMemo(() => auditLogsData?.data || [], [auditLogsData]);
+
     // Set default symbol when symbols list loads
     useEffect(() => {
         if (strategySymbols.length > 0 && !selectedTwinSymbolId) {
@@ -372,11 +407,25 @@ export default function AutomatePage() {
     const [isInstrumentDropdownOpen, setIsInstrumentDropdownOpen] = useState(false);
 
     // Default the selected tab to the first strategy instance if not set
+    // Also keep the selected tab reference updated when the underlying data changes
     useEffect(() => {
-        if (userStrategyInstances.length > 0 && (!selectedStrategyTab || !userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id))) {
-            setSelectedStrategyTab(userStrategyInstances[0]);
-            setSelectedTwinSymbolId(null);
-        } else if (userStrategyInstances.length === 0) {
+        if (userStrategyInstances.length > 0) {
+            if (!selectedStrategyTab) {
+                // Initial selection
+                setSelectedStrategyTab(userStrategyInstances[0]);
+                setSelectedTwinSymbolId(null);
+            } else {
+                // Update the existing reference to catch status changes
+                const updatedTab = userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id);
+                if (updatedTab && JSON.stringify(updatedTab) !== JSON.stringify(selectedStrategyTab)) {
+                    setSelectedStrategyTab(updatedTab);
+                } else if (!updatedTab) {
+                    // It was removed/archived entirely
+                    setSelectedStrategyTab(userStrategyInstances[0]);
+                    setSelectedTwinSymbolId(null);
+                }
+            }
+        } else if (userStrategyInstances.length === 0 && selectedStrategyTab) {
             setSelectedStrategyTab(null);
             setSelectedTwinSymbolId(null);
         }
@@ -392,6 +441,39 @@ export default function AutomatePage() {
             setEditLotSize(1);
         }
     }, [selectedStrategyTab]);
+
+    const [automationSocket, setAutomationSocket] = useState<Socket | null>(null);
+
+    // Initialize Automation Socket correctly
+    useEffect(() => {
+        if (!derivedTwinActiveSession) return;
+
+        const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+        const host = window.location.hostname;
+        const port = window.location.port === '3001' ? ':3000' : (window.location.port ? `:${window.location.port}` : '');
+        const socketUrl = `${protocol}//${host}${port}/automation`;
+
+        const socketBaseUrl = socketUrl.includes('3001') ? socketUrl.replace(':3001', ':3000') : socketUrl;
+
+        console.log("Connecting to specific automation engine WS:", socketBaseUrl);
+        const socketInstance = io(socketBaseUrl, {
+            transports: ['websocket', 'polling'],
+            reconnection: true,
+            reconnectionDelay: 1000,
+            reconnectionDelayMax: 5000,
+        });
+
+        socketInstance.on('connect', () => {
+            console.log("Automation WS connected, joining session room...", derivedTwinActiveSession.id);
+            socketInstance.emit('subscribe_session', { session_id: derivedTwinActiveSession.id });
+        });
+
+        setAutomationSocket(socketInstance);
+
+        return () => {
+            socketInstance.disconnect();
+        };
+    }, [derivedTwinActiveSession?.id]);
 
     // Derive selectedInstrument implicitly from the active tab symbol_id
     const derivedSelectedInstrument = useMemo((): SymbolResult | null => {
@@ -567,6 +649,84 @@ export default function AutomatePage() {
         }
     };
 
+    // ─── WebSocket State Hooks for TWIN Pair Active Session ───
+    const [sessionLiveState, setSessionLiveState] = useState<string | null>(null);
+    const [zoneLiveState, setZoneLiveState] = useState<{ high: number, low: number, width: number, trades: number } | null>(null);
+    const [strikeLiveState, setStrikeLiveState] = useState<{ ce: number, pe: number } | null>(null);
+    const [slLiveState, setSlLiveState] = useState<{ ce_sl: number, pe_sl: number } | null>(null);
+    const [priceLiveState, setPriceLiveState] = useState<number | null>(null);
+
+    // Initial Status Fetcher mapped onto states
+    useEffect(() => {
+        const fetchInitialSessionState = async () => {
+            if (!derivedTwinActiveSession) {
+                setSessionLiveState(null);
+                setZoneLiveState(null);
+                setStrikeLiveState(null);
+                setSlLiveState(null);
+                setPriceLiveState(null);
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/v1/sessions/${derivedTwinActiveSession.id}/status`, {
+                    headers: { 'Authorization': `Bearer ${session?.access_token}` }
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.session_state) setSessionLiveState(data.session_state);
+                    if (data.zone) setZoneLiveState(data.zone);
+                    if (data.strike_ce || data.strike_pe) {
+                        setStrikeLiveState({
+                            ce: data.strike_ce || 0,
+                            pe: data.strike_pe || 0
+                        });
+                    }
+                    if (data.sl_ce || data.sl_pe) {
+                        setSlLiveState({
+                            ce_sl: data.sl_ce || 0,
+                            pe_sl: data.sl_pe || 0
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to fetch initial session status", err);
+            }
+        };
+
+        fetchInitialSessionState();
+    }, [derivedTwinActiveSession?.id, session?.access_token]);
+
+    // WebSocket Subscriber Hook
+    useEffect(() => {
+        if (!derivedTwinActiveSession || !automationSocket) return;
+
+        const onSessionUpdate = (data: { state: string }) => setSessionLiveState(data.state);
+        const onZoneUpdate = (data: any) => setZoneLiveState(data);
+        const onStrikeUpdate = (data: { ce: number, pe: number }) => setStrikeLiveState(data);
+        const onSlUpdate = (data: { ce_sl: number, pe_sl: number }) => setSlLiveState(data);
+        const onPriceUpdate = (data: { price: number }) => setPriceLiveState(data.price);
+        const onZoneTradeUpdate = (data: { trades: number }) => setZoneLiveState(prev => prev ? { ...prev, trades: data.trades } : null);
+
+        automationSocket.on('session_update', onSessionUpdate);
+        automationSocket.on('zone_update', onZoneUpdate);
+        automationSocket.on('strike_update', onStrikeUpdate);
+        automationSocket.on('sl_update', onSlUpdate);
+        automationSocket.on('price_update', onPriceUpdate);
+        automationSocket.on('zone_trade_update', onZoneTradeUpdate);
+
+        return () => {
+            automationSocket.off('session_update', onSessionUpdate);
+            automationSocket.off('zone_update', onZoneUpdate);
+            automationSocket.off('strike_update', onStrikeUpdate);
+            automationSocket.off('sl_update', onSlUpdate);
+            automationSocket.off('price_update', onPriceUpdate);
+            automationSocket.off('zone_trade_update', onZoneTradeUpdate);
+        };
+    }, [derivedTwinActiveSession?.id, automationSocket]);
+
+
     // Set default selected instrument to Nifty 50
     useEffect(() => {
         if (enabledSymbols.length > 0 && !selectedInstrument) {
@@ -690,7 +850,7 @@ export default function AutomatePage() {
                                 This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
                             </p>
                             <p style={{ marginTop: '16px', fontSize: '14px' }}>
-                                Head over to <strong style={{ color: 'white' }}>Profile → Active Strategies</strong> to reactivate it.
+                                Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
                             </p>
                         </div>
                     )}
@@ -838,23 +998,23 @@ export default function AutomatePage() {
             // Sessions data might be an array or an object with a data property
             const sessionsList = Array.isArray(sessionsData) ? sessionsData : sessionsData?.data || [];
 
-            const activeSession = sessionsList.find((s: any) =>
-                s.symbol_id === symbolId && s.strategy_id === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL')
-            );
-            const isSessionStopped = sessionsList.some((s: any) =>
-                s.symbol_id === symbolId && s.strategy_id === strategyId && s.status === 'CLOSED'
-            );
+            const activeSession = derivedTwinActiveSession;
+            const isSessionStopped = sessionsList.some((s: any) => {
+                const rowStrategyId = s.strategy_instance?.strategy_id || s.strategy_id;
+                return s.symbol_id === symbolId && rowStrategyId === strategyId && s.status === 'CLOSED';
+            });
 
             const isActive = !!activeSession;
-            const isInitial = activeSession?.status === 'INITIAL';
+            const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
+            const isInitial = currentState === 'INITIAL';
 
             const steps = [
                 { label: 'INITIALIZED', status: 'completed' },
-                { label: 'ZONE CREATED', status: 'active' },
-                { label: 'STRIKES PREPARED', status: (isActive && !isInitial) ? 'completed' : 'pending' },
-                { label: 'PREMIUM FETCHED', status: (isActive && !isInitial) ? 'completed' : 'pending' },
-                { label: 'SL COMPUTED', status: (isActive && !isInitial) ? 'active' : 'pending' },
-                { label: 'BREAKOUT WAITING', status: 'pending' },
+                { label: 'ZONE CREATED', status: (currentState === 'ZONE_CALCULATING' || currentState === 'ZONE_WAITING') ? 'active' : (currentState !== 'INITIAL' ? 'completed' : 'pending') },
+                { label: 'STRIKES PREPARED', status: currentState === 'STRIKE_SELECTED' ? 'active' : (['PREMIUM_FETCHED', 'SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'PREMIUM FETCHED', status: currentState === 'PREMIUM_FETCHED' ? 'active' : (['SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'SL COMPUTED', status: currentState === 'SL_CALCULATED' ? 'active' : (['WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
+                { label: 'BREAKOUT WAITING', status: currentState === 'WAITING_BREAKOUT' ? 'active' : (currentState === 'BREAKOUT_DETECTED' ? 'completed' : 'pending') },
             ];
 
             return (
@@ -865,453 +1025,508 @@ export default function AutomatePage() {
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', position: 'relative' }}>
-                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>INSTRUMENT</span>
+                        {selectedStrategyTab.status === 'ACTIVE' && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', position: 'relative' }}>
+                                    <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>INSTRUMENT</span>
 
-                                <div
-                                    onClick={() => !isActive && setIsInstrumentDropdownOpen(!isInstrumentDropdownOpen)}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '6px',
-                                        background: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.05)' : 'transparent',
-                                        border: '1px solid',
-                                        borderColor: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                                        borderRadius: '6px',
-                                        padding: '4px 8px',
-                                        color: '#c9d1d9',
-                                        fontSize: '13px',
-                                        fontWeight: 600,
-                                        fontFamily: 'monospace',
-                                        cursor: isActive ? 'not-allowed' : 'pointer',
-                                        opacity: isActive ? 0.6 : 1,
-                                        transition: 'all 0.2s ease',
-                                        userSelect: 'none'
-                                    }}
-                                >
-                                    <span>
-                                        {strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol_name ||
-                                            strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol?.symbol ||
-                                            selectedStrategyTab.symbol_name}
-                                    </span>
-                                    <svg
-                                        width="12"
-                                        height="12"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
+                                    <div
+                                        onClick={() => !isActive && setIsInstrumentDropdownOpen(!isInstrumentDropdownOpen)}
                                         style={{
-                                            transform: isInstrumentDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                                            transition: 'transform 0.2s ease',
-                                            color: '#8b949e'
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            background: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.05)' : 'transparent',
+                                            border: '1px solid',
+                                            borderColor: isInstrumentDropdownOpen ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
+                                            borderRadius: '6px',
+                                            padding: '4px 8px',
+                                            color: '#c9d1d9',
+                                            fontSize: '13px',
+                                            fontWeight: 600,
+                                            fontFamily: 'monospace',
+                                            cursor: isActive ? 'not-allowed' : 'pointer',
+                                            opacity: isActive ? 0.6 : 1,
+                                            transition: 'all 0.2s ease',
+                                            userSelect: 'none'
                                         }}
                                     >
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg>
-                                </div>
-
-                                {isInstrumentDropdownOpen && !isActive && (
-                                    <>
-                                        {/* Invisible overlay to close dropdown when clicking outside */}
-                                        <div
-                                            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }}
-                                            onClick={() => setIsInstrumentDropdownOpen(false)}
-                                        />
-                                        <div
+                                        <span>
+                                            {strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol_name ||
+                                                strategySymbols.find((s: any) => (s.symbol_id || s.id) === selectedTwinSymbolId)?.symbol?.symbol ||
+                                                selectedStrategyTab.symbol_name}
+                                        </span>
+                                        <svg
+                                            width="12"
+                                            height="12"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
                                             style={{
-                                                position: 'absolute',
-                                                top: '100%',
-                                                right: 0,
-                                                marginTop: '4px',
-                                                background: '#161b22',
-                                                border: '1px solid #30363d',
-                                                borderRadius: '8px',
-                                                padding: '4px',
-                                                minWidth: '140px',
-                                                boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-                                                zIndex: 50,
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '2px'
+                                                transform: isInstrumentDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                                transition: 'transform 0.2s ease',
+                                                color: '#8b949e'
                                             }}
                                         >
-                                            {strategySymbols.map((sym: any) => {
-                                                const val = sym.symbol_id || sym.id;
-                                                const isSelected = val === selectedTwinSymbolId;
-                                                const label = sym.symbol_name || sym.symbol?.symbol || sym.symbol || 'Unknown Symbol';
+                                            <polyline points="6 9 12 15 18 9"></polyline>
+                                        </svg>
+                                    </div>
+
+                                    {isInstrumentDropdownOpen && !isActive && (
+                                        <>
+                                            {/* Invisible overlay to close dropdown when clicking outside */}
+                                            <div
+                                                style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }}
+                                                onClick={() => setIsInstrumentDropdownOpen(false)}
+                                            />
+                                            <div
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: '100%',
+                                                    right: 0,
+                                                    marginTop: '4px',
+                                                    background: '#161b22',
+                                                    border: '1px solid #30363d',
+                                                    borderRadius: '8px',
+                                                    padding: '4px',
+                                                    minWidth: '140px',
+                                                    boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                                                    zIndex: 50,
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '2px'
+                                                }}
+                                            >
+                                                {strategySymbols.map((sym: any) => {
+                                                    const val = sym.symbol_id || sym.id;
+                                                    const isSelected = val === selectedTwinSymbolId;
+                                                    const label = sym.symbol_name || sym.symbol?.symbol || sym.symbol || 'Unknown Symbol';
+
+                                                    return (
+                                                        <div
+                                                            key={val}
+                                                            onClick={() => {
+                                                                setSelectedTwinSymbolId(val);
+                                                                setIsInstrumentDropdownOpen(false);
+                                                            }}
+                                                            onMouseEnter={(e) => e.currentTarget.style.background = '#21262d'}
+                                                            onMouseLeave={(e) => e.currentTarget.style.background = isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent'}
+                                                            style={{
+                                                                padding: '6px 10px',
+                                                                borderRadius: '4px',
+                                                                fontSize: '13px',
+                                                                fontFamily: 'monospace',
+                                                                fontWeight: isSelected ? 600 : 500,
+                                                                color: isSelected ? '#58a6ff' : '#c9d1d9',
+                                                                background: isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent',
+                                                                cursor: 'pointer',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'space-between',
+                                                                transition: 'background 0.1s'
+                                                            }}
+                                                        >
+                                                            {label}
+                                                            {isSelected && (
+                                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                                                </svg>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                                {strategySymbols.length === 0 && (
+                                                    <div style={{ padding: '6px 10px', fontSize: '13px', fontFamily: 'monospace', color: '#8b949e', textAlign: 'center' }}>
+                                                        {selectedStrategyTab.symbol_name}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+
+                                <div style={{ width: '1px', height: '24px', background: '#30363d' }}></div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                    <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LOT SIZE</span>
+                                    {isEditingLots && selectedStrategyTab.state === 'DRAFT' ? (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                value={editLotSize}
+                                                onChange={(e) => setEditLotSize(parseInt(e.target.value) || 1)}
+                                                style={{
+                                                    width: '50px',
+                                                    background: '#0d1117',
+                                                    border: '1px solid #58a6ff',
+                                                    borderRadius: '4px',
+                                                    color: '#fff',
+                                                    fontSize: '13px',
+                                                    padding: '2px 6px',
+                                                    outline: 'none',
+                                                    textAlign: 'right'
+                                                }}
+                                                autoFocus
+                                            />
+                                            <button
+                                                onClick={handleSaveLots}
+                                                disabled={isSavingLots}
+                                                style={{ background: 'transparent', border: 'none', color: '#10b981', cursor: isSavingLots ? 'not-allowed' : 'pointer', padding: '0' }}
+                                                title="Save"
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                            </button>
+                                            <button
+                                                onClick={() => {
+                                                    setIsEditingLots(false);
+                                                    setEditLotSize(selectedStrategyTab.config?.lots_per_trade || 1);
+                                                }}
+                                                style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: '0' }}
+                                                title="Cancel"
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span style={{ fontSize: '13px', fontFamily: 'monospace', color: '#c9d1d9', fontWeight: 500 }}>
+                                                {selectedStrategyTab.config?.lots_per_trade || 1}
+                                            </span>
+                                            {selectedStrategyTab.state === 'DRAFT' && !isActive ? (
+                                                <button
+                                                    onClick={() => setIsEditingLots(true)}
+                                                    style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '0', display: 'flex' }}
+                                                    title="Edit Lot Size"
+                                                >
+                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                                </button>
+                                            ) : (
+                                                <span title="Read-only when session is active or not in draft" style={{ color: '#6e7681', display: 'flex' }}>
+                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    {activeSession ? (
+                                        <button
+                                            onClick={() => handleStopTradeSession(activeSession.id)}
+                                            disabled={isStoppingSession}
+                                            style={{
+                                                background: 'rgba(248, 113, 113, 0.1)',
+                                                color: '#f87171',
+                                                border: '1px solid rgba(248, 113, 113, 0.4)',
+                                                padding: '6px 16px',
+                                                borderRadius: '8px',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: isStoppingSession ? 'not-allowed' : 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                transition: 'all 0.2s'
+                                            }}
+                                        >
+                                            {isStoppingSession ? 'Stopping...' : 'End Session'}
+                                        </button>
+                                    ) : (
+                                        <button
+                                            onClick={() => handleStartTradeSession(strategyId, symbolId)}
+                                            disabled={isStartingSession}
+                                            style={{
+                                                background: 'rgba(16, 185, 129, 0.1)',
+                                                color: '#10b981',
+                                                border: '1px solid rgba(16, 185, 129, 0.4)',
+                                                padding: '6px 16px',
+                                                borderRadius: '8px',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: isStartingSession ? 'not-allowed' : 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                opacity: isStartingSession ? 0.7 : 1,
+                                                transition: 'all 0.2s'
+                                            }}
+                                        >
+                                            {isStartingSession ? 'Starting...' : 'Start Session'}
+                                        </button>
+                                    )}
+                                </div>
+
+                                {isActive ? (
+                                    <div className="system-status-pill system-active">
+                                        <span className="dot" />
+                                        <span className="text">System Active</span>
+                                    </div>
+                                ) : (
+                                    <div className="system-status-pill system-idle">
+                                        <span className="dot" />
+                                        <span className="text">System Idle</span>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    {selectedStrategyTab.status !== 'ACTIVE' && (
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
+                            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <line x1="12" y1="8" x2="12" y2="12"></line>
+                                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                            </svg>
+                            <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>Strategy is Paused</h2>
+                            <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
+                                This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
+                            </p>
+                            <p style={{ marginTop: '16px', fontSize: '14px' }}>
+                                Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
+                            </p>
+                        </div>
+                    )}
+
+                    {selectedStrategyTab.status === 'ACTIVE' && (
+                        isActive ? (
+                            <>
+                                <div className="lifecycle-pipeline">
+                                    <div className="pipeline-track-container">
+                                        {/* Track Wrapper */}
+                                        <div style={{ position: 'absolute', top: '16px', left: '60px', right: '60px', height: '4px' }}>
+                                            {/* Background Line */}
+                                            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: '#1e222b', borderRadius: '2px' }}></div>
+
+                                            {/* Active Fill Line */}
+                                            <div style={{
+                                                position: 'absolute',
+                                                top: 0,
+                                                left: 0,
+                                                bottom: 0,
+                                                background: 'linear-gradient(90deg, #10b981, #10b981)',
+                                                borderRadius: '2px',
+                                                transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
+                                                boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
+                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
+                                            }}></div>
+                                        </div>
+
+                                        {/* Pipeline Nodes */}
+                                        <div className="pipeline-nodes">
+                                            {steps.map((step, index) => {
+                                                const isCompleted = step.status === 'completed';
+                                                const isActiveNode = step.status === 'active';
+                                                const isPending = step.status === 'pending';
+
+                                                let nodeClass = 'node-pending';
+                                                if (isCompleted) nodeClass = 'node-completed';
+                                                if (isActiveNode) nodeClass = 'node-active';
 
                                                 return (
-                                                    <div
-                                                        key={val}
-                                                        onClick={() => {
-                                                            setSelectedTwinSymbolId(val);
-                                                            setIsInstrumentDropdownOpen(false);
-                                                        }}
-                                                        onMouseEnter={(e) => e.currentTarget.style.background = '#21262d'}
-                                                        onMouseLeave={(e) => e.currentTarget.style.background = isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent'}
-                                                        style={{
-                                                            padding: '6px 10px',
-                                                            borderRadius: '4px',
-                                                            fontSize: '13px',
-                                                            fontFamily: 'monospace',
-                                                            fontWeight: isSelected ? 600 : 500,
-                                                            color: isSelected ? '#58a6ff' : '#c9d1d9',
-                                                            background: isSelected ? 'rgba(56, 139, 253, 0.1)' : 'transparent',
-                                                            cursor: 'pointer',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'space-between',
-                                                            transition: 'background 0.1s'
-                                                        }}
-                                                    >
-                                                        {label}
-                                                        {isSelected && (
-                                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                                <polyline points="20 6 9 17 4 12"></polyline>
-                                                            </svg>
-                                                        )}
+                                                    <div key={index} className="pipeline-step">
+                                                        <div className={`pipeline-node ${nodeClass}`}>
+                                                            {isCompleted && (
+                                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <polyline points="20 6 9 17 4 12" />
+                                                                </svg>
+                                                            )}
+                                                            {isActiveNode && (
+                                                                <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
+                                                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
+                                                                </svg>
+                                                            )}
+                                                            {isPending && (
+                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
+                                                                </svg>
+                                                            )}
+                                                        </div>
+                                                        <div className={`pipeline-label-text ${nodeClass}-text`}>
+                                                            {step.label}
+                                                        </div>
                                                     </div>
                                                 );
                                             })}
-                                            {strategySymbols.length === 0 && (
-                                                <div style={{ padding: '6px 10px', fontSize: '13px', fontFamily: 'monospace', color: '#8b949e', textAlign: 'center' }}>
-                                                    {selectedStrategyTab.symbol_name}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* --- NEW DASHBOARD COMPONENTS --- */}
+                                <div className="dashboard-wrapper">
+
+                                    <div className="dashboard-top-row">
+                                        {/* Panel 1: Current Status */}
+                                        <div className="status-panel">
+                                            <div className="panel-header-flex">
+                                                <div className="panel-title">CURRENT STATUS</div>
+                                                <div className="panel-price-box">
+                                                    <div className="price-label">Current Price</div>
+                                                    <div className="price-value">{priceLiveState ? formatLtp(priceLiveState) : '---.--'}</div>
+                                                </div>
+                                            </div>
+
+                                            <div className="scanning-pill" style={{
+                                                color: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                                border: `1px solid ${currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(210, 168, 25, 0.3)'}`,
+                                                background: currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(210, 168, 25, 0.05)'
+                                            }}>
+                                                <span className="dot" style={{
+                                                    background: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                                    boxShadow: `0 0 4px ${currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819'}`
+                                                }}></span>
+                                                {currentState.replace(/_/g, ' ')}
+                                            </div>
+
+                                            <div className="zone-detected-card">
+                                                <div className="card-header">
+                                                    <div className="card-title">
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+                                                        {zoneLiveState ? 'Zone Detected' : 'Awaiting Zone'}
+                                                    </div>
+                                                </div>
+                                                <div className="card-grid">
+                                                    <div className="grid-item">
+                                                        <div className="grid-label">Zone High</div>
+                                                        <div className="grid-value">{zoneLiveState?.high ? formatLtp(zoneLiveState.high) : '---.--'}</div>
+                                                    </div>
+                                                    <div className="grid-item">
+                                                        <div className="grid-label">Zone Low</div>
+                                                        <div className="grid-value">{zoneLiveState?.low ? formatLtp(zoneLiveState.low) : '---.--'}</div>
+                                                    </div>
+                                                    <div className="grid-item">
+                                                        <div className="grid-label">Zone Width</div>
+                                                        <div className="grid-value">{zoneLiveState?.width ? `${zoneLiveState.width.toFixed(2)} pts` : '-- pts'}</div>
+                                                    </div>
+                                                    <div className="grid-item">
+                                                        <div className="grid-label">Trades in Zone</div>
+                                                        <div className="grid-value">{zoneLiveState?.trades || 0}/2</div>
+                                                    </div>
+                                                </div>
+                                                <div className="card-divider"></div>
+
+                                                <div className="card-section">
+                                                    <div className="grid-label">Strike Selected</div>
+                                                    <div className="grid-value">
+                                                        {strikeLiveState?.ce ? `CE ${strikeLiveState.ce}` : 'CE ---'}
+                                                        <span className="separator">|</span>
+                                                        {strikeLiveState?.pe ? `PE ${strikeLiveState.pe}` : 'PE ---'}
+                                                    </div>
+                                                </div>
+
+                                                <div className="card-divider"></div>
+
+                                                <div className="card-section" style={{ marginBottom: '8px' }}>
+                                                    <div className="grid-label">Calculated SL</div>
+                                                    <div className="grid-value sl-value">
+                                                        {slLiveState?.ce_sl ? `CE SL: ${formatLtp(slLiveState.ce_sl)}` : 'CE SL: ---.--'}
+                                                        <span className="separator">|</span>
+                                                        {slLiveState?.pe_sl ? `PE SL: ${formatLtp(slLiveState.pe_sl)}` : 'PE SL: ---.--'}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Panel 2: Execution Terminal */}
+                                        <div className="terminal-panel">
+                                            <div className="terminal-header">
+                                                <div className="terminal-title">
+                                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
+                                                    EXECUTION TERMINAL
+                                                </div>
+                                                <div className="terminal-dots">
+                                                    <span></span><span></span><span></span>
+                                                </div>
+                                            </div>
+                                            <div className="terminal-body" style={{ display: 'flex', flexDirection: 'column-reverse' }}>
+                                                {[...auditLogs].reverse().slice(0, 20).map((log: any, i: number) => {
+                                                    const date = new Date(log.created_at);
+                                                    const timeStr = date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+                                                    let lineClass = "term-line";
+                                                    if (log.level === 'ERROR' || log.level === 'WARNING') lineClass += " warning";
+                                                    else if (log.level === 'SUCCESS' || log.event_type.includes('DETECTED') || log.event_type.includes('INITIALIZED')) lineClass += " success";
+
+                                                    return (
+                                                        <div key={log.id || i} className={lineClass}>
+                                                            <span>[{timeStr}]</span> {log.event_type}: {log.message}
+                                                        </div>
+                                                    );
+                                                })}
+                                                <div className="term-line success">Establishing secure connection to broker API... OK</div>
+                                                <div className="term-line success">T2 Execution Environment v2.4.1</div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Panel 3: Session Event Feed */}
+                                    <div className="event-feed-panel">
+                                        <div className="feed-header">
+                                            <div className="feed-title">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+                                                Session Event Feed
+                                            </div>
+                                        </div>
+
+                                        <div className="feed-list">
+                                            {auditLogs.length > 0 ? (
+                                                auditLogs.map((log: any, i: number) => {
+                                                    // Format timestamp
+                                                    const date = new Date(log.created_at);
+                                                    const timeStr = date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+                                                    // Determine CSS classes based on log level or event type
+                                                    let itemClass = "feed-item";
+                                                    let isWarning = log.level === 'WARNING' || log.level === 'ERROR' || log.event_type.includes('ERROR');
+                                                    let isSuccess = log.level === 'SUCCESS' || log.event_type.includes('DETECTED') || log.event_type.includes('FOUND');
+
+                                                    if (isWarning) itemClass += " warning";
+                                                    else if (isSuccess) itemClass += " highlight-blue";
+
+                                                    // Replace raw UUID with human readable symbol name if present
+                                                    const displayMessage = selectedInstrument?.symbol && log.message.includes(selectedInstrument.id)
+                                                        ? log.message.replace(selectedInstrument.id, selectedInstrument.symbol)
+                                                        : log.message;
+
+                                                    return (
+                                                        <div key={log.id || i} className={itemClass}>
+                                                            <div className="feed-time">{timeStr}</div>
+                                                            <div className="feed-content">
+                                                                <div className="feed-title-highlight">{displayMessage}</div>
+                                                                <div className="feed-desc" style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>{log.event_type.replace(/_/g, ' ')}</div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            ) : (
+                                                <div className="feed-item">
+                                                    <div className="feed-time">--:--:--</div>
+                                                    <div className="feed-content">
+                                                        <div className="feed-desc" style={{ color: '#8b949e' }}>No events recorded for this session yet. Start the session to begin monitoring.</div>
+                                                    </div>
                                                 </div>
                                             )}
                                         </div>
-                                    </>
-                                )}
+                                    </div>
+                                </div>
+                            </>
+                        ) : (
+                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
+                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <polyline points="12 6 12 12 16 14"></polyline>
+                                </svg>
+                                <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>No Active Session</h2>
+                                <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
+                                    Click on "Start Session" to begin monitoring the twin pair and computing automated strike premium.
+                                </p>
                             </div>
-
-                            <div style={{ width: '1px', height: '24px', background: '#30363d' }}></div>
-
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>LOT SIZE</span>
-                                {isEditingLots && selectedStrategyTab.state === 'DRAFT' ? (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            value={editLotSize}
-                                            onChange={(e) => setEditLotSize(parseInt(e.target.value) || 1)}
-                                            style={{
-                                                width: '50px',
-                                                background: '#0d1117',
-                                                border: '1px solid #58a6ff',
-                                                borderRadius: '4px',
-                                                color: '#fff',
-                                                fontSize: '13px',
-                                                padding: '2px 6px',
-                                                outline: 'none',
-                                                textAlign: 'right'
-                                            }}
-                                            autoFocus
-                                        />
-                                        <button
-                                            onClick={handleSaveLots}
-                                            disabled={isSavingLots}
-                                            style={{ background: 'transparent', border: 'none', color: '#10b981', cursor: isSavingLots ? 'not-allowed' : 'pointer', padding: '0' }}
-                                            title="Save"
-                                        >
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                        </button>
-                                        <button
-                                            onClick={() => {
-                                                setIsEditingLots(false);
-                                                setEditLotSize(selectedStrategyTab.config?.lots_per_trade || 1);
-                                            }}
-                                            style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: '0' }}
-                                            title="Cancel"
-                                        >
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <span style={{ fontSize: '13px', fontFamily: 'monospace', color: '#c9d1d9', fontWeight: 500 }}>
-                                            {selectedStrategyTab.config?.lots_per_trade || 1}
-                                        </span>
-                                        {selectedStrategyTab.state === 'DRAFT' && !isActive ? (
-                                            <button
-                                                onClick={() => setIsEditingLots(true)}
-                                                style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '0', display: 'flex' }}
-                                                title="Edit Lot Size"
-                                            >
-                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                                            </button>
-                                        ) : (
-                                            <span title="Read-only when session is active or not in draft" style={{ color: '#6e7681', display: 'flex' }}>
-                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                {activeSession ? (
-                                    <button
-                                        onClick={() => handleStopTradeSession(activeSession.id)}
-                                        disabled={isStoppingSession}
-                                        style={{
-                                            background: 'rgba(248, 113, 113, 0.1)',
-                                            color: '#f87171',
-                                            border: '1px solid rgba(248, 113, 113, 0.4)',
-                                            padding: '6px 16px',
-                                            borderRadius: '8px',
-                                            fontSize: '13px',
-                                            fontWeight: 600,
-                                            cursor: isStoppingSession ? 'not-allowed' : 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            transition: 'all 0.2s'
-                                        }}
-                                    >
-                                        {isStoppingSession ? 'Stopping...' : 'End Session'}
-                                    </button>
-                                ) : (
-                                    <button
-                                        onClick={() => handleStartTradeSession(strategyId, symbolId)}
-                                        disabled={isStartingSession}
-                                        style={{
-                                            background: 'rgba(16, 185, 129, 0.1)',
-                                            color: '#10b981',
-                                            border: '1px solid rgba(16, 185, 129, 0.4)',
-                                            padding: '6px 16px',
-                                            borderRadius: '8px',
-                                            fontSize: '13px',
-                                            fontWeight: 600,
-                                            cursor: isStartingSession ? 'not-allowed' : 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            opacity: isStartingSession ? 0.7 : 1,
-                                            transition: 'all 0.2s'
-                                        }}
-                                    >
-                                        {isStartingSession ? 'Starting...' : 'Start Session'}
-                                    </button>
-                                )}
-                            </div>
-
-                            {isActive ? (
-                                <div className="system-status-pill system-active">
-                                    <span className="dot" />
-                                    <span className="text">System Active</span>
-                                </div>
-                            ) : (
-                                <div className="system-status-pill system-idle">
-                                    <span className="dot" />
-                                    <span className="text">System Idle</span>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="lifecycle-pipeline">
-                        <div className="pipeline-track-container">
-                            {/* Track Wrapper */}
-                            <div style={{ position: 'absolute', top: '16px', left: '60px', right: '60px', height: '4px' }}>
-                                {/* Background Line */}
-                                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: '#1e222b', borderRadius: '2px' }}></div>
-
-                                {/* Active Fill Line */}
-                                <div style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    bottom: 0,
-                                    background: 'linear-gradient(90deg, #10b981, #10b981)',
-                                    borderRadius: '2px',
-                                    transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
-                                    boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
-                                    width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
-                                }}></div>
-                            </div>
-
-                            {/* Pipeline Nodes */}
-                            <div className="pipeline-nodes">
-                                {steps.map((step, index) => {
-                                    const isCompleted = step.status === 'completed';
-                                    const isActiveNode = step.status === 'active';
-                                    const isPending = step.status === 'pending';
-
-                                    let nodeClass = 'node-pending';
-                                    if (isCompleted) nodeClass = 'node-completed';
-                                    if (isActiveNode) nodeClass = 'node-active';
-
-                                    return (
-                                        <div key={index} className="pipeline-step">
-                                            <div className={`pipeline-node ${nodeClass}`}>
-                                                {isCompleted && (
-                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                        <polyline points="20 6 9 17 4 12" />
-                                                    </svg>
-                                                )}
-                                                {isActiveNode && (
-                                                    <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
-                                                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
-                                                    </svg>
-                                                )}
-                                                {isPending && (
-                                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                        <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
-                                                    </svg>
-                                                )}
-                                            </div>
-                                            <div className={`pipeline-label-text ${nodeClass}-text`}>
-                                                {step.label}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* --- NEW DASHBOARD COMPONENTS --- */}
-                    <div className="dashboard-wrapper">
-
-                        <div className="dashboard-top-row">
-                            {/* Panel 1: Current Status */}
-                            <div className="status-panel">
-                                <div className="panel-header-flex">
-                                    <div className="panel-title">CURRENT STATUS</div>
-                                    <div className="panel-price-box">
-                                        <div className="price-label">Current Price</div>
-                                        <div className="price-value">44,521.85</div>
-                                    </div>
-                                </div>
-
-                                <div className="scanning-pill">
-                                    <span className="dot yellow"></span> Scanning for Zone
-                                </div>
-
-                                <div className="zone-detected-card">
-                                    <div className="card-header">
-                                        <div className="card-title">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
-                                            Zone Detected
-                                        </div>
-                                        <div className="card-time">10:15 AM</div>
-                                    </div>
-                                    <div className="card-grid">
-                                        <div className="grid-item">
-                                            <div className="grid-label">Zone High</div>
-                                            <div className="grid-value">44,560.00</div>
-                                        </div>
-                                        <div className="grid-item">
-                                            <div className="grid-label">Zone Low</div>
-                                            <div className="grid-value">44,490.00</div>
-                                        </div>
-                                        <div className="grid-item">
-                                            <div className="grid-label">Zone Width</div>
-                                            <div className="grid-value">70 pts</div>
-                                        </div>
-                                        <div className="grid-item">
-                                            <div className="grid-label">Trades in Zone</div>
-                                            <div className="grid-value">0/2</div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="breakout-distance-section">
-                                    <div className="distance-label">Distance to Breakout</div>
-                                    <div className="distance-bar-wrapper">
-                                        <div className="distance-bar-bg"></div>
-                                        <div className="distance-marker" style={{ left: '25%' }}></div>
-                                    </div>
-                                    <div className="distance-labels">
-                                        <span className="buy-label">High (Buy)</span>
-                                        <span className="sell-label">Low (Sell)</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Panel 2: Execution Terminal */}
-                            <div className="terminal-panel">
-                                <div className="terminal-header">
-                                    <div className="terminal-title">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
-                                        EXECUTION TERMINAL
-                                    </div>
-                                    <div className="terminal-dots">
-                                        <span></span><span></span><span></span>
-                                    </div>
-                                </div>
-                                <div className="terminal-body">
-                                    <div className="term-line success">T2 Execution Environment v2.4.1</div>
-                                    <div className="term-line success">Establishing secure connection to broker API... OK</div>
-                                    <br />
-                                    <div className="term-line"><span>[09:15:00]</span> SYNC_START: Initializing strategy parameters</div>
-                                    <div className="term-line"><span>[09:15:05]</span> MKT_DATA: Subscribed to NIFTY50 Index feed</div>
-                                    <div className="term-line"><span>[09:45:12]</span> ZONE_COMPUTE: Volatility check... <span className="warning">Normal</span></div>
-                                    <div className="term-line"><span>[10:15:00]</span> ZONE_ESTABLISHED: Range 44490-44560</div>
-                                    <div className="term-line"><span>[10:15:02]</span> PREP_STRIKE: Computing ATM options...</div>
-                                    <div className="term-line"><span>[10:15:05]</span> STRIKE_READY: CE 44500, PE 44600 selected</div>
-                                    <div className="term-line"><span>[10:32:18]</span> TICK_UPDATE: Price approaching upper bound (44558.18)</div>
-                                    <div className="term-line warning"><span>[10:32:19]</span> ALERT: Potential upside breakout detected</div>
-                                    <div className="term-line"><span>[10:32:25]</span> TICK_UPDATE: Price receded (44542.30)</div>
-                                    <div className="term-line"><span>[10:45:00]</span> ACTIVE_CHECK: Engine nominal</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Panel 3: Session Event Feed */}
-                        <div className="event-feed-panel">
-                            <div className="feed-header">
-                                <div className="feed-title">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
-                                    Session Event Feed
-                                </div>
-                                <div className="feed-tabs">
-                                    <div className="feed-tab active">All</div>
-                                    <div className="feed-tab">Alerts</div>
-                                    <div className="feed-tab">Executions</div>
-                                </div>
-                            </div>
-
-                            <div className="feed-list">
-                                <div className="feed-item">
-                                    <div className="feed-time">10:45:12</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Routine health check completed. All monitoring subsystems nominal. Maintaining zone watch.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item warning">
-                                    <div className="feed-time">10:32:19</div>
-                                    <div className="feed-content">
-                                        <div className="feed-title-highlight">Breakout Warning</div>
-                                        <div className="feed-desc">Price approached within 0.05% of upper zone bound. Execution readiness confirmed for CE side.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item">
-                                    <div className="feed-time">10:15:05</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Strikes prepared successfully. Selected NIFTY 44500 CE and 44600 PE based on current ATM and zone width.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item highlight-blue">
-                                    <div className="feed-time">10:15:00</div>
-                                    <div className="feed-content">
-                                        <div className="feed-title-highlight">Zone Established</div>
-                                        <div className="feed-desc">Initial range calculated based on opening volatility. High: 44,560.00, Low: 44,490.00. Monitoring initiated.</div>
-                                    </div>
-                                </div>
-                                <div className="feed-item">
-                                    <div className="feed-time">09:15:00</div>
-                                    <div className="feed-content">
-                                        <div className="feed-desc">Market open detected. Engine initialized. Waiting for sufficient tick data to compute initial zone parameters.</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                        )
+                    )}
 
                     <style dangerouslySetInnerHTML={{
                         __html: `
@@ -1349,8 +1564,8 @@ export default function AutomatePage() {
                         .node-active-text { color: #60a5fa; text-shadow: 0 0 10px rgba(59,130,246,0.3); }
                         .node-pending-text { color: #6e7681; }
 
-                        .dashboard-wrapper { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; box-sizing: border-box; }
-                        .dashboard-top-row { display: flex; gap: 16px; width: 100%; }
+                        .dashboard-wrapper { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; flex: 1; min-height: 0; }
+                        .dashboard-top-row { display: flex; gap: 16px; width: 100%; flex-shrink: 0; }
                         .status-panel, .terminal-panel, .event-feed-panel { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 16px; box-sizing: border-box; }
                         .status-panel { flex: 1.2; display: flex; flex-direction: column; gap: 16px; }
                         .terminal-panel { flex: 1; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -1367,17 +1582,13 @@ export default function AutomatePage() {
                         .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
                         .card-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #58a6ff; }
                         .card-time { font-size: 11px; color: #8b949e; }
-                        .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+                        .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
                         .grid-label { font-size: 11px; color: #8b949e; margin-bottom: 4px; }
-                        .grid-value { font-size: 16px; font-weight: 600; color: #fff; }
-                        
-                        .breakout-distance-section { margin-top: auto; padding-top: 16px; }
-                        .distance-label { font-size: 11px; color: #8b949e; margin-bottom: 8px; }
-                        .distance-bar-wrapper { position: relative; height: 4px; width: 100%; margin-bottom: 8px; }
-                        .distance-bar-bg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(90deg, #10b981 0%, #30363d 50%, #f87171 100%); border-radius: 2px; opacity: 0.3; }
-                        .distance-marker { position: absolute; top: -3px; width: 4px; height: 10px; background: #58a6ff; border-radius: 2px; box-shadow: 0 0 6px #58a6ff; }
-                        .distance-labels { display: flex; justify-content: space-between; font-size: 11px; font-weight: 500; }
-                        .buy-label { color: #10b981; } .sell-label { color: #f87171; }
+                        .grid-value { font-size: 16px; font-weight: 600; color: #fff; font-family: monospace; }
+                        .card-divider { height: 1px; background: rgba(255, 255, 255, 0.05); margin: 12px 0; }
+                        .card-section { display: flex; flex-direction: column; gap: 4px; }
+                        .separator { color: #30363d; margin: 0 8px; font-weight: 300; }
+                        .sl-value { color: #f87171; }
                         
                         .terminal-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
                         .terminal-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -1391,12 +1602,12 @@ export default function AutomatePage() {
                         .term-line.success { color: #10b981; }
                         .term-line.warning, .term-line .warning { color: #d2a819; }
                         
-                        .event-feed-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-                        .feed-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; }
+                        .event-feed-panel { flex: 1; display: flex; flex-direction: column; padding: 0; min-height: 0; }
+                        .feed-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #30363d; background: #0d1117; flex-shrink: 0; }
                         .feed-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #8b949e; letter-spacing: 0.05em; text-transform: uppercase; }
                         .feed-tabs { display: flex; gap: 16px; }
                         .feed-tab { font-size: 12px; color: #8b949e; cursor: pointer; font-weight: 500; } .feed-tab.active { color: #fff; }
-                        .feed-list { display: flex; flex-direction: column; background: #0d1117; }
+                        .feed-list { display: flex; flex-direction: column; background: #0d1117; flex: 1; overflow-y: auto; }
                         .feed-item { display: flex; padding: 12px 16px; gap: 24px; border-bottom: 1px solid #161b22; }
                         .feed-item:last-child { border-bottom: none; }
                         .feed-item.warning { background: rgba(210, 168, 25, 0.05); border-left: 2px solid #d2a819; }
