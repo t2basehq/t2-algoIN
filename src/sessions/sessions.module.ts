@@ -19,7 +19,7 @@ import { AutomationWebsocketModule } from '../automation/websocket/automation-we
 
 
 @Module({
-    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, MarketWebSocketModule, ExecutionModule],
+    imports: [StrikeSelectionModule, PremiumModule, SlModule, CoreModule, MarketWebSocketModule, ExecutionModule, AutomationWebsocketModule],
 
     controllers: [SessionsController],
     providers: [
