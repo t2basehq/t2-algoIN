@@ -229,6 +229,18 @@ export class BreakoutService {
       );
 
       // Step 5: Redis Trade Lock
+      // Step 5: Validate Stop Loss (SL) Before Execution
+      if (!executionPlan.sl_price) {
+        this.logger.error(`[TRADE BLOCKED] Stop Loss not computed. zone_group_id=${executionPlan.zone_group_id}`);
+        throw new Error('SL_NOT_COMPUTED');
+      }
+
+      if (executionPlan.sl_price <= 0) {
+        this.logger.error(`[TRADE BLOCKED] Invalid SL value (${executionPlan.sl_price}). zone_group_id=${executionPlan.zone_group_id}`);
+        throw new Error('INVALID_SL_VALUE');
+      }
+
+      // Step 6: Redis Trade Lock
       const lockKey = `trade_lock:${dto.strategy_instance_id}`;
       const lockAcquired = await this.redis.getClient().set(lockKey, 'true', 'EX', 5, 'NX');
 
@@ -369,6 +381,10 @@ export class BreakoutService {
       // Step 8: Create Trade Record
       this.logger.log(`[TRADE EXECUTION READY] strategy_instance_id=${dto.strategy_instance_id} zone_group_id=${dto.zone_group_id} contract_id=${executionPlan.option_contract_id} entry_price=${resolvedEntryPrice} sl_price=${executionPlan.sl_price} quantity=${executionPlan.quantity} risk_points=${riskPoints} target=${spotTarget} premium_risk=${premiumRisk}`);
 
+      // Step 7: Create Trade Record
+      if (!executionPlan.sl_price) {
+        throw new Error("TRADE_INSERT_BLOCKED_SL_MISSING");
+      }
       const { data: insertTradeData, error: insertTradeError } = await client
         .from('trades')
         .insert([{
@@ -570,7 +586,11 @@ export class BreakoutService {
         });
       }
 
-      // Step 8: Execute Order
+      // Step 9: Execute Order
+      if (!executionPlan.sl_price) {
+        throw new Error("ORDER_BLOCKED_SL_MISSING");
+      }
+
       if (strategy.strategy_mode === 'MOCK') {
         // In mock mode, the price is already resolved and trade defaults to pending/active.
         // We do not need to fetch REDIS again, we already read the price in Step 6.
