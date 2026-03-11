@@ -2020,7 +2020,8 @@ export class SupabaseService implements OnModuleInit {
             const { data, error } = await clientToUse
                 .from('zones')
                 .select('*')
-                .eq('trading_session_id', sessionId);
+                .eq('trading_session_id', sessionId)
+                .eq('is_active', true);
 
             if (error) {
                 this.logger.error('Failed to fetch zones for session:', error.message);

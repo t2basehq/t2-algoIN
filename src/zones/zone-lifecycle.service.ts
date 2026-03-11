@@ -47,6 +47,32 @@ export class ZoneLifecycleService {
         }
     }
 
+    async consumeEntireZoneGroup(zoneGroupId: string): Promise<boolean> {
+        const client = this.supabaseService.getAdminClient();
+        if (!client) return false;
+
+        try {
+            const { error } = await client
+                .from('zones')
+                .update({ 
+                    status: 'CONSUMED',
+                    is_active: false
+                })
+                .eq('zone_group_id', zoneGroupId);
+
+            if (error) {
+                this.logger.error(`Failed to consume entire zone group ${zoneGroupId}:`, error);
+                return false;
+            }
+
+            this.logger.log(`[ZoneLifecycle] Entire zone group ${zoneGroupId} marked CONSUMED after TP`);
+            return true;
+        } catch (error) {
+            this.logger.error(`Error in consumeEntireZoneGroup for zoneGroupId ${zoneGroupId}:`, error);
+            return false;
+        }
+    }
+
     async incrementTradeCountAndSetFirstSide(zoneGroupId: string, side: 'HIGH' | 'LOW'): Promise<void> {
         const client = this.supabaseService.getAdminClient();
         if (!client) return;

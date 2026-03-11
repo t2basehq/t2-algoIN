@@ -80,13 +80,17 @@ export class TradeExitService {
             this.logger.log(`[Trade Exit] DB Updated. Trade ${trade.tradeId} CLOSED. PnL: ${pnlFormatted}`);
             TradingLogger.logStepSuccess('TRADE_CLOSED', { tradeId: trade.tradeId, reason, pnl: pnlFormatted });
             
-            // Mark the specific breakout side of the zone group as consumed
+            // Mark the zone consumed based on the exit reason
             if (updatedTrade?.zone_group_id && updatedTrade?.breakout_side) {
-                await this.zoneLifecycleService.markZoneConsumed({
-                    zone_group_id: updatedTrade.zone_group_id,
-                    breakout_side: updatedTrade.breakout_side,
-                    trading_session_id: trade.tradingSessionId
-                });
+                if (reason === ExitReason.TARGET_HIT) {
+                    await this.zoneLifecycleService.consumeEntireZoneGroup(updatedTrade.zone_group_id);
+                } else {
+                    await this.zoneLifecycleService.markZoneConsumed({
+                        zone_group_id: updatedTrade.zone_group_id,
+                        breakout_side: updatedTrade.breakout_side,
+                        trading_session_id: trade.tradingSessionId
+                    });
+                }
             } else {
                 this.logger.warn(`[Trade Exit] Could not mark zone consumed. Missing zone_group_id or breakout_side for trade ${trade.tradeId}`);
             }
