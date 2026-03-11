@@ -13,6 +13,7 @@ import { ZoneValidityChecker } from './zone-validity.checker.js';
 import { ReverseBreakoutLogic } from './reverse-breakout.logic.js';
 import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 import { NotificationService } from '../notifications/notification.service.js';
+import { timeExitQueue } from '../queues/time-exit.queue.js';
 
 @Injectable()
 export class BreakoutService {
@@ -61,17 +62,17 @@ export class BreakoutService {
         throw new BadRequestException('Strategy not found');
       }
 
-      // Fetch the symbol's security_id separately since there is no direct FK from strategy_instances
-      const { data: symbolData, error: symbolError } = await client
-        .from('symbols')
-        .select('security_id')
-        .eq('id', strategyData.symbol_id)
-        .single();
-
-      if (symbolError || !symbolData) {
-        throw new InternalServerErrorException(`Underlying symbol security_id not found for symbol_id ${strategyData.symbol_id}`);
+      let maxDurationMinutes = 120; // default 2 hours
+      if (strategyData.strategy_id) {
+        const { data: stratTempl } = await client
+          .from('strategies')
+          .select('max_duration_minutes')
+          .eq('id', strategyData.strategy_id)
+          .single();
+        if (stratTempl?.max_duration_minutes) {
+          maxDurationMinutes = stratTempl.max_duration_minutes;
+        }
       }
-      (strategyData as any).security_id = symbolData.security_id;
 
       // Step 1.5: Fetch Active Trading Session
       const { data: sessionData, error: sessionError } = await client
@@ -437,6 +438,29 @@ export class BreakoutService {
         .eq('id', tradeId);
 
       this.logger.log(`[UPDATE] Set correlationId: ${correlationId}`);
+
+      // Schedule BullMQ Time Exit Job (Right after trade created)
+      const delayMs = maxDurationMinutes * 60 * 1000;
+      const maxExitTime = new Date(Date.now() + delayMs).toISOString();
+
+      await client
+        .from('trades')
+        .update({ max_exit_time: maxExitTime })
+        .eq('id', tradeId);
+
+      try {
+        await timeExitQueue.add(
+          "time-exit",
+          { tradeId: tradeId },
+          {
+            delay: delayMs,
+            jobId: `time-exit-${tradeId}`
+          }
+        );
+        this.logger.log(`[TIME EXIT SCHEDULED] Job time-exit-${tradeId} scheduled for trade ${tradeId} at ${maxExitTime}`);
+      } catch (jobErr) {
+        this.logger.error(`Failed to schedule time-exit job for trade ${tradeId}`, jobErr);
+      }
 
       // Notify UI/Telegram about the trade
       try {

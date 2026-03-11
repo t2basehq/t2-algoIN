@@ -38,6 +38,8 @@ import { ExecutionModule } from './execution/execution.module.js';
 import { EngineModule } from './engine/engine.module.js';
 import { TradesModule } from './trades/trades.module.js';
 
+import { TradeExitService } from './services/trade-exit.service.js';
+
 @Module({
   imports: [
     // Core module (shared services)
@@ -92,6 +94,7 @@ import { TradesModule } from './trades/trades.module.js';
     ZoneCalculationService,
     SyncCron,
     TokenCheckCron,
+    TradeExitService,
   ],
 })
 export class AppModule { }
