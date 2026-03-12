@@ -81,4 +81,10 @@ export class SessionsController {
     async getSessionStatus(@Param('id') sessionId: string): Promise<SessionStatusDto> {
         return this.sessionsService.getSessionStatus(sessionId);
     }
+
+    @Get(':id/stats')
+    @SkipCache()
+    async getSessionStats(@Param('id') sessionId: string) {
+        return this.sessionsService.getWinRateStats(sessionId);
+    }
 }

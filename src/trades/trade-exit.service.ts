@@ -17,11 +17,11 @@ export class TradeExitService {
         private readonly brokerExecution: BrokerExecutionService,
         private readonly eventEmitter: EventEmitter2,
         private readonly zoneLifecycleService: ZoneLifecycleService
-    ) {}
+    ) { }
 
     async executeExit(trade: ActiveTrade, reason: ExitReason, exitPrice: number) {
         this.logger.log(`[Trade Exit] Initiating exit for Trade ${trade.tradeId} due to ${reason} @ ${exitPrice}`);
-        
+
         // 1. Immediately remove from memory monitoring to prevent duplicate triggers
         this.eventEmitter.emit('UNREGISTER_TRADE', trade.tradeId);
 
@@ -61,6 +61,8 @@ export class TradeExitService {
             return;
         }
 
+        const isWin = reason === ExitReason.TARGET_HIT;
+
         const { data: updatedTrade, error } = await client
             .from('trades')
             .update({
@@ -68,7 +70,8 @@ export class TradeExitService {
                 exit_time: new Date().toISOString(),
                 exit_reason: reason,
                 status: 'CLOSED',
-                pnl: pnlFormatted
+                pnl: pnlFormatted,
+                is_win: isWin
             })
             .eq('id', trade.tradeId)
             .select('strategy_instance_id, zone_group_id, breakout_side')
@@ -79,7 +82,7 @@ export class TradeExitService {
         } else {
             this.logger.log(`[Trade Exit] DB Updated. Trade ${trade.tradeId} CLOSED. PnL: ${pnlFormatted}`);
             TradingLogger.logStepSuccess('TRADE_CLOSED', { tradeId: trade.tradeId, reason, pnl: pnlFormatted });
-            
+
             // Mark the zone consumed based on the exit reason
             if (updatedTrade?.zone_group_id && updatedTrade?.breakout_side) {
                 if (reason === ExitReason.TARGET_HIT) {

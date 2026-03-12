@@ -314,7 +314,7 @@ export class BreakoutService {
       // Use the exact zone price instead of the trigger threshold for trade analytics
       const spotEntry = dto.breakout_side === 'HIGH' ? spotZoneHigh : spotZoneLow;
 
-      const rrRatio = executionPlan.risk_reward_ratio || 2;
+      const rrRatio = executionPlan.risk_reward_ratio || 0.5; // Changed from 2 to 0.5 for testing win rate
 
       let riskPoints = 0;
       let spotTarget = 0;

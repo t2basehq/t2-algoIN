@@ -320,4 +320,39 @@ export class SessionsService {
 
         return dto;
     }
+
+    async getWinRateStats(sessionId: string) {
+        const client = this.supabase.getServiceRoleClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        // We use the postgres aggregate query using the direct SQL RPC if we had one,
+        // However Supabase JS client doesn't support COUNT(*) FILTER directly via fluent API.
+        // The most accurate way is calling an RPC or using simple JS aggregation since trades per session are small.
+
+        // Or we can query all CLOSED trades for this session:
+        const { data: trades, error } = await client
+            .from('trades')
+            .select('is_win')
+            .eq('trading_session_id', sessionId)
+            .eq('status', 'CLOSED');
+
+        if (error) {
+            throw new InternalServerErrorException(`Failed to fetch win rate stats: ${error.message}`);
+        }
+
+        const totalTrades = trades?.length || 0;
+        const winTrades = trades?.filter(t => t.is_win === true).length || 0;
+        const lossTrades = trades?.filter(t => t.is_win === false).length || 0;
+
+        // Calculate win rate, avoiding division by zero
+        const winRate = totalTrades > 0 ? Number(((winTrades * 100.0) / totalTrades).toFixed(2)) : 0;
+
+        return {
+            totalTrades,
+            winTrades,
+            lossTrades,
+            winRate
+        };
+    }
 }
+
