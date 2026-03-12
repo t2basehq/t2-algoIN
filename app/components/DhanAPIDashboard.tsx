@@ -695,7 +695,7 @@ export default function DhanAPIDashboard() {
                 </div>
 
                 {/* Active Strategies UI injected below the security notice */}
-                <div style={{ marginTop: '32px' }}>
+                <div id="active-strategies-section" style={{ marginTop: '32px' }}>
                     <ActiveStrategies />
                 </div>
             </div>

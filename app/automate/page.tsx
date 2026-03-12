@@ -1399,18 +1399,18 @@ export default function AutomatePage() {
                     </div>
 
                     {selectedStrategyTab.status !== 'ACTIVE' && (
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
-                            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>
+                            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '24px', opacity: 0.5 }}>
                                 <circle cx="12" cy="12" r="10"></circle>
                                 <line x1="12" y1="8" x2="12" y2="12"></line>
                                 <line x1="12" y1="16" x2="12.01" y2="16"></line>
                             </svg>
-                            <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>Strategy is Paused</h2>
+                            <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '12px' }}>Strategy is Paused</h2>
                             <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
                                 This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
                             </p>
-                            <p style={{ marginTop: '16px', fontSize: '14px' }}>
-                                Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
+                            <p style={{ marginTop: '24px', fontSize: '14px' }}>
+                                Head over to <Link href="/profile#active-strategies-section" style={{ color: '#58a6ff', textDecoration: 'none', fontWeight: 500 }}>Profile → Active Strategies</Link> to reactivate it.
                             </p>
                         </div>
                     )}
@@ -1650,12 +1650,12 @@ export default function AutomatePage() {
                                 </div>
                             </>
                         ) : (
-                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
-                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
+                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>
+                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '24px', opacity: 0.5 }}>
                                     <circle cx="12" cy="12" r="10"></circle>
                                     <polyline points="12 6 12 12 16 14"></polyline>
                                 </svg>
-                                <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>No Active Session</h2>
+                                <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '12px' }}>No Active Session</h2>
                                 <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
                                     Click on "Start Session" to begin monitoring the twin pair and computing automated strike premium.
                                 </p>
@@ -1754,8 +1754,12 @@ export default function AutomatePage() {
                         .feed-item.highlight-blue .feed-title-highlight { color: #58a6ff; }
                         .feed-desc { font-size: 13px; color: #c9d1d9; line-height: 1.5; }
 
-                        .auto-fab { background: #6366f1 !important; color: white !important; border: none !important; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4) !important; border-radius: 20px !important; font-weight: 600 !important; cursor: pointer; }
-                        .auto-fab:hover { background: #4f46e5 !important; }
+                        .auto-fab { position: fixed; bottom: 32px; right: 32px; z-index: 50; display: flex; align-items: center; justify-content: center; background: #6366f1 !important; color: white !important; border: none !important; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4) !important; border-radius: 24px !important; font-weight: 600 !important; cursor: pointer; width: 48px; height: 48px; padding: 0; overflow: hidden; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); gap: 0; }
+                        .auto-fab svg { flex-shrink: 0; width: 20px; height: 20px; transition: transform 0.3s ease; }
+                        .auto-fab .auto-fab-text { max-width: 0; opacity: 0; white-space: nowrap; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); font-size: 14px; margin-left: 0; }
+                        .auto-fab:hover { background: #4f46e5 !important; width: 160px; padding: 0 20px; border-radius: 24px !important; box-shadow: 0 6px 16px rgba(99, 102, 241, 0.5) !important; gap: 8px; }
+                        .auto-fab:hover .auto-fab-text { max-width: 120px; opacity: 1; margin-left: 4px; }
+                        .auto-fab:hover svg { transform: rotate(45deg); }
                         
                         @media (max-width: 1024px) {
                             .dashboard-top-row { flex-direction: column; }
@@ -2018,13 +2022,19 @@ export default function AutomatePage() {
                 </div>
 
                 {/* Configure Algo FAB */}
-                <button className="auto-fab">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <button 
+                    className="auto-fab" 
+                    title="Configure Algo"
+                    onClick={() => {
+                        router.push('/profile#active-strategies-section');
+                    }}
+                >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <circle cx="12" cy="12" r="3" />
                         <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14" />
                         <path d="M12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
                     </svg>
-                    Configure Algo
+                    <span className="auto-fab-text">Configure Algo</span>
                 </button>
             </div>
         </>
