@@ -13,7 +13,7 @@ import {
 import WebSocket from 'ws';
 import { config } from '../config/config.js';
 import { SupabaseService } from './supabase.service.js';
-import { TelegramNotificationService } from './telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import {
     SubscribeRequestDto,
     DisconnectRequestDto,
@@ -91,6 +91,10 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
     private currentAccessToken: string | null = null;
     private currentClientId: string | null = null;
 
+    // WebSocket notification state
+    private wsConnectedNotificationSent = false;
+    private lastWsNotificationTime = 0;
+
     // Configuration - base WebSocket settings
     private get wsConfig() {
         return {
@@ -112,14 +116,14 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
 
     // Connection Promise
     private connectionPromise: Promise<void> | null = null;
-    
+
     // Throttling
     private lastEmitTimes = new Map<string, number>();
     private readonly THROTTLE_MS = 100; // Max 1 update per 100ms per instrument
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
     ) { }
 
     async onModuleInit() {
@@ -172,123 +176,165 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.connectionPromise = new Promise(async (resolve, reject) => {
             try {
                 this.isConnecting = true;
-                
-                // Get user's profile to retrieve credentials (we use whoever triggers the very first bootstrap connection)
+
+                // Get user's profile to retrieve credentials
                 const profile = await this.supabaseService.getProfile(userId);
 
                 if (!profile || !profile.dhan_access_token || !profile.dhan_client_id) {
-                    throw new Error(`DhanHQ credentials not found in profile for user ${userId}. Please set your credentials.`);
+                    const missing = [];
+                    if (!profile?.dhan_access_token) missing.push('access token');
+                    if (!profile?.dhan_client_id) missing.push('client ID');
+
+                    throw new Error(
+                        `DhanHQ credentials not found in profile for user ${userId}. Missing: ${missing.join(', ')}. ` +
+                        `Please set your credentials in the profile settings.`
+                    );
                 }
 
+                // Store credentials for this connection
                 this.currentUserId = userId;
                 this.currentAccessToken = profile.dhan_access_token;
                 this.currentClientId = profile.dhan_client_id;
 
                 const wsUrl = `${this.wsConfig.url}?version=${this.wsConfig.version}&token=${this.currentAccessToken}&clientId=${this.currentClientId}&authType=${this.wsConfig.authType}`;
+
+                // Logs removed
+
                 this.ws = new WebSocket(wsUrl);
 
                 this.ws.on('open', () => {
-                    this.logger.log(`[DhanHQ WS] Connection Established using credentials for ${userId}`);
+                    // Logs removed
                     this.isConnected = true;
                     this.isConnecting = false;
                     this.isReconnecting = false;
                     this.resetReconnectAttempts();
-                    
+                    // Record reconnect timestamp
                     this.reconnectTimestamps.push(new Date());
+                    // Clean up old reconnects (older than 1 hour)
                     const oneHourAgo = Date.now() - 60 * 60 * 1000;
-                    this.reconnectTimestamps = this.reconnectTimestamps.filter(ts => ts.getTime() > oneHourAgo);
-                    
+                    this.reconnectTimestamps = this.reconnectTimestamps.filter(
+                        (ts) => ts.getTime() > oneHourAgo,
+                    );
                     this.notifyConnectionStatus('connected');
                     this.startPingPong();
 
+                    // Send Telegram and UI notification when WebSocket connects
+                    // The notification service has a flag to prevent spam, so it will only send once per connection session
                     if (this.currentUserId) {
-                        this.telegramNotificationService.sendWebSocketConnectedNotification(this.currentUserId).catch(() => {});
+                        const nowMs = Date.now();
+                        if (!this.wsConnectedNotificationSent || (nowMs - this.lastWsNotificationTime > 60000)) {
+                            this.wsConnectedNotificationSent = true;
+                            this.lastWsNotificationTime = nowMs;
+                            this.notificationService.notify({
+                                userId: this.currentUserId,
+                                type: 'WEBSOCKET_CONNECTED',
+                                channels: ['TELEGRAM', 'UI'],
+                                data: {
+                                    broker: 'DhanHQ',
+                                    time: new Date()
+                                }
+                            }).catch((error) => {
+                                // Silent error handling
+                                this.logger.debug(`Failed to send WebSocket connection notification: ${error.message}`);
+                            });
+                        }
                     }
 
                     // Resolve the singleton promise! All queued awaiters proceed holding a valid `this.isConnected == true` status.
                     resolve();
                 });
 
-            this.ws.on('message', (data: WebSocket.Data) => {
-                if (!Buffer.isBuffer(data)) {
-                    return;
-                }
-                this.handleMessage(data);
-            });
-
-            this.ws.on('error', (error: Error) => {
-                const errorMessage = error.message || String(error);
-                this.isConnecting = false;
-                
-                // If it fails to open, clear the promise so next caller can try
-                this.connectionPromise = null;
-
-                if (errorMessage.includes('429') || errorMessage.includes('Too Many Requests')) {
-                    this.isRateLimited = true;
-                    this.rateLimitResetTime = Date.now() + 120000;
-
-                    this.clearReconnectTimer();
-                    this.reconnectAttempts = 0;
-
-                    setTimeout(() => {
-                        this.isRateLimited = false;
-                        this.rateLimitResetTime = null;
-                    }, 120000);
-
-                    const rateLimitErr = new Error('Rate limited by DhanHQ - too many connection attempts');
-                    this.notifyConnectionStatus('error', rateLimitErr);
-                    reject(rateLimitErr);
-                    return;
-                }
-
-                this.notifyConnectionStatus('error', error);
-                reject(error);
-            });
-
-            this.ws.on('close', (code: number, reason: Buffer) => {
-                const reasonStr = reason ? reason.toString() : 'No reason provided';
-                // Log removed
-                this.isConnected = false;
-                this.isConnecting = false;
-                this.stopPingPong();
-                this.notifyConnectionStatus('disconnected');
-
-                // Note: We do NOT reset the notification flag here because this close event
-                // triggers automatic reconnection. The flag should only be reset on manual disconnect.
-                // This prevents spam notifications during automatic reconnection attempts.
-
-                // Handle code 1006 (Abnormal Closure) - usually auth failure
-                if (code === 1006) {
-                    this.reconnectAttempts++;
-                    // Logs removed
-                    if (this.reconnectAttempts >= 3) {
-                        // Logs removed
-                        this.clearReconnectTimer();
-                        this.notifyConnectionStatus(
-                            'error',
-                            new Error(
-                                'Authentication failed - connection rejected by server after 3 attempts. Please verify your credentials.',
-                            ),
-                        );
+                this.ws.on('message', (data: WebSocket.Data) => {
+                    if (!Buffer.isBuffer(data)) {
                         return;
                     }
-                    this.handleReconnect(false);
-                    return;
-                }
+                    this.handleMessage(data);
+                });
 
-                // For other close codes, use normal reconnection logic
-                this.handleReconnect(true); // true = increment in handleReconnect
-            });
+                this.ws.on('error', (error: Error) => {
+                    const errorMessage = error.message || String(error);
+                    this.isConnecting = false;
 
-            // Handle ping from server (keep connection alive)
-            this.ws.on('ping', () => {
-                // WebSocket library automatically sends pong
-            });
+                    // If it fails to open, clear the promise so next caller can try
+                    this.connectionPromise = null;
 
-            this.ws.on('pong', () => {
-                // Ping-pong handled automatically
-            });
-            
+                    // Check for rate limiting (HTTP 429)
+                    if (
+                        errorMessage.includes('429') ||
+                        errorMessage.includes('Too Many Requests')
+                    ) {
+                        this.isRateLimited = true;
+                        // Rate limit typically resets after 60 seconds, but we'll wait longer to be safe
+                        this.rateLimitResetTime = Date.now() + 120000; // 2 minutes
+
+                        // Log removed
+
+                        // Stop all reconnection attempts
+                        this.clearReconnectTimer();
+                        this.reconnectAttempts = 0; // Reset attempts
+
+                        // Schedule a retry after rate limit period
+                        setTimeout(() => {
+                            this.isRateLimited = false;
+                            this.rateLimitResetTime = null;
+                            // Rate limit expired
+                        }, 120000); // 2 minutes
+
+                        const rateLimitErr = new Error('Rate limited by DhanHQ - too many connection attempts');
+                        this.notifyConnectionStatus('error', rateLimitErr);
+                        reject(rateLimitErr);
+                        return;
+                    }
+
+                    this.notifyConnectionStatus('error', error);
+                    reject(error);
+                });
+
+                this.ws.on('close', (code: number, reason: Buffer) => {
+                    const reasonStr = reason ? reason.toString() : 'No reason provided';
+                    // Log removed
+                    this.isConnected = false;
+                    this.isConnecting = false;
+                    this.stopPingPong();
+                    this.notifyConnectionStatus('disconnected');
+
+                    // Note: We do NOT reset the notification flag here because this close event
+                    // triggers automatic reconnection. The flag should only be reset on manual disconnect.
+                    // This prevents spam notifications during automatic reconnection attempts.
+
+                    // Handle code 1006 (Abnormal Closure) - usually auth failure
+                    if (code === 1006) {
+                        this.reconnectAttempts++;
+                        // Logs removed
+                        if (this.reconnectAttempts >= 3) {
+                            // Logs removed
+                            this.clearReconnectTimer();
+                            this.notifyConnectionStatus(
+                                'error',
+                                new Error(
+                                    'Authentication failed - connection rejected by server after 3 attempts. Please verify your credentials.',
+                                ),
+                            );
+
+                            return;
+                        }
+                        this.handleReconnect(false);
+                        return;
+                    }
+
+                    // For other close codes, use normal reconnection logic
+                    this.handleReconnect(true); // true = increment in handleReconnect
+                });
+
+                // Handle ping from server (keep connection alive)
+                this.ws.on('ping', () => {
+                    // WebSocket library automatically sends pong
+                });
+
+                this.ws.on('pong', () => {
+                    // Ping-pong handled automatically
+                });
+
             } catch (error) {
                 this.isConnecting = false;
                 this.connectionPromise = null;
@@ -296,7 +342,7 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
                 reject(error);
             }
         });
-        
+
         return this.connectionPromise;
     }
 
@@ -333,7 +379,19 @@ export class DhanHQWebSocketService implements OnModuleInit, OnModuleDestroy {
         this.clearReconnectTimer();
 
         // Reset WebSocket connected notification flag so it can send again on next connect
-        this.telegramNotificationService.resetWebSocketConnectedNotification();
+        this.wsConnectedNotificationSent = false;
+
+        if (this.currentUserId) {
+            this.notificationService.notify({
+                userId: this.currentUserId,
+                type: 'WEBSOCKET_DISCONNECTED',
+                channels: ['TELEGRAM', 'UI'],
+                data: {
+                    broker: 'DhanHQ',
+                    time: new Date()
+                }
+            }).catch(() => { });
+        }
     }
 
     /**

@@ -13,18 +13,21 @@ import { ReverseBreakoutLogic } from './reverse-breakout.logic.js';
 import { SessionDecisionService } from './session-decision.service.js';
 import { ZonesModule } from '../zones/zones.module.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
+
 
 @Module({
-  imports: [DatabaseModule, RedisModule, MarketWebSocketModule, ZonesModule, SessionsModule],
+  imports: [DatabaseModule, RedisModule, MarketWebSocketModule, ZonesModule, SessionsModule, NotificationsModule],
+
   controllers: [BreakoutController],
   providers: [
-      BreakoutService, 
-      BreakoutEngineListener,
-      BreakoutLockManager,
-      TradeCountLimiter,
-      ZoneValidityChecker,
-      ReverseBreakoutLogic,
-      SessionDecisionService
+    BreakoutService,
+    BreakoutEngineListener,
+    BreakoutLockManager,
+    TradeCountLimiter,
+    ZoneValidityChecker,
+    ReverseBreakoutLogic,
+    SessionDecisionService
   ],
 })
-export class EngineModule {}
+export class EngineModule { }

@@ -24,7 +24,7 @@ import {
     ApiBearerAuth,
 } from '@nestjs/swagger';
 import { SupabaseService } from '../services/supabase.service.js';
-import { TelegramNotificationService } from '../services/telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import { SupabaseAuthGuard } from '../common/guards/supabase-auth.guard.js';
 import { CurrentUserId } from '../common/decorators/current-user.decorator.js';
 import { SkipCache } from '../common/decorators/cache.decorator.js';
@@ -63,7 +63,7 @@ export class ProfileController {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
     ) { }
 
     /**
@@ -533,17 +533,19 @@ export class ProfileController {
             // Send Telegram notification when token is updated
             if (updatePayload.dhan_access_token) {
                 try {
-                    await this.telegramNotificationService.sendTokenUpdatedNotification(
+                    await this.notificationService.notify({
                         userId,
-                    );
-                    this.logger.log(
-                        `Telegram notification sent for token update to user ${userId}`,
-                    );
+                        type: 'TOKEN_EVENT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            title: 'TOKEN UPDATED',
+                            message: 'DhanHQ credentials updated successfully.',
+                            level: 'success'
+                        }
+                    });
+                    this.logger.log(`Telegram notification enqueued for token update to user ${userId}`);
                 } catch (telegramError: any) {
-                    // Silent error handling - don't fail update if Telegram fails
-                    this.logger.debug(
-                        `Failed to send Telegram notification: ${telegramError.message}`,
-                    );
+                    this.logger.debug(`Failed to enqueue Telegram notification: ${telegramError.message}`);
                 }
             }
 
@@ -741,9 +743,16 @@ export class ProfileController {
                         ) {
                             // Send Telegram notification for expired token
                             try {
-                                await this.telegramNotificationService.sendTokenExpiredNotification(
+                                await this.notificationService.notify({
                                     userId,
-                                );
+                                    type: 'TOKEN_EVENT',
+                                    channels: ['TELEGRAM', 'UI'],
+                                    data: {
+                                        title: 'TOKEN EXPIRED',
+                                        message: 'Your DhanHQ access token has expired. Please log in again.',
+                                        level: 'error'
+                                    }
+                                });
 
                             } catch (telegramError: any) {
                                 // Silent error handling - don't fail API call if Telegram fails
@@ -767,9 +776,16 @@ export class ProfileController {
                         ) {
                             // Send Telegram notification for expired token
                             try {
-                                await this.telegramNotificationService.sendTokenExpiredNotification(
+                                await this.notificationService.notify({
                                     userId,
-                                );
+                                    type: 'TOKEN_EVENT',
+                                    channels: ['TELEGRAM', 'UI'],
+                                    data: {
+                                        title: 'TOKEN EXPIRED',
+                                        message: 'Your DhanHQ access token has expired. Please log in again.',
+                                        level: 'error'
+                                    }
+                                });
 
                             } catch (telegramError: any) {
                                 // Silent error handling - don't fail API call if Telegram fails
@@ -817,9 +833,16 @@ export class ProfileController {
             // Check if timeToExpiry is "Expired" and send notification
             if (responseData.timeToExpiry === 'Expired') {
                 try {
-                    await this.telegramNotificationService.sendTokenExpiredNotification(
+                    await this.notificationService.notify({
                         userId,
-                    );
+                        type: 'TOKEN_EVENT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            title: 'TOKEN EXPIRED',
+                            message: 'Your DhanHQ access token has expired. Please log in again.',
+                            level: 'error'
+                        }
+                    });
                 } catch (telegramError: any) {
                     // Silent error handling - don't fail API call if Telegram fails
 

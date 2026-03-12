@@ -18,7 +18,7 @@ import {
     SwingUpdatedEvent,
 } from './swing-events.service.js';
 import { SupabaseService } from './supabase.service.js';
-import { TelegramNotificationService } from './telegram-notification.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 import { MarketGateway } from '../websocket/market.gateway.js';
 import { OrdersService } from './orders.service.js';
 import { logger } from '../utils/logger.js';
@@ -86,7 +86,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
         private readonly dhanWebSocketService: DhanHQWebSocketService,
         private readonly swingEventsService: SwingEventsService,
         private readonly supabaseService: SupabaseService,
-        private readonly telegramNotificationService: TelegramNotificationService,
+        private readonly notificationService: NotificationService,
         @Inject(forwardRef(() => MarketGateway))
         private readonly marketGateway: MarketGateway,
     ) {}
@@ -1013,61 +1013,25 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                         session.tradingSymbol ||
                         'N/A';
                     const swingValue = session.s1_sp_data!;
-                    const notificationMessage = `TP1 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
 
-                    // Save notification to database
-                    await this.supabaseService.createNotification(
-                        orderData.user_id,
-                        {
-                            message: notificationMessage,
-                            type: 'success',
-                            title: 'TP1 Hit',
-                            metadata: {
-                                source: 'tp_hit',
-                                tp_type: 'TP1',
-                                order_id: session.orderId,
-                                trading_symbol: tradingSymbol,
-                                swing_value: swingValue,
-                                spot_price: spotPrice,
-                                order_security_price: orderSecurityPrice,
-                                timestamp: timestampStr,
-                                sell_order_id:
-                                    orderPlacementResult?.orderId || null,
-                                sell_exchange_order_id:
-                                    orderPlacementResult?.exchangeOrderId ||
-                                    null,
-                            },
-                        },
-                    );
-
-                    this.logger.debug(
-                        `Notification saved to database for TP1 hit on order ${session.orderId}`,
-                    );
-
-                    // Send Telegram notification
-                    try {
-                        await this.telegramNotificationService.sendSwingTPHitNotification(
-                            orderData.user_id,
-                            'TP1',
-                            {
-                                orderId: session.orderId,
-                                tradingSymbol: tradingSymbol,
-                                swingValue: swingValue,
-                                spotPrice: spotPrice,
-                                orderSecurityPrice: orderSecurityPrice,
-                            },
-                        );
-                        this.logger.debug(
-                            `Telegram notification sent for TP1 hit on order ${session.orderId} to user ${orderData.user_id}`,
-                        );
-                    } catch (telegramError: any) {
-                        this.logger.debug(
-                            `Failed to send Telegram notification for TP1 hit: ${telegramError.message}`,
-                        );
-                    }
+                    await this.notificationService.notify({
+                        userId: orderData.user_id,
+                        type: 'SWING_TP_HIT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            tpLevel: 'TP1',
+                            orderId: session.orderId,
+                            symbol: tradingSymbol,
+                            spotPrice,
+                            swingValue,
+                            orderSecurityPrice,
+                            level: 'success'
+                        }
+                    });
+                    this.logger.debug(`Notification enqueued for TP1 hit on order ${session.orderId}`);
                 } catch (notificationError: any) {
-                    this.logger.debug(
-                        `Failed to save notification to database for TP1 hit: ${notificationError.message}`,
+                    this.logger.error(
+                        `Failed to enqueue notification for TP1 hit: ${notificationError.message}`,
                     );
                 }
 
@@ -1271,59 +1235,31 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // Prepare notification message
             const notificationMessage = `TP1 processing failed for ${tradingSymbol} at step: ${stepDisplayName}. Error: ${errorMessage}`;
 
-            // Save notification to database
+            // Send notifications via BullMQ
             try {
-                await this.supabaseService.createNotification(userId, {
-                    message: notificationMessage,
-                    type: 'error',
-                    title: 'TP1 Processing Failed',
-                    metadata: {
-                        source: 'tp_hit_failure',
-                        tp_type: 'TP1',
-                        order_id: orderId,
-                        trading_symbol: tradingSymbol,
-                        failed_step: failedStep,
-                        step_display_name: stepDisplayName,
-                        error_message: errorMessage,
-                        spot_price: spotPrice,
-                        swing_value: swingValue,
-                        timestamp: timestamp,
-                    },
-                });
-
-                this.logger.debug(
-                    `Failure notification saved to database for TP1 processing failure on order ${orderId}`,
-                );
-            } catch (dbError: any) {
-                this.logger.error(
-                    `Failed to save failure notification to database: ${dbError.message}`,
-                );
-            }
-
-            // Send Telegram notification
-            try {
-                const telegramMessage = this.formatTP1FailureTelegramMessage(
-                    orderId,
-                    tradingSymbol,
-                    stepDisplayName,
-                    errorMessage,
-                    spotPrice,
-                    swingValue,
-                );
-
-                await this.telegramNotificationService.sendCustomNotification(
+                await this.notificationService.notify({
                     userId,
-                    'TP1 Processing Failed',
-                    telegramMessage,
-                );
-
-                this.logger.debug(
-                    `Telegram failure notification sent for TP1 processing failure on order ${orderId} to user ${userId}`,
-                );
-            } catch (telegramError: any) {
-                this.logger.error(
-                    `Failed to send Telegram failure notification: ${telegramError.message}`,
-                );
+                    type: 'ERROR_EVENT',
+                    channels: ['TELEGRAM', 'UI'],
+                    data: {
+                        title: 'TP1 Processing Failed',
+                        message: notificationMessage,
+                        symbol: tradingSymbol,
+                        step: stepDisplayName,
+                        error: errorMessage,
+                        level: 'error',
+                        metadata: {
+                            source: 'tp_hit_failure',
+                            tp_type: 'TP1',
+                            order_id: orderId,
+                            spot_price: spotPrice,
+                            swing_value: swingValue,
+                        }
+                    }
+                });
+                this.logger.debug(`Failure notification enqueued for TP1 processing failure on order ${orderId}`);
+            } catch (notifyError: any) {
+                this.logger.error(`Failed to enqueue failure notification: ${notifyError.message}`);
             }
         } catch (error: any) {
             this.logger.error(
@@ -1349,56 +1285,28 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             const timestamp = new Date().toISOString();
             const notificationMessage = `TP1 LIMIT SELL order placed successfully for ${tradingSymbol}. Remaining quantity: ${remainingQuantity}`;
 
-            // Save notification to database
+            // Send notifications via BullMQ
             try {
-                await this.supabaseService.createNotification(userId, {
-                    message: notificationMessage,
-                    type: 'success',
-                    title: 'TP1 LIMIT Order Placed',
-                    metadata: {
-                        source: 'tp1_limit_order',
-                        order_id: orderId,
-                        trading_symbol: tradingSymbol,
-                        limit_order_id: limitOrderId,
-                        exchange_order_id: exchangeOrderId,
-                        remaining_quantity: remainingQuantity,
-                        timestamp: timestamp,
-                    },
-                });
-
-                this.logger.debug(
-                    `Success notification saved to database for TP1 LIMIT order on order ${orderId}`,
-                );
-            } catch (dbError: any) {
-                this.logger.error(
-                    `Failed to save success notification to database: ${dbError.message}`,
-                );
-            }
-
-            // Send Telegram notification
-            try {
-                const telegramMessage =
-                    this.formatTP1LimitOrderSuccessTelegramMessage(
-                        orderId,
-                        tradingSymbol,
-                        limitOrderId,
-                        exchangeOrderId,
-                        remainingQuantity,
-                    );
-
-                await this.telegramNotificationService.sendCustomNotification(
+                await this.notificationService.notify({
                     userId,
-                    'TP1 LIMIT Order Placed',
-                    telegramMessage,
-                );
-
-                this.logger.debug(
-                    `Telegram success notification sent for TP1 LIMIT order on order ${orderId} to user ${userId}`,
-                );
-            } catch (telegramError: any) {
-                this.logger.error(
-                    `Failed to send Telegram success notification: ${telegramError.message}`,
-                );
+                    type: 'SYSTEM_EVENT',
+                    channels: ['TELEGRAM', 'UI'],
+                    data: {
+                        title: 'TP1 LIMIT Order Placed',
+                        message: notificationMessage,
+                        symbol: tradingSymbol,
+                        level: 'success',
+                        metadata: {
+                            source: 'tp1_limit_order',
+                            order_id: orderId,
+                            limit_order_id: limitOrderId,
+                            remaining_quantity: remainingQuantity,
+                        }
+                    }
+                });
+                this.logger.debug(`Success notification enqueued for TP1 LIMIT order on order ${orderId}`);
+            } catch (notifyError: any) {
+                this.logger.error(`Failed to enqueue success notification: ${notifyError.message}`);
             }
         } catch (error: any) {
             this.logger.error(
@@ -1446,28 +1354,27 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 );
             }
 
-            // Send Telegram notification
+            // Send notifications via BullMQ
             try {
-                const telegramMessage =
-                    this.formatTP1LimitOrderFailureTelegramMessage(
-                        orderId,
-                        tradingSymbol,
-                        errorMessage,
-                    );
-
-                await this.telegramNotificationService.sendCustomNotification(
+                await this.notificationService.notify({
                     userId,
-                    'TP1 LIMIT Order Failed',
-                    telegramMessage,
-                );
-
-                this.logger.debug(
-                    `Telegram failure notification sent for TP1 LIMIT order on order ${orderId} to user ${userId}`,
-                );
-            } catch (telegramError: any) {
-                this.logger.error(
-                    `Failed to send Telegram failure notification: ${telegramError.message}`,
-                );
+                    type: 'ERROR_EVENT',
+                    channels: ['TELEGRAM', 'UI'],
+                    data: {
+                        title: 'TP1 LIMIT Order Failed',
+                        message: notificationMessage,
+                        symbol: tradingSymbol,
+                        error: errorMessage,
+                        level: 'error',
+                        metadata: {
+                            source: 'tp1_limit_order_failure',
+                            order_id: orderId,
+                        }
+                    }
+                });
+                this.logger.debug(`Failure notification enqueued for TP1 LIMIT order on order ${orderId}`);
+            } catch (notifyError: any) {
+                this.logger.error(`Failed to enqueue failure notification: ${notifyError.message}`);
             }
         } catch (error: any) {
             this.logger.error(
@@ -1713,55 +1620,44 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                     orderData.trading_symbol || session.tradingSymbol || 'N/A';
                 const notificationMessage = `Entry price reached for ${tradingSymbol} at price ₹${orderSecurityPrice}. LIMIT order executed. TP2 comparison stopped.`;
 
-                // Save notification to database
-                await this.supabaseService.createNotification(
-                    orderData.user_id,
-                    {
-                        message: notificationMessage,
-                        type: 'success',
+                const timestampStr = new Date().toISOString();
+
+                // Notification metadata
+                const metadata = {
+                    source: 'entry_price_reached',
+                    order_id: session.orderId,
+                    trading_symbol: tradingSymbol,
+                    order_security_price: orderSecurityPrice,
+                    entry_price: session.entryPrice,
+                    timestamp: timestampStr,
+                };
+                const telegramMessage =
+                    this.formatEntryPriceReachedTelegramMessage(
+                        session.orderId,
+                        tradingSymbol,
+                        orderSecurityPrice,
+                        session.entryPrice,
+                    );
+                
+                await this.notificationService.notify({
+                    userId: orderData.user_id,
+                    type: 'CUSTOM',
+                    channels: ['TELEGRAM', 'UI'],
+                    data: {
                         title: 'Entry Price Reached',
-                        metadata: {
-                            source: 'entry_price_reached',
-                            order_id: session.orderId,
-                            trading_symbol: tradingSymbol,
-                            order_security_price: orderSecurityPrice,
-                            entry_price: session.entryPrice,
-                            timestamp: timestampStr,
-                        },
-                    },
-                );
+                        message: notificationMessage,
+                        uiMessage: notificationMessage,
+                        telegramMessage: telegramMessage,
+                        metadata
+                    }
+                });
 
                 this.logger.debug(
-                    `Notification saved to database for entry price reached on order ${session.orderId}`,
+                    `Notification enqueued via BullMQ for entry price reached on order ${session.orderId} to user ${orderData.user_id}`,
                 );
-
-                // Send Telegram notification
-                try {
-                    const telegramMessage =
-                        this.formatEntryPriceReachedTelegramMessage(
-                            session.orderId,
-                            tradingSymbol,
-                            orderSecurityPrice,
-                            session.entryPrice,
-                        );
-
-                    await this.telegramNotificationService.sendCustomNotification(
-                        orderData.user_id,
-                        'Entry Price Reached',
-                        telegramMessage,
-                    );
-
-                    this.logger.debug(
-                        `Telegram notification sent for entry price reached on order ${session.orderId} to user ${orderData.user_id}`,
-                    );
-                } catch (telegramError: any) {
-                    this.logger.debug(
-                        `Failed to send Telegram notification for entry price reached: ${telegramError.message}`,
-                    );
-                }
             } catch (notificationError: any) {
                 this.logger.debug(
-                    `Failed to save notification to database for entry price reached: ${notificationError.message}`,
+                    `Failed to enqueue notification for entry price reached: ${notificationError.message}`,
                 );
             }
 
@@ -2148,62 +2044,25 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                         session.tradingSymbol ||
                         'N/A';
                     const swingValue = session.s2_sp_data!;
-                    const notificationMessage = `TP2 hit for ${tradingSymbol} at price ₹${swingValue} in Spot`;
 
-                    // Save notification to database
-                    await this.supabaseService.createNotification(
-                        orderData.user_id,
-                        {
-                            message: notificationMessage,
-                            type: 'success',
-                            title: 'TP2 Hit',
-                            metadata: {
-                                source: 'tp_hit',
-                                tp_type: 'TP2',
-                                order_id: session.orderId,
-                                trading_symbol: tradingSymbol,
-                                swing_value: swingValue,
-                                spot_price: spotPrice,
-                                order_security_price: orderSecurityPrice,
-                                timestamp: timestampStr,
-                                cancelled_limit_order_id: limitOrderId || null,
-                                tp2_order_id:
-                                    tp2OrderPlacementResult?.orderId || null,
-                                tp2_exchange_order_id:
-                                    tp2OrderPlacementResult?.exchangeOrderId ||
-                                    null,
-                            },
-                        },
-                    );
-
-                    this.logger.debug(
-                        `Notification saved to database for TP2 hit on order ${session.orderId}`,
-                    );
-
-                    // Send Telegram notification
-                    try {
-                        await this.telegramNotificationService.sendSwingTPHitNotification(
-                            orderData.user_id,
-                            'TP2',
-                            {
-                                orderId: session.orderId,
-                                tradingSymbol: tradingSymbol,
-                                swingValue: swingValue,
-                                spotPrice: spotPrice,
-                                orderSecurityPrice: orderSecurityPrice,
-                            },
-                        );
-                        this.logger.debug(
-                            `Telegram notification sent for TP2 hit on order ${session.orderId} to user ${orderData.user_id}`,
-                        );
-                    } catch (telegramError: any) {
-                        this.logger.debug(
-                            `Failed to send Telegram notification for TP2 hit: ${telegramError.message}`,
-                        );
-                    }
+                    await this.notificationService.notify({
+                        userId: orderData.user_id,
+                        type: 'SWING_TP_HIT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            tpLevel: 'TP2',
+                            orderId: session.orderId,
+                            symbol: tradingSymbol,
+                            spotPrice,
+                            swingValue,
+                            orderSecurityPrice,
+                            level: 'success'
+                        }
+                    });
+                    this.logger.debug(`Notification enqueued for TP2 hit on order ${session.orderId}`);
                 } catch (notificationError: any) {
-                    this.logger.debug(
-                        `Failed to save notification to database for TP2 hit: ${notificationError.message}`,
+                    this.logger.error(
+                        `Failed to enqueue notification for TP2 hit: ${notificationError.message}`,
                     );
                 }
 
@@ -2300,59 +2159,31 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // Prepare notification message
             const notificationMessage = `TP2 processing failed for ${tradingSymbol} at step: ${stepDisplayName}. Error: ${errorMessage}`;
 
-            // Save notification to database
+            // Send notifications via BullMQ
             try {
-                await this.supabaseService.createNotification(userId, {
-                    message: notificationMessage,
-                    type: 'error',
-                    title: 'TP2 Processing Failed',
-                    metadata: {
-                        source: 'tp2_hit_failure',
-                        tp_type: 'TP2',
-                        order_id: orderId,
-                        trading_symbol: tradingSymbol,
-                        failed_step: failedStep,
-                        step_display_name: stepDisplayName,
-                        error_message: errorMessage,
-                        spot_price: spotPrice,
-                        swing_value: swingValue,
-                        timestamp: timestamp,
-                    },
-                });
-
-                this.logger.debug(
-                    `Failure notification saved to database for TP2 processing failure on order ${orderId}`,
-                );
-            } catch (dbError: any) {
-                this.logger.error(
-                    `Failed to save failure notification to database: ${dbError.message}`,
-                );
-            }
-
-            // Send Telegram notification
-            try {
-                const telegramMessage = this.formatTP2FailureTelegramMessage(
-                    orderId,
-                    tradingSymbol,
-                    stepDisplayName,
-                    errorMessage,
-                    spotPrice,
-                    swingValue,
-                );
-
-                await this.telegramNotificationService.sendCustomNotification(
+                await this.notificationService.notify({
                     userId,
-                    'TP2 Processing Failed',
-                    telegramMessage,
-                );
-
-                this.logger.debug(
-                    `Telegram failure notification sent for TP2 processing failure on order ${orderId} to user ${userId}`,
-                );
-            } catch (telegramError: any) {
-                this.logger.error(
-                    `Failed to send Telegram failure notification: ${telegramError.message}`,
-                );
+                    type: 'ERROR_EVENT',
+                    channels: ['TELEGRAM', 'UI'],
+                    data: {
+                        title: 'TP2 Processing Failed',
+                        message: notificationMessage,
+                        symbol: tradingSymbol,
+                        step: stepDisplayName,
+                        error: errorMessage,
+                        level: 'error',
+                        metadata: {
+                            source: 'tp2_hit_failure',
+                            tp_type: 'TP2',
+                            order_id: orderId,
+                            spot_price: spotPrice,
+                            swing_value: swingValue,
+                        }
+                    }
+                });
+                this.logger.debug(`Failure notification enqueued for TP2 processing failure on order ${orderId}`);
+            } catch (notifyError: any) {
+                this.logger.error(`Failed to enqueue failure notification: ${notifyError.message}`);
             }
         } catch (error: any) {
             this.logger.error(
@@ -2630,11 +2461,20 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
             await Promise.allSettled(
                 userIds.map((userId) =>
-                    this.telegramNotificationService.sendSwingTPHitNotification(
+                    this.notificationService.notify({
                         userId,
-                        tpType,
-                        orderData,
-                    ),
+                        type: 'SWING_TP_HIT',
+                        channels: ['TELEGRAM', 'UI'],
+                        data: {
+                            tpLevel: tpType,
+                            orderId: orderData.orderId,
+                            symbol: orderData.tradingSymbol,
+                            spotPrice: orderData.spotPrice,
+                            swingValue: orderData.swingValue,
+                            orderSecurityPrice: orderData.orderSecurityPrice,
+                            level: 'success'
+                        }
+                    })
                 ),
             );
         } catch (error: any) {
