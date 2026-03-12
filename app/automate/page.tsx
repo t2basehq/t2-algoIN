@@ -1085,9 +1085,9 @@ export default function AutomatePage() {
             ];
 
             return (
-                <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
+                <div style={{ padding: '16px 32px 32px 32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
 
-                    <div className="auto-header-row" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="auto-header-row" style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div className="auto-header-titles" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
