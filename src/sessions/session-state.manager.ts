@@ -75,6 +75,12 @@ export class SessionStateManager {
                 event, 
                 timestamp: new Date().toISOString() 
             });
+
+            this.engineGateway.broadcastToSession(sessionId, 'session_lifecycle_update', {
+                session_id: sessionId,
+                lifecycle_state: newState,
+                timestamp: new Date().toISOString()
+            });
             
             this.engineGateway.broadcastToSession(sessionId, 'audit_log', logEntry);
 

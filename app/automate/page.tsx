@@ -763,6 +763,37 @@ export default function AutomatePage() {
             }
         };
 
+        const onSessionLifecycleUpdate = (data: any) => {
+            console.log('Explicit UI Lifecycle Sync Event:', data);
+            const { lifecycle_state } = data;
+            if (lifecycle_state === 'SEARCH_NEW_ZONE') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+            } else if (['SESSION_STARTED', 'INITIAL', 'INITIALIZED'].includes(lifecycle_state)) {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+            } else if (lifecycle_state === 'ZONE_FOUND' || lifecycle_state === 'ZONE_CREATED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('ZONE_CREATED');
+            } else if (lifecycle_state === 'STRIKE_SELECTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('STRIKE_SELECTED');
+            } else if (lifecycle_state === 'PREMIUM_FETCHED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('PREMIUM_FETCHED');
+            } else if (lifecycle_state === 'SL_CALCULATED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('SL_CALCULATED');
+            } else if (lifecycle_state === 'EXECUTION_PRECOMPUTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('EXECUTION_PRECOMPUTED');
+            } else if (lifecycle_state === 'BREAKOUT_DETECTED' || lifecycle_state === 'BREAKOUT_EVENT_PROCESSED' || lifecycle_state === 'TRADE_CREATED') {
+                // When executing, the UI should light up the final stage
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('WAITING_BREAKOUT');
+            }
+        };
+
         automationSocket.on('session_update', onSessionUpdate);
         automationSocket.on('zone_update', onZoneUpdate);
         automationSocket.on('strike_update', onStrikeUpdate);
@@ -770,6 +801,7 @@ export default function AutomatePage() {
         automationSocket.on('price_update', onPriceUpdate);
         automationSocket.on('zone_trade_update', onZoneTradeUpdate);
         automationSocket.on('lifecycle_update', onLifecycleUpdate);
+        automationSocket.on('session_lifecycle_update', onSessionLifecycleUpdate);
 
         return () => {
             automationSocket.off('session_update', onSessionUpdate);
@@ -779,6 +811,7 @@ export default function AutomatePage() {
             automationSocket.off('price_update', onPriceUpdate);
             automationSocket.off('zone_trade_update', onZoneTradeUpdate);
             automationSocket.off('lifecycle_update', onLifecycleUpdate);
+            automationSocket.off('session_lifecycle_update', onSessionLifecycleUpdate);
         };
     }, [derivedTwinActiveSession?.id, automationSocket]);
 
