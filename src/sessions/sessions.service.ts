@@ -158,14 +158,16 @@ export class SessionsService {
             symbolId: dto.symbolId
         } as SessionStartedEvent);
 
-        // Notify via Telegram/UI
-        this.notificationService.notify({
+        // Notify via Telegram/UI (single canonical notification — no duplicate from listener)
+        this.notificationService.enqueueNotification({
             userId: dto.userId,
-            type: 'SESSION_STARTED',
-            channels: ['TELEGRAM', 'UI'],
-            data: {
+            event_type: 'SESSION_STARTED',
+            level: 'INFO',
+            message: 'Trading session started',
+            metadata: {
                 symbol: symbolName,
-                strategy: strategyName
+                strategy: strategyName,
+                start_time: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
             }
         }).catch(err => {
             this.logger.error(`Failed to send SESSION_STARTED notification: ${err.message}`);

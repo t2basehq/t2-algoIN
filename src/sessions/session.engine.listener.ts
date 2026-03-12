@@ -24,6 +24,7 @@ import {
     SessionState
 } from './session.events.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class SessionEngineListener {
@@ -41,7 +42,8 @@ export class SessionEngineListener {
         private readonly executionPrecomputeService: ExecutionPrecomputeService,
         private readonly engineGateway: EngineGateway,
         private readonly eventEmitter: EventEmitter2,
-        private readonly wsEmitter: LifecycleEmitterService
+        private readonly wsEmitter: LifecycleEmitterService,
+        private readonly notificationService: NotificationService
     ) { }
 
     /**
@@ -169,6 +171,7 @@ export class SessionEngineListener {
 
         // Session successfully initialized. Waiting for background sync worker to download historical
         // or current candles. The Sync Worker natively emits CANDLES_SYNCED which continues the pipeline.
+        // NOTE: SESSION_STARTED notification is sent by sessions.service.ts at session creation time.
         this.logger.log(`[Engine] Session ${sessionId} initialized. Awaiting candle sync to evaluate zones.`);
     }
 
@@ -281,6 +284,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error calculating zones for session ${sessionId} on sync:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'ZONE_CALCULATION', message: error.message }
+            }).catch(() => {});
         } finally {
             // Always release the lock
             this.processingLocks.delete(sessionId);
@@ -335,6 +345,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error selecting strikes for session ${sessionId}:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'STRIKE_SELECTION', message: error.message }
+            }).catch(() => {});
         }
     }
 
@@ -382,6 +399,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error fetching premium for session ${sessionId}:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'PREMIUM_FETCH', message: error.message }
+            }).catch(() => {});
         }
     }
 
@@ -410,19 +434,65 @@ export class SessionEngineListener {
                 { zoneGroupId }
             );
 
-            // Fetch the SL prices internally or from the service result
+            // Fetch the SL prices, strikes, and zone levels for WS emit + ZONE_READY notification
             const client = this.supabaseService.getServiceRoleClient();
             if (client) {
-                const { data: optionData } = await client.from('strike_selections').select('option_contract_id, option_type').eq('zone_group_id', zoneGroupId);
+                const { data: optionData } = await client.from('strike_selections').select('option_contract_id, option_type, atm_price, breakout_side').eq('zone_group_id', zoneGroupId);
                 if (optionData) {
-                    const ceId = optionData.find(o => o.option_type === 'CE')?.option_contract_id;
-                    const peId = optionData.find(o => o.option_type === 'PE')?.option_contract_id;
+                    const ceSelection = optionData.find(o => o.option_type === 'CE');
+                    const peSelection = optionData.find(o => o.option_type === 'PE');
+                    const ceId = ceSelection?.option_contract_id;
+                    const peId = peSelection?.option_contract_id;
+
                     const { data: slData } = await client.from('zone_sl_levels').select('option_contract_id, sl_price').in('option_contract_id', [ceId, peId].filter(Boolean));
                     if (slData && ceId && peId) {
                         const ceSl = slData.find(s => s.option_contract_id === ceId)?.sl_price;
                         const peSl = slData.find(s => s.option_contract_id === peId)?.sl_price;
                         if (ceSl && peSl) {
                             this.wsEmitter.emitSlUpdate(sessionId, { ce_sl: ceSl, pe_sl: peSl });
+                        }
+
+                        // 📊 Notification: ZONE_READY — fired after SL calculated (engine is fully prepped)
+                        try {
+                            const { data: sessionData } = await client
+                                .from('trading_sessions')
+                                .select('user_id, symbol_id')
+                                .eq('id', sessionId)
+                                .single();
+
+                            const { data: zones } = await client
+                                .from('zones')
+                                .select('zone_type, high, low')
+                                .eq('zone_group_id', zoneGroupId);
+
+                            const highZone = zones?.find(z => z.zone_type === 'HIGH');
+                            const lowZone = zones?.find(z => z.zone_type === 'LOW');
+
+                            if (sessionData) {
+                                const { data: symbolData } = await client
+                                    .from('symbols')
+                                    .select('symbol')
+                                    .eq('id', sessionData.symbol_id || symbolId)
+                                    .single();
+
+                                await this.notificationService.enqueueNotification({
+                                    event_type: 'ZONE_READY',
+                                    level: 'SUCCESS',
+                                    message: 'Zone ready — engine waiting for breakout',
+                                    userId: sessionData.user_id,
+                                    metadata: {
+                                        symbol: symbolData?.symbol || symbolId,
+                                        zone_high: highZone?.high ?? 'N/A',
+                                        zone_low: lowZone?.low ?? 'N/A',
+                                        ce_strike: ceSelection?.atm_price ?? 'N/A',
+                                        pe_strike: peSelection?.atm_price ?? 'N/A',
+                                        ce_sl: ceSl,
+                                        pe_sl: peSl
+                                    }
+                                });
+                            }
+                        } catch (notifyErr: any) {
+                            this.logger.warn(`[Engine] ZONE_READY notification failed: ${notifyErr.message}`);
                         }
                     }
                 }
@@ -437,6 +507,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error calculating SL for session ${sessionId}:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'SL_CALCULATION', message: error.message }
+            }).catch(() => {});
         }
     }
 
@@ -473,6 +550,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error precomputing execution plan for session ${sessionId}:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'EXECUTION_PRECOMPUTE', message: error.message }
+            }).catch(() => {});
         }
     }
 
@@ -519,6 +603,13 @@ export class SessionEngineListener {
         } catch (error: any) {
             this.logger.error(`[Engine] Error finalizing state for session ${sessionId}:`, error);
             await this.updateStateAndLog(sessionId, SessionState.FAILED, 'ENGINE_ERROR', 'ERROR', error.message, { stack: error.stack, zoneGroupId });
+
+            // 🚨 Notification: CRITICAL_ERROR
+            this.notificationService.enqueueNotification({
+                event_type: 'CRITICAL_ERROR',
+                level: 'ERROR',
+                metadata: { stage: 'ENGINE_READY', message: error.message }
+            }).catch(() => {});
         }
     }
 }

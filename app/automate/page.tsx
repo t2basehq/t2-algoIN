@@ -1097,15 +1097,38 @@ export default function AutomatePage() {
             const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
             const isInitial = currentState === 'INITIAL';
 
-            const currentStageIndex = [
-                'INITIALIZED',
-                'ZONE_CREATED',
-                'STRIKE_SELECTED',
-                'PREMIUM_FETCHED',
-                'SL_CALCULATED',
-                'EXECUTION_PRECOMPUTED',
-                'WAITING_BREAKOUT'
-            ].indexOf(currentPrepStage);
+            const getLifecycleIndex = (state: string) => {
+                switch (state) {
+                    case 'SESSION_INITIALIZED':
+                    case 'INITIAL':
+                    case 'SEARCH_NEW_ZONE':
+                        return 0;
+                    case 'ZONE_FOUND':
+                    case 'ZONE_WAITING':
+                    case 'ZONE_CALCULATING':
+                    case 'ZONE_CREATED':
+                        return 1;
+                    case 'STRIKE_SELECTED':
+                        return 2;
+                    case 'PREMIUM_FETCHED':
+                        return 3;
+                    case 'SL_CALCULATED':
+                        return 4;
+                    case 'EXECUTION_PRECOMPUTED':
+                        return 5;
+                    case 'WAITING_BREAKOUT':
+                    case 'BREAKOUT_WAITING':
+                    case 'BREAKOUT_DETECTED':
+                    case 'BREAKOUT_EVENT_PROCESSED':
+                    case 'TRADE_CREATED':
+                        return 6;
+                    default:
+                        // Fallback logic for completed or unknown states
+                        // Closed state usually stays at 0 (or retains previous) since it resets until new search
+                        return 0;
+                }
+            };
+            const currentStageIndex = getLifecycleIndex(currentState);
 
             const steps = [
                 { label: 'INITIALIZED', status: currentStageIndex === 0 ? 'active' : 'completed' },

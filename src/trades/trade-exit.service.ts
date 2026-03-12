@@ -6,6 +6,7 @@ import { BrokerExecutionService } from './execution/broker-execution.service.js'
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class TradeExitService {
@@ -16,7 +17,8 @@ export class TradeExitService {
         private readonly mockExecution: MockExecutionService,
         private readonly brokerExecution: BrokerExecutionService,
         private readonly eventEmitter: EventEmitter2,
-        private readonly zoneLifecycleService: ZoneLifecycleService
+        private readonly zoneLifecycleService: ZoneLifecycleService,
+        private readonly notificationService: NotificationService
     ) {}
 
     async executeExit(trade: ActiveTrade, reason: ExitReason, exitPrice: number) {
@@ -110,6 +112,56 @@ export class TradeExitService {
                     pnl: pnlFormatted
                 }
             });
+
+            // 💰 Notification: TRADE_RESULT
+            try {
+                const { data: sessionData } = await client
+                    .from('trading_sessions')
+                    .select('user_id, strategy_instance_id')
+                    .eq('id', trade.tradingSessionId)
+                    .single();
+
+                if (sessionData?.user_id) {
+                    // Resolve symbol via strategy_instance (trading_sessions has no symbol_id)
+                    let symbolName = 'N/A';
+                    if (sessionData.strategy_instance_id) {
+                        const { data: strategyData } = await client
+                            .from('strategy_instances')
+                            .select('symbol_id')
+                            .eq('id', sessionData.strategy_instance_id)
+                            .single();
+
+                        if (strategyData?.symbol_id) {
+                            const { data: symbolData } = await client
+                                .from('symbols')
+                                .select('symbol')
+                                .eq('id', strategyData.symbol_id)
+                                .single();
+                            symbolName = symbolData?.symbol || 'N/A';
+                        }
+                    }
+
+                    const normalizedReason = reason === ExitReason.TARGET_HIT ? 'TARGET_HIT' : reason === ExitReason.STOP_LOSS ? 'STOP_LOSS' : reason;
+                    const isTP = reason === ExitReason.TARGET_HIT;
+
+                    await this.notificationService.enqueueNotification({
+                        event_type: 'TRADE_RESULT',
+                        level: isTP ? 'SUCCESS' : 'WARN',
+                        message: `Trade closed: ${normalizedReason}`,
+                        userId: sessionData.user_id,
+                        metadata: {
+                            symbol: symbolName,
+                            side: trade.optionType || 'N/A',
+                            entry_price: trade.entryPremium,
+                            exit_price: exitPriceFormatted,
+                            pnl: pnlFormatted,
+                            reason: normalizedReason
+                        }
+                    });
+                }
+            } catch (notifyErr: any) {
+                this.logger.warn(`[Trade Exit] TRADE_RESULT notification failed: ${notifyErr.message}`);
+            }
 
             // 5. Emit TRADE_EXIT event
             const emitReason = reason === ExitReason.TARGET_HIT ? 'TARGET' : reason;

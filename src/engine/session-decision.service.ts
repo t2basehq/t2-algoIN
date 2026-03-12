@@ -6,6 +6,7 @@ import type { TradeExitEvent } from '../sessions/session.events.js';
 import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 import { SessionStateManager } from '../sessions/session-state.manager.js';
 import { BreakoutLockManager } from './breakout-lock.manager.js';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class SessionDecisionService {
@@ -15,7 +16,8 @@ export class SessionDecisionService {
         private readonly zoneLifecycleService: ZoneLifecycleService,
         private readonly sessionStateManager: SessionStateManager,
         private readonly breakoutLockManager: BreakoutLockManager,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly notificationService: NotificationService
     ) {}
 
     @OnEvent(SessionEvents.TRADE_EXIT)
@@ -65,6 +67,23 @@ export class SessionDecisionService {
                 sessionId,
                 zoneGroupId
             });
+        } else if (reason === 'SESSION_CLOSED' || reason === 'TIME_EXIT') {
+            // 🔴 Notification: SESSION_STOPPED — session has ended definitively
+            try {
+                this.notificationService.enqueueNotification({
+                    event_type: 'SESSION_STOPPED',
+                    level: 'INFO',
+                    message: 'Trading session completed',
+                    metadata: {
+                        total_trades: 0,  // Summary stats are not available at this point;
+                        wins: 0,          // for detailed stats, query the DB in a dedicated
+                        losses: 0,        // SESSION_STOPPED handler if needed.
+                        pnl: 0
+                    }
+                }).catch(() => {});
+            } catch (notifyErr: any) {
+                this.logger.warn(`[SessionDecision] SESSION_STOPPED notification failed: ${notifyErr.message}`);
+            }
         }
     }
 }

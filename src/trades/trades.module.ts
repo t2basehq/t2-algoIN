@@ -6,10 +6,11 @@ import { BrokerExecutionService } from './execution/broker-execution.service.js'
 import { TradeBootstrapService } from './trade-bootstrap.service.js';
 import { TradeCreatedListener } from './trade-created.listener.js';
 import { ZonesModule } from '../zones/zones.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 @Global()
 @Module({
-    imports: [ZonesModule],
+    imports: [ZonesModule, NotificationsModule],
     providers: [
         TradeMonitorService,
         TradeExitService,

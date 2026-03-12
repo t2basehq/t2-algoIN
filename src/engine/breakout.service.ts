@@ -478,27 +478,27 @@ export class BreakoutService {
         this.logger.error(`Failed to schedule time-exit job for trade ${tradeId}`, jobErr);
       }
 
-      // Notify UI/Telegram about the trade
+      // ⚡ Notification: BREAKOUT_DETECTED — fired immediately after breakout is confirmed and trade created
       try {
         const userSession = await client.from('trading_sessions').select('user_id').eq('id', strategy.trading_session_id).single();
         if (userSession?.data?.user_id) {
           const symbolData = await client.from('symbols').select('symbol').eq('id', strategyData.symbol_id).single();
           const friendlySymbol = symbolData?.data?.symbol || strategyData.symbol_id;
 
-          this.notificationService.notify({
+          this.notificationService.enqueueNotification({
+            event_type: 'BREAKOUT_DETECTED',
+            level: 'INFO',
+            message: `${dto.breakout_side} breakout detected for ${friendlySymbol}`,
             userId: userSession.data.user_id,
-            type: 'TRADE_CREATED',
-            channels: ['TELEGRAM', 'UI'],
-            data: {
+            metadata: {
               symbol: friendlySymbol,
-              entry: executionPlan.limit_price || 0, // Fallback if entry is not precisely known yet
-              sl: executionPlan.sl_price,
-              qty: executionPlan.quantity
+              side: dto.breakout_side,
+              spot_price: resolvedEntryPrice
             }
-          }).catch(() => { });
+          }).catch(() => {});
         }
       } catch (notifyErr) {
-        this.logger.warn(`Failed to send TRADE_CREATED notification for trade ${tradeId}`);
+        this.logger.warn(`Failed to send BREAKOUT_DETECTED notification for trade ${tradeId}`);
       }
 
       // Step 8.0: Update Zones table to save exact breakout time
