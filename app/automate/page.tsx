@@ -12,6 +12,7 @@ import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
+import SessionLifecycle from '../components/SessionLifecycle';
 import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
@@ -656,6 +657,12 @@ export default function AutomatePage() {
     const [slLiveState, setSlLiveState] = useState<{ ce_sl: number, pe_sl: number } | null>(null);
     const [priceLiveState, setPriceLiveState] = useState<number | null>(null);
 
+    // New UI State Management for Twin Pair Lifecycle UI
+    const [uiMode, setUiMode] = useState<'PREPARATION' | 'TRADE_ACTIVE' | 'TRADE_CLOSED'>('PREPARATION');
+    const [currentPrepStage, setCurrentPrepStage] = useState<string>('INITIALIZED');
+    const [activeTrade, setActiveTrade] = useState<any | null>(null);
+    const [closedTrades, setClosedTrades] = useState<any[]>([]);
+
     // Initial Status Fetcher mapped onto states
     useEffect(() => {
         const fetchInitialSessionState = async () => {
@@ -709,12 +716,59 @@ export default function AutomatePage() {
         const onPriceUpdate = (data: { price: number }) => setPriceLiveState(data.price);
         const onZoneTradeUpdate = (data: { trades: number }) => setZoneLiveState(prev => prev ? { ...prev, trades: data.trades } : null);
 
+        // New lifecycle_update listener
+        const onLifecycleUpdate = (data: any) => {
+            console.log('Twin Pair Lifecycle Update:', data);
+            const { type, payload } = data;
+
+            if (type === 'SESSION_STATE' || type === 'ZONE_CREATED' || type === 'STRIKE_SELECTED' || type === 'PREMIUM_FETCHED' || type === 'SL_CALCULATED' || type === 'EXECUTION_PRECOMPUTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage(payload?.state || type);
+            } else if (type === 'TRADE_CREATED') {
+                setUiMode('TRADE_ACTIVE');
+                setActiveTrade({
+                    stage: 'ACTIVE',
+                    direction: payload.direction || 'CE',
+                    action: 'BUY',
+                    entryTime: new Date().toLocaleTimeString(),
+                    qty: payload.qty || 0,
+                    pnl: 0
+                });
+            } else if (type === 'LTP_UPDATE' || type === 'ORDER_PLACED' || type === 'BOF_CONFIRMED') {
+                setActiveTrade((prev: any) => prev ? {
+                    ...prev,
+                    stage: 'ACTIVE',
+                    pnl: payload.pnl || prev.pnl,
+                    entryPrice: payload.entry_price || prev.entryPrice,
+                    currentPrice: payload.ltp || prev.currentPrice,
+                    slHitPrice: payload.sl_price || prev.slHitPrice
+                } : prev);
+            } else if (type === 'TP_HIT' || type === 'SL_HIT' || type === 'TRADE_CLOSED') {
+                setUiMode('TRADE_CLOSED');
+                setActiveTrade((prev: any) => {
+                    const updated = {
+                        ...prev,
+                        stage: type,
+                        pnl: payload.pnl || prev?.pnl || 0,
+                        exitTime: new Date().toLocaleTimeString()
+                    };
+                    setClosedTrades(history => [updated, ...history]);
+                    return updated;
+                });
+            } else if (type === 'SEARCH_NEW_ZONE') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+                setActiveTrade(null);
+            }
+        };
+
         automationSocket.on('session_update', onSessionUpdate);
         automationSocket.on('zone_update', onZoneUpdate);
         automationSocket.on('strike_update', onStrikeUpdate);
         automationSocket.on('sl_update', onSlUpdate);
         automationSocket.on('price_update', onPriceUpdate);
         automationSocket.on('zone_trade_update', onZoneTradeUpdate);
+        automationSocket.on('lifecycle_update', onLifecycleUpdate);
 
         return () => {
             automationSocket.off('session_update', onSessionUpdate);
@@ -723,6 +777,7 @@ export default function AutomatePage() {
             automationSocket.off('sl_update', onSlUpdate);
             automationSocket.off('price_update', onPriceUpdate);
             automationSocket.off('zone_trade_update', onZoneTradeUpdate);
+            automationSocket.off('lifecycle_update', onLifecycleUpdate);
         };
     }, [derivedTwinActiveSession?.id, automationSocket]);
 
@@ -1295,66 +1350,12 @@ export default function AutomatePage() {
                     {selectedStrategyTab.status === 'ACTIVE' && (
                         isActive ? (
                             <>
-                                <div className="lifecycle-pipeline">
-                                    <div className="pipeline-track-container">
-                                        {/* Track Wrapper */}
-                                        <div style={{ position: 'absolute', top: '16px', left: '60px', right: '60px', height: '4px' }}>
-                                            {/* Background Line */}
-                                            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: '#1e222b', borderRadius: '2px' }}></div>
-
-                                            {/* Active Fill Line */}
-                                            <div style={{
-                                                position: 'absolute',
-                                                top: 0,
-                                                left: 0,
-                                                bottom: 0,
-                                                background: 'linear-gradient(90deg, #10b981, #10b981)',
-                                                borderRadius: '2px',
-                                                transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
-                                                boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
-                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
-                                            }}></div>
-                                        </div>
-
-                                        {/* Pipeline Nodes */}
-                                        <div className="pipeline-nodes">
-                                            {steps.map((step, index) => {
-                                                const isCompleted = step.status === 'completed';
-                                                const isActiveNode = step.status === 'active';
-                                                const isPending = step.status === 'pending';
-
-                                                let nodeClass = 'node-pending';
-                                                if (isCompleted) nodeClass = 'node-completed';
-                                                if (isActiveNode) nodeClass = 'node-active';
-
-                                                return (
-                                                    <div key={index} className="pipeline-step">
-                                                        <div className={`pipeline-node ${nodeClass}`}>
-                                                            {isCompleted && (
-                                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                                    <polyline points="20 6 9 17 4 12" />
-                                                                </svg>
-                                                            )}
-                                                            {isActiveNode && (
-                                                                <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
-                                                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
-                                                                </svg>
-                                                            )}
-                                                            {isPending && (
-                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
-                                                                </svg>
-                                                            )}
-                                                        </div>
-                                                        <div className={`pipeline-label-text ${nodeClass}-text`}>
-                                                            {step.label}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                </div>
+                                <SessionLifecycle 
+                                    currentPrepStage={currentPrepStage}
+                                    activeTrade={activeTrade}
+                                    closedTrades={closedTrades}
+                                    mode={uiMode}
+                                />
 
                                 {/* --- NEW DASHBOARD COMPONENTS --- */}
                                 <div className="dashboard-wrapper">
