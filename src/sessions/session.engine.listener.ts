@@ -63,10 +63,15 @@ export class SessionEngineListener {
         }
 
         try {
-            // Update State
+            // Update State — also clear search_zone_started_at when a zone is successfully found
+            // so the next cycle doesn't reuse the post-TP search timestamp.
+            const stateUpdatePayload: Record<string, any> = { state: newState };
+            if (newState === SessionState.ZONE_FOUND) {
+                stateUpdatePayload.search_zone_started_at = null;
+            }
             await client
                 .from('trading_sessions')
-                .update({ state: newState })
+                .update(stateUpdatePayload)
                 .eq('id', sessionId);
 
             // Deduplication Check: Do not log if the *very last* log for this session is identically the same event
@@ -201,8 +206,11 @@ export class SessionEngineListener {
                     `[Engine] Starting zone calculation for session ${sessionId} from state ${state}`
                 );
 
-                // ATOMIC DISTRIBUTED LOCK: Claim exclusive rights to calculate zones by moving state to ZONE_CALCULATING
-                // This completely prevents multiple backend instances from calculating and duplicating zones simultaneously
+                // ATOMIC DISTRIBUTED LOCK: Claim exclusive rights to calculate zones by moving state to ZONE_CALCULATING.
+                // This completely prevents multiple backend instances from calculating and duplicating zones simultaneously.
+                // NOTE: We intentionally do NOT update search_zone_started_at here — ZoneCalculationService reads it
+                // after this point and uses it to determine the correct candle fetch start time post-TP.
+                this.logger.log(`[Engine] Claiming ZONE_CALCULATING for session ${sessionId}. Prior state: ${state}. search_zone_started_at will be preserved for ZoneCalculationService.`);
                 const { data: claimData, error: claimError } = await client
                     .from('trading_sessions')
                     .update({ state: 'ZONE_CALCULATING' })

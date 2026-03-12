@@ -62,7 +62,7 @@ export class TradeMonitorService {
                 let targetHit = false;
                 
                 // Detailed debug evaluation log
-                this.logger.debug(`[TradeMonitor] Evaluating trade\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
+                this.logger.debug(`[TradeMonitor] Evaluating SPOT Target\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
 
                 if (isBullish && currentPrice >= trade.spotTarget) targetHit = true;
                 if (!isBullish && currentPrice <= trade.spotTarget) targetHit = true;
@@ -88,7 +88,7 @@ export class TradeMonitorService {
 
             for (const trade of trades) {
                 // Assuming we are BUYING Options. SL is hit if price drops below stopLossPremium
-                this.logger.debug(`[TradeMonitor] Evaluating trade\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
+                this.logger.debug(`[TradeMonitor] Evaluating OPTION Stop Loss\nTradeId=${trade.tradeId}\nInstrument=${securityId}\nPrice=${currentPrice}`);
                 
                 if (currentPrice <= trade.stopLossPremium) {
                     this.logger.log(`[TradeMonitor] STOP LOSS HIT\nTradeId=${trade.tradeId}\nPremium=${currentPrice}\nStopLoss=${trade.stopLossPremium}`);

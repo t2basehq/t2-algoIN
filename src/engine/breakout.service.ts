@@ -532,11 +532,15 @@ export class BreakoutService {
       // Step 8.1 Increment trade count
       await this.zoneLifecycleService.incrementTradeCountAndSetFirstSide(dto.zone_group_id, dto.breakout_side);
 
+      // Fetch symbol security_id for explicit spot map tracking
+      const { data: symbolData } = await client.from('symbols').select('security_id').eq('id', strategyData.symbol_id).single();
+      const spotSecurityId = symbolData?.security_id || 'UNKNOWN';
+
       // Emit Internal Event for Trade Monitoring Engine
       this.eventEmitter.emit('TRADE_CREATED', {
         tradeId,
         tradingSessionId: strategy.trading_session_id,
-        spotSecurityId: String((strategyData as any).security_id), // The underlying security_id fetched correctly from strategyData
+        spotSecurityId: String(spotSecurityId),
         optionSecurityId: String(executionPlan.security_id), // The option security_id
         entryPremium: resolvedEntryPrice,
         stopLossPremium: executionPlan.sl_price,

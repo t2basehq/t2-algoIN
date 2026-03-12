@@ -12,6 +12,8 @@ import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
+import ActiveTradeCard from '../components/ActiveTradeCard';
+import TradeHistoryTimeline from '../components/TradeHistoryTimeline';
 import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
@@ -656,6 +658,12 @@ export default function AutomatePage() {
     const [slLiveState, setSlLiveState] = useState<{ ce_sl: number, pe_sl: number } | null>(null);
     const [priceLiveState, setPriceLiveState] = useState<number | null>(null);
 
+    // New UI State Management for Twin Pair Lifecycle UI
+    const [uiMode, setUiMode] = useState<'PREPARATION' | 'TRADE_ACTIVE' | 'TRADE_CLOSED'>('PREPARATION');
+    const [currentPrepStage, setCurrentPrepStage] = useState<string>('INITIALIZED');
+    const [activeTrade, setActiveTrade] = useState<any | null>(null);
+    const [closedTrades, setClosedTrades] = useState<any[]>([]);
+
     // Initial Status Fetcher mapped onto states
     useEffect(() => {
         const fetchInitialSessionState = async () => {
@@ -709,12 +717,91 @@ export default function AutomatePage() {
         const onPriceUpdate = (data: { price: number }) => setPriceLiveState(data.price);
         const onZoneTradeUpdate = (data: { trades: number }) => setZoneLiveState(prev => prev ? { ...prev, trades: data.trades } : null);
 
+        // New lifecycle_update listener
+        const onLifecycleUpdate = (data: any) => {
+            console.log('Twin Pair Lifecycle Update:', data);
+            const { type, payload } = data;
+
+            if (type === 'SESSION_STATE' || type === 'ZONE_CREATED' || type === 'STRIKE_SELECTED' || type === 'PREMIUM_FETCHED' || type === 'SL_CALCULATED' || type === 'EXECUTION_PRECOMPUTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage(payload?.state || type);
+            } else if (type === 'TRADE_CREATED') {
+                setUiMode('TRADE_ACTIVE');
+                setActiveTrade({
+                    stage: 'ACTIVE',
+                    direction: payload.direction || 'CE',
+                    action: 'BUY',
+                    entryTime: new Date().toLocaleTimeString(),
+                    qty: payload.qty || 0,
+                    pnl: 0
+                });
+            } else if (type === 'LTP_UPDATE' || type === 'ORDER_PLACED' || type === 'BOF_CONFIRMED') {
+                setActiveTrade((prev: any) => prev ? {
+                    ...prev,
+                    stage: 'ACTIVE',
+                    pnl: payload.pnl || prev.pnl,
+                    entryPrice: payload.entry_price || prev.entryPrice,
+                    currentPrice: payload.ltp || prev.currentPrice,
+                    slHitPrice: payload.sl_price || prev.slHitPrice
+                } : prev);
+            } else if (type === 'TP_HIT' || type === 'SL_HIT' || type === 'TRADE_CLOSED') {
+                setUiMode('TRADE_CLOSED');
+                setActiveTrade((prev: any) => {
+                    const updated = {
+                        ...prev,
+                        stage: type,
+                        pnl: payload.pnl || prev?.pnl || 0,
+                        exitTime: new Date().toLocaleTimeString()
+                    };
+                    setClosedTrades(history => [updated, ...history]);
+                    return updated;
+                });
+            } else if (type === 'SEARCH_NEW_ZONE') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+                setActiveTrade(null);
+            }
+        };
+
+        const onSessionLifecycleUpdate = (data: any) => {
+            console.log('Explicit UI Lifecycle Sync Event:', data);
+            const { lifecycle_state } = data;
+            if (lifecycle_state === 'SEARCH_NEW_ZONE') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+            } else if (['SESSION_STARTED', 'INITIAL', 'INITIALIZED'].includes(lifecycle_state)) {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('INITIALIZED');
+            } else if (lifecycle_state === 'ZONE_FOUND' || lifecycle_state === 'ZONE_CREATED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('ZONE_CREATED');
+            } else if (lifecycle_state === 'STRIKE_SELECTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('STRIKE_SELECTED');
+            } else if (lifecycle_state === 'PREMIUM_FETCHED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('PREMIUM_FETCHED');
+            } else if (lifecycle_state === 'SL_CALCULATED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('SL_CALCULATED');
+            } else if (lifecycle_state === 'EXECUTION_PRECOMPUTED') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('EXECUTION_PRECOMPUTED');
+            } else if (lifecycle_state === 'BREAKOUT_DETECTED' || lifecycle_state === 'BREAKOUT_EVENT_PROCESSED' || lifecycle_state === 'TRADE_CREATED') {
+                // When executing, the UI should light up the final stage
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('WAITING_BREAKOUT');
+            }
+        };
+
         automationSocket.on('session_update', onSessionUpdate);
         automationSocket.on('zone_update', onZoneUpdate);
         automationSocket.on('strike_update', onStrikeUpdate);
         automationSocket.on('sl_update', onSlUpdate);
         automationSocket.on('price_update', onPriceUpdate);
         automationSocket.on('zone_trade_update', onZoneTradeUpdate);
+        automationSocket.on('lifecycle_update', onLifecycleUpdate);
+        automationSocket.on('session_lifecycle_update', onSessionLifecycleUpdate);
 
         return () => {
             automationSocket.off('session_update', onSessionUpdate);
@@ -723,6 +810,8 @@ export default function AutomatePage() {
             automationSocket.off('sl_update', onSlUpdate);
             automationSocket.off('price_update', onPriceUpdate);
             automationSocket.off('zone_trade_update', onZoneTradeUpdate);
+            automationSocket.off('lifecycle_update', onLifecycleUpdate);
+            automationSocket.off('session_lifecycle_update', onSessionLifecycleUpdate);
         };
     }, [derivedTwinActiveSession?.id, automationSocket]);
 
@@ -1008,19 +1097,30 @@ export default function AutomatePage() {
             const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
             const isInitial = currentState === 'INITIAL';
 
+            const currentStageIndex = [
+                'INITIALIZED',
+                'ZONE_CREATED',
+                'STRIKE_SELECTED',
+                'PREMIUM_FETCHED',
+                'SL_CALCULATED',
+                'EXECUTION_PRECOMPUTED',
+                'WAITING_BREAKOUT'
+            ].indexOf(currentPrepStage);
+
             const steps = [
-                { label: 'INITIALIZED', status: 'completed' },
-                { label: 'ZONE CREATED', status: (currentState === 'ZONE_CALCULATING' || currentState === 'ZONE_WAITING') ? 'active' : (currentState !== 'INITIAL' ? 'completed' : 'pending') },
-                { label: 'STRIKES PREPARED', status: currentState === 'STRIKE_SELECTED' ? 'active' : (['PREMIUM_FETCHED', 'SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'PREMIUM FETCHED', status: currentState === 'PREMIUM_FETCHED' ? 'active' : (['SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'SL COMPUTED', status: currentState === 'SL_CALCULATED' ? 'active' : (['WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'BREAKOUT WAITING', status: currentState === 'WAITING_BREAKOUT' ? 'active' : (currentState === 'BREAKOUT_DETECTED' ? 'completed' : 'pending') },
+                { label: 'INITIALIZED', status: currentStageIndex === 0 ? 'active' : 'completed' },
+                { label: 'ZONE CREATED', status: currentStageIndex === 1 ? 'active' : (currentStageIndex > 1 ? 'completed' : 'pending') },
+                { label: 'STRIKES PREPARED', status: currentStageIndex === 2 ? 'active' : (currentStageIndex > 2 ? 'completed' : 'pending') },
+                { label: 'PREMIUM FETCHED', status: currentStageIndex === 3 ? 'active' : (currentStageIndex > 3 ? 'completed' : 'pending') },
+                { label: 'SL COMPUTED', status: currentStageIndex === 4 ? 'active' : (currentStageIndex > 4 ? 'completed' : 'pending') },
+                { label: 'EXECUTION READY', status: currentStageIndex === 5 ? 'active' : (currentStageIndex > 5 ? 'completed' : 'pending') },
+                { label: 'BREAKOUT WAITING', status: currentStageIndex === 6 ? 'active' : (currentStageIndex > 6 ? 'completed' : 'pending') },
             ];
 
             return (
-                <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
+                <div style={{ padding: '16px 32px 32px 32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
 
-                    <div className="auto-header-row" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="auto-header-row" style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div className="auto-header-titles" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
@@ -1354,6 +1454,18 @@ export default function AutomatePage() {
                                             })}
                                         </div>
                                     </div>
+                                </div>
+
+                                {/* Active Trade Feature injected below exact old UI */}
+                                {(uiMode === 'TRADE_ACTIVE' || uiMode === 'TRADE_CLOSED') && activeTrade && (
+                                    <div style={{ marginTop: '24px' }}>
+                                        <ActiveTradeCard trade={activeTrade} />
+                                    </div>
+                                )}
+
+                                {/* Trade History Feature injected below active trade */}
+                                <div style={{ marginTop: '24px' }}>
+                                    <TradeHistoryTimeline trades={closedTrades} />
                                 </div>
 
                                 {/* --- NEW DASHBOARD COMPONENTS --- */}

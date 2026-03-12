@@ -1912,7 +1912,7 @@ export class SupabaseService implements OnModuleInit {
     /**
      * Get symbol data and session details by session ID
      */
-    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null }) | null> {
+    async getSymbolDataBySessionId(sessionId: string): Promise<(SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null; search_zone_started_at: string | null }) | null> {
         if (!this.isDatabaseConnected()) {
             return null;
         }
@@ -1925,7 +1925,7 @@ export class SupabaseService implements OnModuleInit {
             // First get the session
             const { data: session, error: sessionError } = await clientToUse
                 .from('trading_sessions')
-                .select('symbol_id, user_id, started_at, ended_at, state')
+                .select('symbol_id, user_id, started_at, ended_at, state, search_zone_started_at')
                 .eq('id', sessionId)
                 .single();
 
@@ -1952,7 +1952,8 @@ export class SupabaseService implements OnModuleInit {
                 started_at: session.started_at,
                 ended_at: session.ended_at,
                 state: session.state,
-            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null };
+                search_zone_started_at: session.search_zone_started_at
+            } as SymbolData & { user_id: string; started_at: string; ended_at: string | null; state: string | null; search_zone_started_at: string | null; };
         } catch (error) {
             this.logger.error('Error getting symbol data by session ID:', error);
             return null;
