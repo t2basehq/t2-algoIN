@@ -79,18 +79,22 @@ export class ZoneCalculationService {
       let prevZoneHigh: number | null = null;
       let prevZoneLow: number | null = null;
       
-      // If we are explicitly searching for a NEW zone, prioritize the search start time
-      // This prevents the system from fetching old candles and recreating the consumed zone
-      if (state === "SEARCH_NEW_ZONE" && session.search_zone_started_at) {
+      // ⭐ PRIORITY: If search_zone_started_at is set (happens after TP), always use it as the strict
+      // candle fetch start point to find fresh market structure.
+      // IMPORTANT: Do NOT check state name here — by the time ZoneCalculationService runs,
+      // the engine listener has already transitioned the state to ZONE_CALCULATING (atomic lock),
+      // so checking state === 'SEARCH_NEW_ZONE' would always be false and incorrectly fall back
+      // to oldZone.end_time, causing the old-candle reuse bug.
+      if (session.search_zone_started_at) {
         candleStartTime = session.search_zone_started_at;
         this.logger.log(
-            `[ZoneCalculationService] ⭐ Search Zone Started At: ${candleStartTime}. Using this as strict candle fetch start point to find fresh market structure.`
+            `[ZoneCalculationService] ⭐ FRESH ZONE SEARCH: search_zone_started_at is set (${candleStartTime}). Using as strict candle fetch start point to prevent old candle reuse. Current state: ${state}`
         );
       } else if (lastZoneGroup && lastZoneGroup.length > 0) {
-        // Fallback to last zone end time for initial or mid-session continuations
+        // Fallback: No post-TP search in progress, use where the last zone ended
         candleStartTime = lastZoneGroup[0].end_time;
         this.logger.log(
-          `Found previous zone group ending at ${candleStartTime}. Using as start time for candle fetch.`,
+          `[ZoneCalculationService] No search_zone_started_at found. Using last zone group end time as start: ${candleStartTime}`,
         );
       }
 
@@ -111,7 +115,7 @@ export class ZoneCalculationService {
       );
 
       this.logger.log(
-        `Found ${sessionCandles.length} candles after ${candleStartTime} for zone evaluation`,
+        `[ZoneCalculationService] Session State: ${state} | search_zone_started_at: ${session.search_zone_started_at ?? 'null'} | Fetching candles after: ${candleStartTime} | Candles Retrieved: ${sessionCandles.length}`,
       );
 
       if (sessionCandles.length < 2) {
