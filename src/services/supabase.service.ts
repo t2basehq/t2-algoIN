@@ -2034,4 +2034,56 @@ export class SupabaseService implements OnModuleInit {
             return [];
         }
     }
+
+    /**
+     * Get the most recently created zone group for a session
+     * Useful for finding the last evaluated range even if the zone is already consumed
+     */
+    async getLastZoneGroupForSession(sessionId: string): Promise<Zone[]> {
+        if (!this.isDatabaseConnected()) {
+            return [];
+        }
+
+        const clientToUse = this.serviceRoleClient || this.client;
+
+        try {
+            // First, get the most recent zone's group ID
+            const { data: latestZone, error: latestError } = await clientToUse
+                .from('zones')
+                .select('zone_group_id')
+                .eq('trading_session_id', sessionId)
+                .order('end_time', { ascending: false })
+                .limit(1)
+                .single();
+
+            if (latestError) {
+                if (latestError.code === 'PGRST116') {
+                    // No zones found, which is completely fine (it's the first execution)
+                    return [];
+                }
+                this.logger.error('Failed to fetch latest zone for session:', latestError.message);
+                return [];
+            }
+
+            if (!latestZone || !latestZone.zone_group_id) {
+                return [];
+            }
+
+            // Now get all zones in that group (typically the HIGH and LOW pair)
+            const { data: groupZones, error: groupError } = await clientToUse
+                .from('zones')
+                .select('*')
+                .eq('zone_group_id', latestZone.zone_group_id);
+
+            if (groupError) {
+                this.logger.error('Failed to fetch zone group:', groupError.message);
+                return [];
+            }
+
+            return groupZones || [];
+        } catch (error) {
+            this.logger.error('Error fetching last zone group:', error);
+            return [];
+        }
+    }
 }

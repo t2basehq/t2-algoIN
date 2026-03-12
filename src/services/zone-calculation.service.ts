@@ -72,18 +72,36 @@ export class ZoneCalculationService {
         `Using SL Pair Bound Limit of ${slLimit} for Session ${sessionId}`,
       );
 
-      // 4. Fetch candles starting ON OR AFTER the session started_at time.
-      // In real-time this grabs the newest candles. In historical testing, it grabs the candles flowing forward from the start.
-      // We grab a healthy chunk (e.g. 100) and scan forward to simulate the passage of time until the FIRST valid reversal zone forms.
+      // Fetch the last zone group for duplicate check and to determine candle start time
+      const lastZoneGroup = await this.supabaseService.getLastZoneGroupForSession(sessionId);
+      
+      let candleStartTime = started_at;
+      let prevZoneHigh: number | null = null;
+      let prevZoneLow: number | null = null;
+
+      if (lastZoneGroup && lastZoneGroup.length > 0) {
+        candleStartTime = lastZoneGroup[0].end_time;
+        const highZone = lastZoneGroup.find(z => z.zone_type === 'HIGH');
+        const lowZone = lastZoneGroup.find(z => z.zone_type === 'LOW');
+        if (highZone && highZone.high) prevZoneHigh = highZone.high;
+        if (lowZone && lowZone.low) prevZoneLow = lowZone.low;
+
+        this.logger.log(
+          `Found previous zone group ending at ${candleStartTime} (High: ${prevZoneHigh}, Low: ${prevZoneLow}). Using as start time for candle fetch.`,
+        );
+      }
+
+      // 4. Fetch candles starting ON OR AFTER the determined start time.
+      // We grab a healthy chunk (e.g. 100) and scan forward to simulate the passage of time.
       const sessionCandles = await this.supabaseService.getLastNCandles(
         symbolId,
         100,
         "5",
-        started_at,
+        candleStartTime,
       );
 
       this.logger.log(
-        `Found ${sessionCandles.length} candles after ${started_at} for zone evaluation`,
+        `Found ${sessionCandles.length} candles after ${candleStartTime} for zone evaluation`,
       );
 
       if (sessionCandles.length < 2) {
@@ -117,6 +135,20 @@ export class ZoneCalculationService {
           // Dynamic Range Filter based on Strategy
           if (range > slLimit) {
             continue; // Skip, range too large
+          }
+
+          // Duplicate Zone Protection
+          // Prevent calculating the exact same zone if it hasn't genuinely formed a new range
+          if (
+            prevZoneHigh !== null && 
+            prevZoneLow !== null && 
+            highestHigh === prevZoneHigh && 
+            lowestLow === prevZoneLow
+          ) {
+            this.logger.log(
+              `⚠️ Duplicate Zone Detected: High ${highestHigh}, Low ${lowestLow}. Skipping to find next genuine reversal...`
+            );
+            continue;
           }
 
           // If we reach here, we found the FIRST valid new reversal in real-time!
