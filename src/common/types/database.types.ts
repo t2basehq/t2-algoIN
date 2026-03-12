@@ -123,6 +123,7 @@ export interface TradingSession {
   closing_balance: number | null;
   started_at: string;
   ended_at: string | null;
+  search_zone_started_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }

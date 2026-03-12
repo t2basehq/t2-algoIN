@@ -53,10 +53,10 @@ export class ZoneCalculationService {
 
       const { id: symbolId, symbol, started_at, state } = session;
 
-      // 3. MASTER LOCK: Only ever calculate zones if the session is currently looking for them (INITIAL or ZONE_CALCULATING).
-      if (state !== "INITIAL" && state !== "ZONE_CALCULATING") {
+      // 3. MASTER LOCK: Only ever calculate zones if the session is currently looking for them.
+      if (state !== "INITIAL" && state !== "ZONE_CALCULATING" && state !== "SEARCH_NEW_ZONE") {
         this.logger.log(
-          `Session ${sessionId} is in state ${state} (Not INITIAL). Skipping redundant zone scan.`,
+          `Session ${sessionId} is in state ${state} (Not INITIAL or SEARCH_NEW_ZONE). Skipping redundant zone scan.`,
         );
         return { zones: existingZones || [] }; // Return gracefully
       }
@@ -78,17 +78,27 @@ export class ZoneCalculationService {
       let candleStartTime = started_at;
       let prevZoneHigh: number | null = null;
       let prevZoneLow: number | null = null;
+      
+      // If we are explicitly searching for a NEW zone, prioritize the search start time
+      // This prevents the system from fetching old candles and recreating the consumed zone
+      if (state === "SEARCH_NEW_ZONE" && session.search_zone_started_at) {
+        candleStartTime = session.search_zone_started_at;
+        this.logger.log(
+            `[ZoneCalculationService] ⭐ Search Zone Started At: ${candleStartTime}. Using this as strict candle fetch start point to find fresh market structure.`
+        );
+      } else if (lastZoneGroup && lastZoneGroup.length > 0) {
+        // Fallback to last zone end time for initial or mid-session continuations
+        candleStartTime = lastZoneGroup[0].end_time;
+        this.logger.log(
+          `Found previous zone group ending at ${candleStartTime}. Using as start time for candle fetch.`,
+        );
+      }
 
       if (lastZoneGroup && lastZoneGroup.length > 0) {
-        candleStartTime = lastZoneGroup[0].end_time;
         const highZone = lastZoneGroup.find(z => z.zone_type === 'HIGH');
         const lowZone = lastZoneGroup.find(z => z.zone_type === 'LOW');
         if (highZone && highZone.high) prevZoneHigh = highZone.high;
         if (lowZone && lowZone.low) prevZoneLow = lowZone.low;
-
-        this.logger.log(
-          `Found previous zone group ending at ${candleStartTime} (High: ${prevZoneHigh}, Low: ${prevZoneLow}). Using as start time for candle fetch.`,
-        );
       }
 
       // 4. Fetch candles starting ON OR AFTER the determined start time.

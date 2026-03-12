@@ -12,7 +12,8 @@ import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
 import ConnectionBanner from '../components/ConnectionBanner';
-import SessionLifecycle from '../components/SessionLifecycle';
+import ActiveTradeCard from '../components/ActiveTradeCard';
+import TradeHistoryTimeline from '../components/TradeHistoryTimeline';
 import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
@@ -1063,13 +1064,24 @@ export default function AutomatePage() {
             const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
             const isInitial = currentState === 'INITIAL';
 
+            const currentStageIndex = [
+                'INITIALIZED',
+                'ZONE_CREATED',
+                'STRIKE_SELECTED',
+                'PREMIUM_FETCHED',
+                'SL_CALCULATED',
+                'EXECUTION_PRECOMPUTED',
+                'WAITING_BREAKOUT'
+            ].indexOf(currentPrepStage);
+
             const steps = [
-                { label: 'INITIALIZED', status: 'completed' },
-                { label: 'ZONE CREATED', status: (currentState === 'ZONE_CALCULATING' || currentState === 'ZONE_WAITING') ? 'active' : (currentState !== 'INITIAL' ? 'completed' : 'pending') },
-                { label: 'STRIKES PREPARED', status: currentState === 'STRIKE_SELECTED' ? 'active' : (['PREMIUM_FETCHED', 'SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'PREMIUM FETCHED', status: currentState === 'PREMIUM_FETCHED' ? 'active' : (['SL_CALCULATED', 'WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'SL COMPUTED', status: currentState === 'SL_CALCULATED' ? 'active' : (['WAITING_BREAKOUT', 'BREAKOUT_DETECTED'].includes(currentState) ? 'completed' : 'pending') },
-                { label: 'BREAKOUT WAITING', status: currentState === 'WAITING_BREAKOUT' ? 'active' : (currentState === 'BREAKOUT_DETECTED' ? 'completed' : 'pending') },
+                { label: 'INITIALIZED', status: currentStageIndex === 0 ? 'active' : 'completed' },
+                { label: 'ZONE CREATED', status: currentStageIndex === 1 ? 'active' : (currentStageIndex > 1 ? 'completed' : 'pending') },
+                { label: 'STRIKES PREPARED', status: currentStageIndex === 2 ? 'active' : (currentStageIndex > 2 ? 'completed' : 'pending') },
+                { label: 'PREMIUM FETCHED', status: currentStageIndex === 3 ? 'active' : (currentStageIndex > 3 ? 'completed' : 'pending') },
+                { label: 'SL COMPUTED', status: currentStageIndex === 4 ? 'active' : (currentStageIndex > 4 ? 'completed' : 'pending') },
+                { label: 'EXECUTION READY', status: currentStageIndex === 5 ? 'active' : (currentStageIndex > 5 ? 'completed' : 'pending') },
+                { label: 'BREAKOUT WAITING', status: currentStageIndex === 6 ? 'active' : (currentStageIndex > 6 ? 'completed' : 'pending') },
             ];
 
             return (
@@ -1350,12 +1362,78 @@ export default function AutomatePage() {
                     {selectedStrategyTab.status === 'ACTIVE' && (
                         isActive ? (
                             <>
-                                <SessionLifecycle 
-                                    currentPrepStage={currentPrepStage}
-                                    activeTrade={activeTrade}
-                                    closedTrades={closedTrades}
-                                    mode={uiMode}
-                                />
+                                <div className="lifecycle-pipeline">
+                                    <div className="pipeline-track-container">
+                                        {/* Track Wrapper */}
+                                        <div style={{ position: 'absolute', top: '16px', left: '60px', right: '60px', height: '4px' }}>
+                                            {/* Background Line */}
+                                            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: '#1e222b', borderRadius: '2px' }}></div>
+
+                                            {/* Active Fill Line */}
+                                            <div style={{
+                                                position: 'absolute',
+                                                top: 0,
+                                                left: 0,
+                                                bottom: 0,
+                                                background: 'linear-gradient(90deg, #10b981, #10b981)',
+                                                borderRadius: '2px',
+                                                transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
+                                                boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
+                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
+                                            }}></div>
+                                        </div>
+
+                                        {/* Pipeline Nodes */}
+                                        <div className="pipeline-nodes">
+                                            {steps.map((step, index) => {
+                                                const isCompleted = step.status === 'completed';
+                                                const isActiveNode = step.status === 'active';
+                                                const isPending = step.status === 'pending';
+
+                                                let nodeClass = 'node-pending';
+                                                if (isCompleted) nodeClass = 'node-completed';
+                                                if (isActiveNode) nodeClass = 'node-active';
+
+                                                return (
+                                                    <div key={index} className="pipeline-step">
+                                                        <div className={`pipeline-node ${nodeClass}`}>
+                                                            {isCompleted && (
+                                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <polyline points="20 6 9 17 4 12" />
+                                                                </svg>
+                                                            )}
+                                                            {isActiveNode && (
+                                                                <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
+                                                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
+                                                                </svg>
+                                                            )}
+                                                            {isPending && (
+                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
+                                                                </svg>
+                                                            )}
+                                                        </div>
+                                                        <div className={`pipeline-label-text ${nodeClass}-text`}>
+                                                            {step.label}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Active Trade Feature injected below exact old UI */}
+                                {(uiMode === 'TRADE_ACTIVE' || uiMode === 'TRADE_CLOSED') && activeTrade && (
+                                    <div style={{ marginTop: '24px' }}>
+                                        <ActiveTradeCard trade={activeTrade} />
+                                    </div>
+                                )}
+
+                                {/* Trade History Feature injected below active trade */}
+                                <div style={{ marginTop: '24px' }}>
+                                    <TradeHistoryTimeline trades={closedTrades} />
+                                </div>
 
                                 {/* --- NEW DASHBOARD COMPONENTS --- */}
                                 <div className="dashboard-wrapper">

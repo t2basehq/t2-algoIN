@@ -34,10 +34,18 @@ export class SessionStateManager {
         try {
             this.logger.log(`[SessionState] Transitioning session ${sessionId} to ${newState}`);
 
+            // Determine field updates depending on state
+            const updatePayload: any = { state: newState };
+            if (newState === SessionState.SEARCH_NEW_ZONE) {
+                updatePayload.search_zone_started_at = new Date().toISOString();
+            } else if (newState === SessionState.ZONE_FOUND || newState === SessionState.INITIAL) {
+                updatePayload.search_zone_started_at = null;
+            }
+
             // Update State
             await client
                 .from('trading_sessions')
-                .update({ state: newState })
+                .update(updatePayload)
                 .eq('id', sessionId);
 
             // Audit log
