@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { SupabaseService } from '../services/supabase.service.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EngineGateway } from '../websocket/engine.gateway.js';
 
 @Injectable()
 export class SessionResetHandler {
@@ -10,7 +11,8 @@ export class SessionResetHandler {
 
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly engineGateway: EngineGateway,
     ) {}
 
     @Cron(CronExpression.EVERY_MINUTE)
@@ -87,6 +89,24 @@ export class SessionResetHandler {
                     }
 
                     TradingLogger.logStepSuccess('SESSION_CLOSED_EOD', { sessionId: session.id, time: stratData.session_close_time });
+
+                    // Emit WebSocket events so the frontend lifecycle pipeline shows CLOSED
+                    try {
+                        this.engineGateway.broadcastToSession(session.id, 'session_lifecycle_update', {
+                            session_id: session.id,
+                            lifecycle_state: 'CLOSED',
+                            timestamp: new Date().toISOString()
+                        });
+                        this.engineGateway.broadcastToSession(session.id, 'lifecycle_update', {
+                            sessionId: session.id,
+                            type: 'SESSION_CLOSED',
+                            state: 'CLOSED',
+                            event: 'SESSION_CLOSED',
+                            timestamp: new Date().toISOString()
+                        });
+                    } catch (wsErr) {
+                        this.logger.error(`Failed to emit CLOSED WS event for session ${session.id}`, wsErr);
+                    }
                     
                     await client.from('audit_logs').insert({
                         trading_session_id: session.id,

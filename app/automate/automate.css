@@ -836,9 +836,10 @@
     background: rgba(30, 38, 56, 0.4);
     border: 1px solid rgba(255, 255, 255, 0.05);
     border-radius: 12px;
-    padding: 24px 32px;
+    padding: 24px 16px 24px 8px; /* Reduced left padding */
     position: relative;
-    overflow: hidden;
+    overflow-x: visible;
+    overflow-y: hidden;
     box-shadow: inset 0 2px 10px rgba(0,0,0,0.2);
     width: 100%;
     margin-top: 16px;
@@ -861,7 +862,15 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    width: 120px;
+    flex: 1;
+    min-width: 50px;
+    padding: 0 2px;
+}
+
+.pipeline-step.is-trade {
+    min-width: 50px;
+    flex: 0;
+    margin: 0 4px; /* Ensure 8px total gap between adjacent trades */
 }
 
 .pipeline-node {
@@ -905,8 +914,16 @@
     transition: color 0.3s;
     text-transform: uppercase;
     white-space: nowrap;
+    margin-left: 12px; /* Add space between texts */
+    margin-right: 12px;
 }
 
 .node-completed-text { color: #10b981; }
 .node-active-text { color: #60a5fa; text-shadow: 0 0 10px rgba(59,130,246,0.3); }
 .node-pending-text { color: #6e7681; }
+.node-closed {
+    background: #161b22;
+    border: 2px solid #ef4444;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.15), 0 0 16px rgba(239, 68, 68, 0.4);
+}
+.node-closed-text { color: #ef4444; text-shadow: 0 0 10px rgba(239,68,68,0.3); }

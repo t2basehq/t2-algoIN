@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMarketData } from '../hooks/useMarketData';
@@ -11,8 +11,8 @@ import {
 import { MarketData } from '../hooks/useDhanMarketData';
 import { useKillSwitch } from '../contexts/KillSwitchContext';
 import Header from '../components/Header';
+
 import ConnectionBanner from '../components/ConnectionBanner';
-import ActiveTradeCard from '../components/ActiveTradeCard';
 import TradeHistoryTimeline from '../components/TradeHistoryTimeline';
 import { ZoneData } from './[id]/ClientPage'; // Import interface
 import useSWR from 'swr';
@@ -384,7 +384,6 @@ export default function AutomatePage() {
         return activeFound;
     }, [selectedStrategyTab, selectedTwinSymbolId, sessionsList]);
 
-    // Fetch active session's audit logs properly at top-level
     const { data: auditLogsData } = useSWR<{ success: boolean; data: any[] }>(
         derivedTwinActiveSession?.id && session?.access_token
             ? [`/api/v1/sessions/${derivedTwinActiveSession.id}/audit`, session.access_token]
@@ -393,6 +392,99 @@ export default function AutomatePage() {
         { refreshInterval: 2000 } // Poll every 2s for live feel
     );
     const auditLogs = useMemo(() => auditLogsData?.data || [], [auditLogsData]);
+
+    // Fetch active session's trades on-demand (WebSocket driven) instead of polling
+    const [sessionTrades, setSessionTrades] = useState<any[]>([]);
+
+    const fetchSessionTrades = useCallback(async () => {
+        if (!derivedTwinActiveSession?.id || !session?.access_token) return;
+        try {
+            const res = await fetch(`/api/v1/sessions/${derivedTwinActiveSession.id}/trades`, {
+                headers: {
+                    Authorization: `Bearer ${session.access_token}`
+                }
+            });
+            const data = await res.json();
+            if (data.success && data.data) {
+                setSessionTrades(data.data);
+            }
+        } catch (err) {
+            console.error("Failed to fetch session trades:", err);
+        }
+    }, [derivedTwinActiveSession?.id, session?.access_token]);
+
+    // Initial load fetch
+    useEffect(() => {
+        fetchSessionTrades();
+    }, [fetchSessionTrades]);
+
+    // As per user request: log session trades in frontend console first
+    useEffect(() => {
+        if (sessionTrades && sessionTrades.length > 0) {
+            console.log('--- SESSION TRADES FROM DB ---', sessionTrades);
+            
+            // Note: Since this effect runs when sessionTrades changes, and activeTrade/closedTrades
+            // could be modified by WS, we only seed strictly if the UI is completely empty 
+            // (e.g. initial load) to prevent overriding live WS updates.
+            if (!activeTrade && closedTrades.length === 0) {
+                const active = sessionTrades.find(t => t.status === 'OPEN' || t.status === 'ACTIVE');
+                // DB usually returns ordered by created_at. Timeline expects them in chronological order so we map them as is.
+                const closed = sessionTrades
+                    .filter(t => t.status === 'CLOSED')
+                    .map(t => {
+                        // Guess stage if not explicitly SL_HIT/TP_HIT
+                        let stage = 'TRADE_CLOSED';
+                        if (t.exit_reason === 'SL_HIT' || (t.realized_pnl != null && t.realized_pnl < 0)) stage = 'SL_HIT';
+                        if (t.exit_reason === 'TP_HIT' || (t.realized_pnl != null && t.realized_pnl > 0)) stage = 'TP_HIT';
+
+                        return {
+                            id: t.id,
+                            stage,
+                            direction: t.direction || 'CE',
+                            action: t.action || 'BUY',
+                            qty: t.quantity || t.qty || 0,
+                            entryPrice: t.entry_price || t.price || undefined,
+                            currentPrice: t.exit_price || t.current_price || undefined,
+                            slPrice: t.sl_price || t.sl || undefined,
+                            targetPrice: t.target_price || t.target || undefined,
+                            instrument: t.instrument_token || t.symbol || undefined,
+                            pnl: t.realized_pnl || t.pnl || 0,
+                            entryTime: new Date(t.created_at).toLocaleTimeString(),
+                            exitTime: t.updated_at ? new Date(t.updated_at).toLocaleTimeString() : undefined
+                        };
+                    });
+                
+                // Only set state if we parsed valid trades
+                if (active) {
+                    setActiveTrade({
+                        id: active.id,
+                        stage: 'ACTIVE',
+                        direction: active.direction || 'CE',
+                        action: active.action || 'BUY',
+                        qty: active.quantity || active.qty || 0,
+                        entryPrice: active.entry_price || active.price || undefined,
+                        currentPrice: active.current_price || undefined,
+                        slPrice: active.sl_price || active.sl || undefined,
+                        targetPrice: active.target_price || active.target || undefined,
+                        instrument: active.instrument_token || active.symbol || undefined,
+                        pnl: active.unrealized_pnl || active.pnl || 0,
+                        entryTime: new Date(active.created_at).toLocaleTimeString()
+                    });
+                    setUiMode('TRADE_ACTIVE');
+                } else {
+                    setActiveTrade(undefined); // Clear active trade if none found
+                    if (closed.length > 0) {
+                        setUiMode('TRADE_CLOSED');
+                    }
+                }
+
+                if (closed.length > 0) {
+                    setClosedTrades(closed.reverse()); // Timeline uses `[...closedTrades].reverse()` so we should store them newest-first
+                }
+            }
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sessionTrades]);
 
     // Set default symbol when symbols list loads
     useEffect(() => {
@@ -661,10 +753,23 @@ export default function AutomatePage() {
     const [priceLiveState, setPriceLiveState] = useState<number | null>(null);
 
     // New UI State Management for Twin Pair Lifecycle UI
-    const [uiMode, setUiMode] = useState<'PREPARATION' | 'TRADE_ACTIVE' | 'TRADE_CLOSED'>('PREPARATION');
+    const [uiMode, setUiMode] = useState<'PREPARATION' | 'TRADE_ACTIVE' | 'TRADE_CLOSED' | 'SESSION_CLOSED'>('PREPARATION');
     const [currentPrepStage, setCurrentPrepStage] = useState<string>('INITIALIZED');
     const [activeTrade, setActiveTrade] = useState<any | null>(null);
     const [closedTrades, setClosedTrades] = useState<any[]>([]);
+    const [isSessionClosed, setIsSessionClosed] = useState(false);
+
+    const [statusTab, setStatusTab] = useState<'TRADE' | 'ZONE'>('ZONE');
+    const prevActiveTradeRef = useRef<any>(null);
+
+    useEffect(() => {
+        if (activeTrade && !prevActiveTradeRef.current) {
+            setStatusTab('TRADE');
+        } else if (!activeTrade && prevActiveTradeRef.current) {
+            setStatusTab('ZONE');
+        }
+        prevActiveTradeRef.current = activeTrade;
+    }, [activeTrade]);
 
     const wsRuntimeState = useSessionRuntime(automationSocket, derivedTwinActiveSession?.id);
 
@@ -734,7 +839,14 @@ export default function AutomatePage() {
 
                 if (res.ok) {
                     const data = await res.json();
-                    if (data.session_state) setSessionLiveState(data.session_state);
+                    if (data.session_state) {
+                        setSessionLiveState(data.session_state);
+                        // If session is already closed, mark it
+                        if (data.session_state === 'CLOSED') {
+                            setIsSessionClosed(true);
+                            setUiMode('SESSION_CLOSED');
+                        }
+                    }
                     if (data.zone) setZoneLiveState(data.zone);
                     if (data.strike_ce || data.strike_pe) {
                         setStrikeLiveState({
@@ -774,7 +886,13 @@ export default function AutomatePage() {
             const { type, payload } = data;
 
             if (type === 'SESSION_STATE' || type === 'ZONE_CREATED' || type === 'STRIKE_SELECTED' || type === 'PREMIUM_FETCHED' || type === 'SL_CALCULATED' || type === 'EXECUTION_PRECOMPUTED' || type === 'WAITING_BREAKOUT' || type === 'ENGINE_READY') {
-                setUiMode('PREPARATION');
+                setUiMode(prev => {
+                    if (type === 'SESSION_STATE' && (prev === 'TRADE_ACTIVE' || prev === 'TRADE_CLOSED')) return prev;
+                    if (type === 'WAITING_BREAKOUT' && prev === 'TRADE_ACTIVE') return prev;
+                    // Keep timeline active if we have closed trades
+                    if (prev === 'TRADE_CLOSED') return 'TRADE_CLOSED';
+                    return 'PREPARATION';
+                });
                 const stage = payload?.state || (type === 'ENGINE_READY' ? 'WAITING_BREAKOUT' : type);
                 setCurrentPrepStage(stage);
             } else if (type === 'TRADE_CREATED') {
@@ -784,7 +902,11 @@ export default function AutomatePage() {
                     direction: payload.direction || 'CE',
                     action: 'BUY',
                     entryTime: new Date().toLocaleTimeString(),
-                    qty: payload.qty || 0,
+                    qty: payload.qty || payload.quantity || 0,
+                    entryPrice: payload.price || payload.entry_price || undefined,
+                    slPrice: payload.sl || payload.sl_price || undefined,
+                    targetPrice: payload.target || payload.target_price || undefined,
+                    instrument: payload.symbol || payload.instrument || undefined,
                     pnl: 0
                 });
             } else if (type === 'LTP_UPDATE' || type === 'ORDER_PLACED' || type === 'BOF_CONFIRMED') {
@@ -793,8 +915,9 @@ export default function AutomatePage() {
                     stage: 'ACTIVE',
                     pnl: payload.pnl || prev.pnl,
                     entryPrice: payload.entry_price || prev.entryPrice,
-                    currentPrice: payload.ltp || prev.currentPrice,
-                    slHitPrice: payload.sl_price || prev.slHitPrice
+                    currentPrice: payload.ltp || payload.exit_price || prev.currentPrice,
+                    slPrice: payload.sl_price || payload.sl || prev.slPrice,
+                    targetPrice: payload.target_price || payload.target || prev.targetPrice
                 } : prev);
             } else if (type === 'TP_HIT' || type === 'SL_HIT' || type === 'TRADE_CLOSED') {
                 setUiMode('TRADE_CLOSED');
@@ -808,9 +931,20 @@ export default function AutomatePage() {
                     setClosedTrades(history => [updated, ...history]);
                     return updated;
                 });
+                // Fetch latest trades table array to guarantee correct ordering and sync when a trade closes
+                fetchSessionTrades();
             } else if (type === 'SEARCH_NEW_ZONE') {
-                setUiMode('PREPARATION');
+                setUiMode(prev => {
+                    // Do not wipe timeline if we have history
+                    return (prev === 'TRADE_CLOSED' || prev === 'TRADE_ACTIVE') ? 'TRADE_CLOSED' : 'PREPARATION';
+                });
                 setCurrentPrepStage('INITIALIZED');
+                setActiveTrade(null);
+                // Also fetch trades to ensure we're synced up structurally
+                fetchSessionTrades();
+            } else if (type === 'SESSION_CLOSED' || (data.state === 'CLOSED')) {
+                setIsSessionClosed(true);
+                setUiMode('SESSION_CLOSED');
                 setActiveTrade(null);
             }
         };
@@ -819,10 +953,10 @@ export default function AutomatePage() {
             console.log('Explicit UI Lifecycle Sync Event:', data);
             const { lifecycle_state } = data;
             if (lifecycle_state === 'SEARCH_NEW_ZONE') {
-                setUiMode('PREPARATION');
+                setUiMode(prev => (prev === 'TRADE_CLOSED' || prev === 'TRADE_ACTIVE') ? 'TRADE_CLOSED' : 'PREPARATION');
                 setCurrentPrepStage('INITIALIZED');
             } else if (['SESSION_STARTED', 'INITIAL', 'INITIALIZED'].includes(lifecycle_state)) {
-                setUiMode('PREPARATION');
+                setUiMode(prev => (prev === 'TRADE_CLOSED' || prev === 'TRADE_ACTIVE') ? 'TRADE_CLOSED' : 'PREPARATION');
                 setCurrentPrepStage('INITIALIZED');
             } else if (lifecycle_state === 'ZONE_FOUND' || lifecycle_state === 'ZONE_CREATED') {
                 setUiMode('PREPARATION');
@@ -840,12 +974,18 @@ export default function AutomatePage() {
                 setUiMode('PREPARATION');
                 setCurrentPrepStage('EXECUTION_PRECOMPUTED');
             } else if (lifecycle_state === 'WAITING_BREAKOUT' || lifecycle_state === 'ENGINE_READY') {
-                setUiMode('PREPARATION');
+                setUiMode(prev => prev === 'TRADE_ACTIVE' ? prev : 'PREPARATION');
                 setCurrentPrepStage('WAITING_BREAKOUT');
-            } else if (lifecycle_state === 'BREAKOUT_DETECTED' || lifecycle_state === 'BREAKOUT_EVENT_PROCESSED' || lifecycle_state === 'TRADE_CREATED') {
+            } else if (lifecycle_state === 'BREAKOUT_DETECTED' || lifecycle_state === 'BREAKOUT_EVENT_PROCESSED') {
                 // When executing, the UI should light up the final stage
-                setUiMode('PREPARATION');
+                setUiMode(prev => prev === 'TRADE_ACTIVE' ? prev : 'PREPARATION');
                 setCurrentPrepStage('WAITING_BREAKOUT');
+            } else if (lifecycle_state === 'TRADE_CREATED') {
+                setUiMode('TRADE_ACTIVE');
+            } else if (lifecycle_state === 'CLOSED' || lifecycle_state === 'SESSION_CLOSED') {
+                setIsSessionClosed(true);
+                setUiMode('SESSION_CLOSED');
+                setActiveTrade(null);
             }
         };
 
@@ -868,7 +1008,7 @@ export default function AutomatePage() {
             automationSocket.off('lifecycle_update', onLifecycleUpdate);
             automationSocket.off('session_lifecycle_update', onSessionLifecycleUpdate);
         };
-    }, [derivedTwinActiveSession?.id, automationSocket]);
+    }, [derivedTwinActiveSession?.id, automationSocket, fetchSessionTrades]);
 
 
     // Set default selected instrument to Nifty 50
@@ -1152,6 +1292,8 @@ export default function AutomatePage() {
             const currentState = sessionLiveState || activeSession?.status || 'INITIAL';
             const isInitial = currentState === 'INITIAL';
 
+            const displayActiveTrade = (currentState === 'SEARCH_NEW_ZONE' || currentState === 'INITIAL' || currentState === 'SESSION_INITIALIZED') ? null : activeTrade;
+
             const getLifecycleIndex = (state: string) => {
                 switch (state) {
                     case 'SESSION_INITIALIZED':
@@ -1186,15 +1328,68 @@ export default function AutomatePage() {
             };
             const currentStageIndex = getLifecycleIndex(currentState);
 
-            const steps = [
-                { label: 'INITIALIZED', status: currentStageIndex === 0 ? 'active' : 'completed' },
-                { label: 'ZONE CREATED', status: currentStageIndex === 1 ? 'active' : (currentStageIndex > 1 ? 'completed' : 'pending') },
-                { label: 'STRIKES PREPARED', status: currentStageIndex === 2 ? 'active' : (currentStageIndex > 2 ? 'completed' : 'pending') },
-                { label: 'PREMIUM FETCHED', status: currentStageIndex === 3 ? 'active' : (currentStageIndex > 3 ? 'completed' : 'pending') },
-                { label: 'SL COMPUTED', status: currentStageIndex === 4 ? 'active' : (currentStageIndex > 4 ? 'completed' : 'pending') },
-                { label: 'EXECUTION READY', status: currentStageIndex === 5 ? 'active' : (currentStageIndex > 5 ? 'completed' : 'pending') },
-                { label: 'BREAKOUT WAITING', status: currentStageIndex === 6 ? 'active' : (currentStageIndex > 6 ? 'completed' : 'pending') },
+            const baseSteps: any[] = [
+                { label: 'INITIALIZED', status: currentStageIndex === 0 && !activeTrade && closedTrades.length === 0 ? 'active' : 'completed' }
             ];
+
+            const chronologicalTrades = [...closedTrades].reverse();
+            chronologicalTrades.forEach((trade, idx) => {
+                const isTP = trade.stage === 'TP_HIT' || trade.pnl > 0;
+                baseSteps.push({
+                    label: `Trade ${idx + 1}`,
+                    iconText: isTP ? 'TP' : 'SL',
+                    status: 'completed',
+                    isTrade: true,
+                    tradeStatus: isTP ? 'TP' : 'SL'
+                });
+            });
+
+            // When session is closed, show only INITIALIZED + trades + CLOSED
+            // When session is active, show full pipeline
+            if (isSessionClosed) {
+                baseSteps.push({
+                    label: 'CLOSED',
+                    status: 'closed',
+                    isClosed: true
+                });
+            } else {
+                if (displayActiveTrade) {
+                    baseSteps.push({
+                        label: `Trade ${chronologicalTrades.length + 1}`,
+                        iconText: 'LIVE',
+                        status: 'active',
+                        isTrade: true,
+                        tradeStatus: 'ACTIVE'
+                    });
+                }
+
+                if (closedTrades.length > 0 && currentStageIndex === 0 && currentState === 'SEARCH_NEW_ZONE') {
+                    baseSteps.push({
+                        label: 'SEARCHING ZONE',
+                        iconText: '...',
+                        status: 'active',
+                        isSearching: true
+                    });
+                }
+
+                baseSteps.push(
+                    { label: 'ZONE', status: currentStageIndex === 1 && !displayActiveTrade ? 'active' : (currentStageIndex > 1 ? 'completed' : 'pending') },
+                    { label: 'STRIKES', status: currentStageIndex === 2 && !displayActiveTrade ? 'active' : (currentStageIndex > 2 ? 'completed' : 'pending') },
+                    { label: 'PREMIUM', status: currentStageIndex === 3 && !displayActiveTrade ? 'active' : (currentStageIndex > 3 ? 'completed' : 'pending') },
+                    { label: 'STOP LOSS', status: currentStageIndex === 4 && !displayActiveTrade ? 'active' : (currentStageIndex > 4 ? 'completed' : 'pending') },
+                    { label: 'EXECUTION', status: currentStageIndex === 5 && !displayActiveTrade ? 'active' : (currentStageIndex > 5 ? 'completed' : 'pending') },
+                    { label: 'BREAKOUT', status: currentStageIndex === 6 && !displayActiveTrade ? 'active' : (currentStageIndex > 6 || displayActiveTrade ? 'completed' : 'pending') }
+                );
+
+                if (displayActiveTrade) {
+                    baseSteps.push({
+                        label: `LIVE`,
+                        status: 'active'
+                    });
+                }
+            }
+
+            const steps = baseSteps;
 
             return (
                 <div style={{ padding: '16px 32px 32px 32px', display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -1475,9 +1670,9 @@ export default function AutomatePage() {
                         isActive ? (
                             <>
                                 <div className="lifecycle-pipeline">
-                                    <div className="pipeline-track-container">
+                                    <div className="pipeline-track-container" style={{ minWidth: `${steps.reduce((acc, step) => acc + (step.isTrade ? 50 : 60), 0)}px` }}>
                                         {/* Track Wrapper */}
-                                        <div style={{ position: 'absolute', top: '16px', left: '60px', right: '60px', height: '4px' }}>
+                                        <div style={{ position: 'absolute', top: '16px', left: `calc(100% / ${steps.length} / 2)`, right: `calc(100% / ${steps.length} / 2)`, height: '4px' }}>
                                             {/* Background Line */}
                                             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: '#1e222b', borderRadius: '2px' }}></div>
 
@@ -1491,7 +1686,7 @@ export default function AutomatePage() {
                                                 borderRadius: '2px',
                                                 transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
                                                 boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
-                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : steps.findIndex(s => s.status === 'active')) / (steps.length - 1)) * 100}%`
+                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : (steps[steps.length - 1]?.label === 'LIVE' ? steps.length - 1 : steps.findIndex(s => s.status === 'active'))) / (steps.length - 1)) * 100}%`
                                             }}></div>
                                         </div>
 
@@ -1502,30 +1697,62 @@ export default function AutomatePage() {
                                                 const isActiveNode = step.status === 'active';
                                                 const isPending = step.status === 'pending';
 
+                                                const isClosedNode = step.status === 'closed';
+
                                                 let nodeClass = 'node-pending';
                                                 if (isCompleted) nodeClass = 'node-completed';
                                                 if (isActiveNode) nodeClass = 'node-active';
+                                                if (isClosedNode) nodeClass = 'node-closed';
+                                                
+                                                let tradeBorderStyles = {};
+                                                if (step.isTrade) {
+                                                    if (step.tradeStatus === 'TP') tradeBorderStyles = { border: '2px solid #10b981', background: '#161b22', boxShadow: '0 0 10px rgba(16,185,129,0.3)' };
+                                                    else if (step.tradeStatus === 'SL') tradeBorderStyles = { border: '2px solid #ef4444', background: '#161b22', boxShadow: '0 0 10px rgba(239,68,68,0.3)' };
+                                                    else if (step.tradeStatus === 'ACTIVE') tradeBorderStyles = { border: '2px solid #3b82f6', background: '#161b22', boxShadow: '0 0 10px rgba(59,130,246,0.5)' };
+                                                }
+
+                                                let closedNodeStyles = {};
+                                                if (step.isClosed) {
+                                                    closedNodeStyles = { border: '2px solid #ef4444', background: '#161b22', boxShadow: '0 0 12px rgba(239,68,68,0.4)' };
+                                                }
 
                                                 return (
-                                                    <div key={index} className="pipeline-step">
-                                                        <div className={`pipeline-node ${nodeClass}`}>
-                                                            {isCompleted && (
-                                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                                    <polyline points="20 6 9 17 4 12" />
+                                                    <div key={index} className={`pipeline-step ${step.isTrade ? 'is-trade' : ''}`}>
+                                                        <div className={`pipeline-node ${nodeClass}`} style={{ ...tradeBorderStyles, ...closedNodeStyles }}>
+                                                            {step.isTrade ? (
+                                                                <div style={{ fontWeight: 'bold', fontSize: '10px', color: step.tradeStatus === 'TP' ? '#10b981' : (step.tradeStatus === 'SL' ? '#ef4444' : '#3b82f6') }}>
+                                                                    {step.iconText}
+                                                                </div>
+                                                            ) : step.isClosed ? (
+                                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <line x1="18" y1="6" x2="6" y2="18" />
+                                                                    <line x1="6" y1="6" x2="18" y2="18" />
                                                                 </svg>
-                                                            )}
-                                                            {isActiveNode && (
+                                                            ) : step.isSearching ? (
                                                                 <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
                                                                     <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
                                                                 </svg>
-                                                            )}
-                                                            {isPending && (
-                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                                    <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
-                                                                </svg>
+                                                            ) : (
+                                                                <>
+                                                                    {isCompleted && (
+                                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                                                            <polyline points="20 6 9 17 4 12" />
+                                                                        </svg>
+                                                                    )}
+                                                                    {isActiveNode && (
+                                                                        <svg className="spin-animation" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 2s linear infinite' }}>
+                                                                            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.63-2.19" />
+                                                                        </svg>
+                                                                    )}
+                                                                    {isPending && (
+                                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e7681" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                            <path d="M5 22h14M5 2h14l-7-8 7-8v-2H5v2l7 8-7 8v2z" />
+                                                                        </svg>
+                                                                    )}
+                                                                </>
                                                             )}
                                                         </div>
-                                                        <div className={`pipeline-label-text ${nodeClass}-text`}>
+                                                        <div className={`pipeline-label-text ${nodeClass}-text`} style={step.isTrade ? { color: step.tradeStatus === 'TP' ? '#10b981' : (step.tradeStatus === 'SL' ? '#ef4444' : '#3b82f6') } : (step.isClosed ? { color: '#ef4444' } : {})}>
                                                             {step.label}
                                                         </div>
                                                     </div>
@@ -1537,17 +1764,7 @@ export default function AutomatePage() {
 
                                 {/* REPLACED: CurrentStatusCard moved to sidebar */}
 
-                                {/* Active Trade Feature injected below exact old UI */}
-                                {(uiMode === 'TRADE_ACTIVE' || uiMode === 'TRADE_CLOSED') && activeTrade && (
-                                    <div style={{ marginTop: '24px' }}>
-                                        <ActiveTradeCard trade={activeTrade} />
-                                    </div>
-                                )}
-
-                                {/* Trade History Feature injected below active trade */}
-                                <div style={{ marginTop: '24px' }}>
-                                    <TradeHistoryTimeline trades={closedTrades} />
-                                </div>
+                                {/* Active Trade Feature has been relocated to the Dashboard CURRENT STATUS panel */}
 
                                 {/* --- NEW DASHBOARD COMPONENTS --- */}
                                 <div className="dashboard-wrapper">
@@ -1556,72 +1773,136 @@ export default function AutomatePage() {
                                         {/* Panel 1: Current Status */}
                                         <div className="status-panel">
                                             <div className="panel-header-flex">
-                                                <div className="panel-title">CURRENT STATUS</div>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
+                                                    <div className="panel-title">CURRENT STATUS</div>
+                                                    <div className="scanning-pill" style={{
+                                                        color: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                                        border: `1px solid ${currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(210, 168, 25, 0.3)'}`,
+                                                        background: currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(210, 168, 25, 0.05)',
+                                                        margin: 0 // Override default margin if any
+                                                    }}>
+                                                        <span className="dot" style={{
+                                                            background: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
+                                                            boxShadow: `0 0 4px ${currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819'}`
+                                                        }}></span>
+                                                        {currentState.replace(/_/g, ' ')}
+                                                    </div>
+                                                </div>
                                                 <div className="panel-price-box">
                                                     <div className="price-label">Current Price</div>
                                                     <div className="price-value">{priceLiveState ? formatLtp(priceLiveState) : '---.--'}</div>
                                                 </div>
                                             </div>
 
-                                            <div className="scanning-pill" style={{
-                                                color: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
-                                                border: `1px solid ${currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(210, 168, 25, 0.3)'}`,
-                                                background: currentState === 'BREAKOUT_DETECTED' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(210, 168, 25, 0.05)'
-                                            }}>
-                                                <span className="dot" style={{
-                                                    background: currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819',
-                                                    boxShadow: `0 0 4px ${currentState === 'BREAKOUT_DETECTED' ? '#10b981' : '#d2a819'}`
-                                                }}></span>
-                                                {currentState.replace(/_/g, ' ')}
-                                            </div>
-
-                                            <div className="zone-detected-card">
-                                                <div className="card-header">
-                                                    <div className="card-title">
-                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
-                                                        {zoneLiveState ? 'Zone Detected' : 'Awaiting Zone'}
+                                            {displayActiveTrade && (
+                                                <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                                    <div 
+                                                       onClick={() => setStatusTab('TRADE')}
+                                                       style={{ flex: 1, textAlign: 'center', padding: '6px', fontSize: '12px', fontWeight: 600, borderRadius: '6px', background: statusTab === 'TRADE' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)', color: statusTab === 'TRADE' ? '#58a6ff' : '#8b949e', border: `1px solid ${statusTab === 'TRADE' ? 'rgba(59, 130, 246, 0.3)' : 'transparent'}`, cursor: 'pointer', transition: 'all 0.2s' }}
+                                                    >
+                                                        Live Trade
+                                                    </div>
+                                                    <div 
+                                                       onClick={() => setStatusTab('ZONE')}
+                                                       style={{ flex: 1, textAlign: 'center', padding: '6px', fontSize: '12px', fontWeight: 600, borderRadius: '6px', background: statusTab === 'ZONE' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)', color: statusTab === 'ZONE' ? '#58a6ff' : '#8b949e', border: `1px solid ${statusTab === 'ZONE' ? 'rgba(59, 130, 246, 0.3)' : 'transparent'}`, cursor: 'pointer', transition: 'all 0.2s' }}
+                                                    >
+                                                        Zone Details
                                                     </div>
                                                 </div>
-                                                <div className="card-grid">
-                                                    <div className="grid-item">
-                                                        <div className="grid-label">Zone High</div>
-                                                        <div className="grid-value">{zoneLiveState?.high ? formatLtp(zoneLiveState.high) : '---.--'}</div>
+                                            )}
+
+                                            {(!displayActiveTrade || statusTab === 'ZONE') ? (
+                                                <div className="zone-detected-card">
+                                                    <div className="card-header">
+                                                        <div className="card-title">
+                                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+                                                            {zoneLiveState ? 'Zone Detected' : 'Awaiting Zone'}
+                                                        </div>
                                                     </div>
-                                                    <div className="grid-item">
-                                                        <div className="grid-label">Zone Low</div>
-                                                        <div className="grid-value">{zoneLiveState?.low ? formatLtp(zoneLiveState.low) : '---.--'}</div>
+                                                    <div className="card-grid">
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Zone High</div>
+                                                            <div className="grid-value">{zoneLiveState?.high ? formatLtp(zoneLiveState.high) : '---.--'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Zone Low</div>
+                                                            <div className="grid-value">{zoneLiveState?.low ? formatLtp(zoneLiveState.low) : '---.--'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Zone Width</div>
+                                                            <div className="grid-value">{zoneLiveState?.width ? `${zoneLiveState.width.toFixed(2)} pts` : '-- pts'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Trades in Zone</div>
+                                                            <div className="grid-value">{zoneLiveState?.trades || 0}/2</div>
+                                                        </div>
                                                     </div>
-                                                    <div className="grid-item">
-                                                        <div className="grid-label">Zone Width</div>
-                                                        <div className="grid-value">{zoneLiveState?.width ? `${zoneLiveState.width.toFixed(2)} pts` : '-- pts'}</div>
+                                                    <div className="card-divider"></div>
+
+                                                    <div className="card-section">
+                                                        <div className="grid-label">Strike Selected</div>
+                                                        <div className="grid-value">
+                                                            {strikeLiveState?.ce ? `CE ${strikeLiveState.ce}` : 'CE ---'}
+                                                            <span className="separator">|</span>
+                                                            {strikeLiveState?.pe ? `PE ${strikeLiveState.pe}` : 'PE ---'}
+                                                        </div>
                                                     </div>
-                                                    <div className="grid-item">
-                                                        <div className="grid-label">Trades in Zone</div>
-                                                        <div className="grid-value">{zoneLiveState?.trades || 0}/2</div>
+
+                                                    <div className="card-divider"></div>
+
+                                                    <div className="card-section" style={{ marginBottom: '8px' }}>
+                                                        <div className="grid-label">Calculated SL</div>
+                                                        <div className="grid-value sl-value">
+                                                            {slLiveState?.ce_sl ? `CE SL: ${formatLtp(slLiveState.ce_sl)}` : 'CE SL: ---.--'}
+                                                            <span className="separator">|</span>
+                                                            {slLiveState?.pe_sl ? `PE SL: ${formatLtp(slLiveState.pe_sl)}` : 'PE SL: ---.--'}
+                                                        </div>
                                                     </div>
                                                 </div>
-                                                <div className="card-divider"></div>
-
-                                                <div className="card-section">
-                                                    <div className="grid-label">Strike Selected</div>
-                                                    <div className="grid-value">
-                                                        {strikeLiveState?.ce ? `CE ${strikeLiveState.ce}` : 'CE ---'}
-                                                        <span className="separator">|</span>
-                                                        {strikeLiveState?.pe ? `PE ${strikeLiveState.pe}` : 'PE ---'}
+                                            ) : (
+                                                <div className="zone-detected-card" style={{ border: '1px solid rgba(59, 130, 246, 0.3)', boxShadow: '0 0 15px rgba(59, 130, 246, 0.1)' }}>
+                                                    <div className="card-header">
+                                                        <div className="card-title" style={{ color: '#58a6ff' }}>
+                                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+                                                            Active Trade
+                                                        </div>
+                                                        <div style={{ fontSize: '11px', fontWeight: 'bold', color: displayActiveTrade.direction === 'CE' ? '#10b981' : '#ef4444', background: displayActiveTrade.direction === 'CE' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', padding: '2px 8px', borderRadius: '4px', border: `1px solid ${displayActiveTrade.direction === 'CE' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
+                                                            {displayActiveTrade.direction} BUY
+                                                        </div>
+                                                    </div>
+                                                    <div className="card-grid">
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Strike Selected</div>
+                                                            <div className="grid-value" style={{ color: '#e6edf3' }}>{displayActiveTrade.instrument || '---'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Entry Price</div>
+                                                            <div className="grid-value">{displayActiveTrade.entryPrice ? formatLtp(displayActiveTrade.entryPrice) : '---.--'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Calculated SL</div>
+                                                            <div className="grid-value sl-value">{displayActiveTrade.slPrice ? formatLtp(displayActiveTrade.slPrice) : '---.--'}</div>
+                                                        </div>
+                                                        <div className="grid-item">
+                                                            <div className="grid-label">Current P&L</div>
+                                                            <div className="grid-value" style={{ color: displayActiveTrade.pnl >= 0 ? '#10b981' : '#f85149' }}>
+                                                                {displayActiveTrade.pnl >= 0 ? '+' : ''}{displayActiveTrade.pnl ? displayActiveTrade.pnl.toFixed(2) : '0.00'}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div className="card-divider"></div>
+                                                    <div className="card-section" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                                                        <div>
+                                                            <div className="grid-label">Quantity</div>
+                                                            <div className="grid-value">{displayActiveTrade.qty || 0}</div>
+                                                        </div>
+                                                        <div style={{ textAlign: 'right' }}>
+                                                            <div className="grid-label">Target Price</div>
+                                                            <div className="grid-value" style={{ color: '#10b981' }}>{displayActiveTrade.targetPrice ? formatLtp(displayActiveTrade.targetPrice) : '---.--'}</div>
+                                                        </div>
                                                     </div>
                                                 </div>
-
-                                                <div className="card-divider"></div>
-
-                                                <div className="card-section" style={{ marginBottom: '8px' }}>
-                                                    <div className="grid-label">Calculated SL</div>
-                                                    <div className="grid-value sl-value">
-                                                        {slLiveState?.ce_sl ? `CE SL: ${formatLtp(slLiveState.ce_sl)}` : 'CE SL: ---.--'}
-                                                        <span className="separator">|</span>
-                                                        {slLiveState?.pe_sl ? `PE SL: ${formatLtp(slLiveState.pe_sl)}` : 'PE SL: ---.--'}
-                                                    </div>
-                                                </div>
-                                            </div>
+                                            )}
                                         </div>
 
                                         {/* Panel 2: Execution Terminal */}
@@ -1654,6 +1935,11 @@ export default function AutomatePage() {
                                                 <div className="term-line success">T2 Execution Environment v2.4.1</div>
                                             </div>
                                         </div>
+                                    </div>
+
+                                    {/* Trade History Feature moved above Event Feed */}
+                                    <div style={{ marginTop: '0' }}>
+                                        <TradeHistoryTimeline trades={closedTrades} />
                                     </div>
 
                                     {/* Panel 3: Session Event Feed */}
@@ -1706,6 +1992,7 @@ export default function AutomatePage() {
                                         </div>
                                     </div>
                                 </div>
+
                             </>
                         ) : (
                             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>

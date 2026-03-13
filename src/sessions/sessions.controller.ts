@@ -76,6 +76,27 @@ export class SessionsController {
         };
     }
 
+    @Get(':id/trades')
+    async getSessionTrades(@Param('id') sessionId: string) {
+        const client = this.supabase.getServiceRoleClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        const { data, error } = await client
+            .from('trades')
+            .select('*')
+            .eq('trading_session_id', sessionId)
+            .order('created_at', { ascending: true });
+
+        if (error) {
+            throw new InternalServerErrorException(error.message);
+        }
+
+        return {
+            success: true,
+            data
+        };
+    }
+
     @Get(':id/status')
     @SkipCache()
     async getSessionStatus(@Param('id') sessionId: string): Promise<SessionStatusDto> {

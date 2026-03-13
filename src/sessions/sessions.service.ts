@@ -4,6 +4,7 @@ import { DhanSyncService } from '../services/dhan-sync.service.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { SessionEvents, SessionState, SessionStartedEvent } from './session.events.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
+import { EngineGateway } from '../websocket/engine.gateway.js';
 
 // Assuming StartSessionDto is defined elsewhere or needs to be added
 interface StartSessionDto {
@@ -23,6 +24,7 @@ export class SessionsService {
         private readonly dhanSyncService: DhanSyncService,
         private readonly eventEmitter: EventEmitter2,
         private readonly notificationService: NotificationService,
+        private readonly engineGateway: EngineGateway,
     ) { }
 
     async getSessions(userId: string) {
@@ -230,6 +232,25 @@ export class SessionsService {
                     // Ignore background notification failure
                 }
             })();
+        }
+
+        // Emit WebSocket events so the frontend lifecycle pipeline shows CLOSED
+        try {
+            this.engineGateway.broadcastToSession(sessionId, 'session_lifecycle_update', {
+                session_id: sessionId,
+                lifecycle_state: 'CLOSED',
+                timestamp: new Date().toISOString()
+            });
+            this.engineGateway.broadcastToSession(sessionId, 'lifecycle_update', {
+                sessionId,
+                type: 'SESSION_CLOSED',
+                state: 'CLOSED',
+                event: 'SESSION_CLOSED',
+                timestamp: new Date().toISOString()
+            });
+            this.logger.log(`[StopSession] Emitted CLOSED lifecycle events for session ${sessionId}`);
+        } catch (wsErr) {
+            this.logger.error(`Failed to emit CLOSED WS event for session ${sessionId}`, wsErr);
         }
 
         return data;
