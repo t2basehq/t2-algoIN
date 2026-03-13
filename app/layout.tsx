@@ -5,6 +5,7 @@ import { AuthProvider } from './contexts/AuthContext';
 import { WebSocketProvider } from './contexts/WebSocketContext';
 import { Toaster } from 'react-hot-toast';
 import PageLoader from './components/PageLoader';
+import TradeToastContainer from './components/TradeToast';
 
 export const metadata: Metadata = {
     title: 'Trade Automation - Indian Stock Market',
@@ -50,6 +51,7 @@ export default function RootLayout({
                                     },
                                 }}
                             />
+                            <TradeToastContainer />
                             <PageLoader />
                             {children}
                         </WebSocketProvider>

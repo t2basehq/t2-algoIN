@@ -51,7 +51,7 @@ export class NotificationService {
         await this.notify({
             userId,
             type: event_type,
-            channels: ['TELEGRAM', 'UI'],
+            channels: ['TELEGRAM', 'UI', 'WEBSOCKET'],
             data: {
                 ...metadata,
                 level,
