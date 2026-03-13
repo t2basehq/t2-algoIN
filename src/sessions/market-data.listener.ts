@@ -9,6 +9,10 @@ import { TradingLogger } from '../common/logger/trading.logger.js';
 import { InstrumentDto } from '../common/dto/dhanhq.dto.js';
 import { SupabaseService } from '../services/supabase.service.js';
 
+import { LifecycleEmitterService } from '../automation/websocket/lifecycle-emitter.service.js';
+import { SessionRuntimeService } from './session-runtime.service.js';
+import { EngineGateway } from '../websocket/engine.gateway.js';
+
 @Injectable()
 export class MarketDataListener {
     private readonly logger = new Logger(MarketDataListener.name);
@@ -17,7 +21,10 @@ export class MarketDataListener {
         private readonly redisService: RedisService,
         private readonly tickStreamService: TickStreamService,
         private readonly eventEmitter: EventEmitter2,
-        private readonly supabaseService: SupabaseService
+        private readonly supabaseService: SupabaseService,
+        private readonly wsEmitter: LifecycleEmitterService,
+        private readonly sessionRuntimeService: SessionRuntimeService,
+        private readonly engineGateway: EngineGateway,
     ) {}
 
     @OnEvent(SessionEvents.SUBSCRIBE_MARKET_DATA)
@@ -113,6 +120,14 @@ export class MarketDataListener {
                 .from('trading_sessions')
                 .update({ state: SessionState.WAITING_BREAKOUT })
                 .eq('id', session_id);
+
+            // Real-time broadcasts to ensure UI updates immediately
+            this.wsEmitter.emitSessionUpdate(session_id, { state: SessionState.WAITING_BREAKOUT });
+            this.engineGateway.broadcastToSession(session_id, 'session_lifecycle_update', {
+                lifecycle_state: SessionState.WAITING_BREAKOUT,
+                timestamp: new Date().toISOString()
+            });
+            await this.sessionRuntimeService.broadcastRuntimeUpdate(session_id, SessionState.WAITING_BREAKOUT);
 
             await TradingLogger.logLifecycle(
                 client,

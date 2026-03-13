@@ -772,9 +772,10 @@ export default function AutomatePage() {
             console.log('Twin Pair Lifecycle Update:', data);
             const { type, payload } = data;
 
-            if (type === 'SESSION_STATE' || type === 'ZONE_CREATED' || type === 'STRIKE_SELECTED' || type === 'PREMIUM_FETCHED' || type === 'SL_CALCULATED' || type === 'EXECUTION_PRECOMPUTED') {
+            if (type === 'SESSION_STATE' || type === 'ZONE_CREATED' || type === 'STRIKE_SELECTED' || type === 'PREMIUM_FETCHED' || type === 'SL_CALCULATED' || type === 'EXECUTION_PRECOMPUTED' || type === 'WAITING_BREAKOUT' || type === 'ENGINE_READY') {
                 setUiMode('PREPARATION');
-                setCurrentPrepStage(payload?.state || type);
+                const stage = payload?.state || (type === 'ENGINE_READY' ? 'WAITING_BREAKOUT' : type);
+                setCurrentPrepStage(stage);
             } else if (type === 'TRADE_CREATED') {
                 setUiMode('TRADE_ACTIVE');
                 setActiveTrade({
@@ -837,6 +838,9 @@ export default function AutomatePage() {
             } else if (lifecycle_state === 'EXECUTION_PRECOMPUTED') {
                 setUiMode('PREPARATION');
                 setCurrentPrepStage('EXECUTION_PRECOMPUTED');
+            } else if (lifecycle_state === 'WAITING_BREAKOUT' || lifecycle_state === 'ENGINE_READY') {
+                setUiMode('PREPARATION');
+                setCurrentPrepStage('WAITING_BREAKOUT');
             } else if (lifecycle_state === 'BREAKOUT_DETECTED' || lifecycle_state === 'BREAKOUT_EVENT_PROCESSED' || lifecycle_state === 'TRADE_CREATED') {
                 // When executing, the UI should light up the final stage
                 setUiMode('PREPARATION');
@@ -1168,6 +1172,7 @@ export default function AutomatePage() {
                         return 5;
                     case 'WAITING_BREAKOUT':
                     case 'BREAKOUT_WAITING':
+                    case 'ENGINE_READY':
                     case 'BREAKOUT_DETECTED':
                     case 'BREAKOUT_EVENT_PROCESSED':
                     case 'TRADE_CREATED':

@@ -12,8 +12,8 @@ interface BreakoutSessionState {
     symbolId: string;
     zoneGroupId: string;
     strategyInstanceId: string;
-    thresholdHigh: number;
-    thresholdLow: number;
+    thresholdHigh: number | null;
+    thresholdLow: number | null;
     hasTriggeredBreakout?: boolean;
 }
 
@@ -69,30 +69,33 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
      */
     public async armSession(sessionId: string, zoneGroupId: string) {
         try {
-            // 1. Fetch zones for this session to get High/Low
+            // 1. Fetch active zones for this session (already filtered by is_active=true)
             const activeZones = await this.supabaseService.getZonesForSession(sessionId);
-            if (!activeZones || activeZones.length < 2) {
-                this.logger.error(`[Breakout Engine] Session ${sessionId} lacks complete zone pair. Cannot arm.`);
+            if (!activeZones || activeZones.length === 0) {
+                this.logger.warn(`[Breakout Engine] Session ${sessionId} has no active zones. Cannot arm.`);
                 return;
             }
 
             const highZone = activeZones.find(z => z.zone_type === 'HIGH');
             const lowZone = activeZones.find(z => z.zone_type === 'LOW');
 
-            if (!highZone || !lowZone || highZone.high === null || lowZone.low === null) {
-                this.logger.error(`[Breakout Engine] Session ${sessionId} zone data is incomplete.`);
+            // At least one zone must have valid data
+            const hasHigh = highZone && highZone.high !== null;
+            const hasLow = lowZone && lowZone.low !== null;
+
+            if (!hasHigh && !hasLow) {
+                this.logger.error(`[Breakout Engine] Session ${sessionId} zone data is incomplete — no valid HIGH or LOW zone found.`);
                 return;
             }
 
-            // 2. Calculate thresholds (0.01% buffer)
-            const thresholdHigh = highZone.high * 1.00015;
-            const thresholdLow = lowZone.low * 0.99985;
+            // 2. Calculate thresholds (0.01% buffer) — only for existing zones
+            const thresholdHigh = hasHigh ? highZone!.high * 1.00015 : null;
+            const thresholdLow = hasLow ? lowZone!.low * 0.99985 : null;
 
-            this.logger.log(`[Breakout Engine] Thresholds calculated for ${sessionId}: HIGH=${thresholdHigh.toFixed(2)}, LOW=${thresholdLow.toFixed(2)}`);
+            this.logger.debug(`[Breakout Engine] Active zones for ${sessionId}: ${activeZones.map(z => z.zone_type).join(', ')}`);
+            this.logger.log(`[Breakout Engine] Thresholds calculated for ${sessionId}: HIGH=${thresholdHigh?.toFixed(2) ?? 'N/A'}, LOW=${thresholdLow?.toFixed(2) ?? 'N/A'}`);
 
-            // 3. Add to in-memory map
-            // Note: We use DhanHQ securityId which is part of symbolId typically
-            // Let's get the securityId from the symbol data directly to be safe
+            // 3. Get securityId from the symbol data
             const session = await this.supabaseService.getSymbolDataBySessionId(sessionId);
             if (!session) {
                 this.logger.error(`[Breakout Engine] Could not load session data for ${sessionId}`);
@@ -118,11 +121,11 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
             });
 
             this.logger.log(`[Engine] Tick monitoring activated for session ${sessionId}`);
-            this.logger.log(`[Engine] Watching breakout zones: HIGH=${thresholdHigh.toFixed(2)}, LOW=${thresholdLow.toFixed(2)}`);
+            if (thresholdHigh !== null) this.logger.log(`[Engine] Watching HIGH breakout: ${thresholdHigh.toFixed(2)}`);
+            if (thresholdLow !== null) this.logger.log(`[Engine] Watching LOW breakout: ${thresholdLow.toFixed(2)}`);
 
             // 4. No need to connect WebSocket here because MarketDataListener 
             // exclusively handles instrument subscriptions into the central singleton TickStreamService.
-            // When ticks arrive in the stream, they evaluate against this activeSessions map.
 
             // 5. Immediately check actual current price to ensure we didn't miss a breakout that just happened
             await this.checkCurrentPriceForImmediateBreakout(session.security_id, sessionId);
@@ -197,13 +200,13 @@ export class BreakoutEngineService implements OnModuleInit, OnModuleDestroy {
 
         let breakoutDirection: 'BULLISH' | 'BEARISH' | null = null;
 
-        // Log the tick evaluation as requested by the user
-        this.logger.log(`[Breakout Engine] Tick being compared for session ${sessionId} - Tick Value: ${currentPrice} | High Threshold: ${thresholdHigh.toFixed(2)} | Low Threshold: ${thresholdLow.toFixed(2)}`);
+        // Log the tick evaluation — only show thresholds that are armed
+        this.logger.log(`[Breakout Engine] Tick being compared for session ${sessionId} - Tick Value: ${currentPrice} | High Threshold: ${thresholdHigh?.toFixed(2) ?? 'N/A (disabled)'} | Low Threshold: ${thresholdLow?.toFixed(2) ?? 'N/A (disabled)'}`);
 
-        if (currentPrice >= thresholdHigh) {
+        if (thresholdHigh !== null && currentPrice >= thresholdHigh) {
             breakoutDirection = 'BULLISH';
             this.logger.log(`[Engine] Breakout detected (BULLISH) for ${sessionId}! Price ${currentPrice} >= ${thresholdHigh}`);
-        } else if (currentPrice <= thresholdLow) {
+        } else if (thresholdLow !== null && currentPrice <= thresholdLow) {
             breakoutDirection = 'BEARISH';
             this.logger.log(`[Engine] Breakout detected (BEARISH) for ${sessionId}! Price ${currentPrice} <= ${thresholdLow}`);
         }
