@@ -25,6 +25,7 @@ import {
 } from './session.events.js';
 import { TradingLogger } from '../common/logger/trading.logger.js';
 import { NotificationService } from '../notifications/notification.service.js';
+import { SessionRuntimeService } from './session-runtime.service.js';
 
 @Injectable()
 export class SessionEngineListener {
@@ -43,7 +44,8 @@ export class SessionEngineListener {
         private readonly engineGateway: EngineGateway,
         private readonly eventEmitter: EventEmitter2,
         private readonly wsEmitter: LifecycleEmitterService,
-        private readonly notificationService: NotificationService
+        private readonly notificationService: NotificationService,
+        private readonly sessionRuntimeService: SessionRuntimeService
     ) { }
 
     /**
@@ -124,6 +126,13 @@ export class SessionEngineListener {
 
             // Emit real-time state change to UI session room
             this.wsEmitter.emitSessionUpdate(sessionId, { state: newState });
+            
+            // Broadcast the full session runtime payload to the UI
+            try {
+                await this.sessionRuntimeService.broadcastRuntimeUpdate(sessionId, newState);
+            } catch (err) {
+                this.logger.error(`Failed to broadcast runtime update for session ${sessionId}:`, err);
+            }
 
             return true;
         } catch (error) {

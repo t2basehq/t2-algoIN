@@ -57,4 +57,8 @@ export class LifecycleEmitterService {
     emitZoneTradeUpdate(sessionId: string, payload: { trades: number }) {
         this.emitToSession(sessionId, 'zone_trade_update', payload);
     }
+
+    emitSessionRuntimeUpdate(sessionId: string, payload: any) {
+        this.emitToSession(sessionId, 'SESSION_RUNTIME_UPDATE', payload);
+    }
 }

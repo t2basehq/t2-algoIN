@@ -14,6 +14,7 @@ import { ReverseBreakoutLogic } from './reverse-breakout.logic.js';
 import { ZoneLifecycleService } from '../zones/zone-lifecycle.service.js';
 import { NotificationService } from '../notifications/notification.service.js';
 import { timeExitQueue } from '../queues/time-exit.queue.js';
+import { SessionRuntimeService } from '../sessions/session-runtime.service.js';
 
 @Injectable()
 export class BreakoutService {
@@ -30,7 +31,8 @@ export class BreakoutService {
     private readonly zoneValidityChecker: ZoneValidityChecker,
     private readonly reverseBreakoutLogic: ReverseBreakoutLogic,
     private readonly zoneLifecycleService: ZoneLifecycleService,
-    private readonly notificationService: NotificationService
+    private readonly notificationService: NotificationService,
+    private readonly sessionRuntimeService: SessionRuntimeService
   ) { }
 
   async handleBreakout(dto: EngineBreakoutDetectedPayload) {
@@ -115,27 +117,11 @@ export class BreakoutService {
       }
 
       // Step 2: Time Window Validation
-      if (!strategy.ignore_time_rules) {
-        const now = new Date();
-        const currentHours = now.getHours();
-        const currentMinutes = now.getMinutes();
-        const currentTimeInt = currentHours * 100 + currentMinutes; // e.g. 10:30 -> 1030
+      const isAllowed = this.sessionRuntimeService.isEntryAllowed(strategy);
 
-        // Parse "HH:mm" strings
-        const p = (timeStr: string) => parseInt(timeStr.replace(':', ''), 10);
-
-        const mStart = p(strategy.morning_start_time);
-        const mEnd = p(strategy.morning_end_time);
-        const aStart = p(strategy.afternoon_start_time);
-        const aEnd = p(strategy.afternoon_end_time);
-
-        const isMorning = currentTimeInt >= mStart && currentTimeInt <= mEnd;
-        const isAfternoon = currentTimeInt >= aStart && currentTimeInt <= aEnd;
-
-        if (!isMorning && !isAfternoon) {
-          this.logger.warn(`Breakout rejected outside valid time windows. Current: ${currentTimeInt}`);
-          throw new BadRequestException('Outside trading hours');
-        }
+      if (!isAllowed) {
+        this.logger.warn(`Breakout rejected outside valid time windows.`);
+        throw new BadRequestException('Outside trading hours');
       }
 
       // Step 2.5: Active Zone Guard
@@ -615,6 +601,15 @@ export class BreakoutService {
           .eq('id', tradeId);
 
         this.logger.log(`[TRADE ACTIVATED] Trade ${tradeId} is now ACTIVE at price ${resolvedEntryPrice}`);
+        
+        // Broadcast runtime update for active trade
+        if (strategy.trading_session_id) {
+          try {
+            await this.sessionRuntimeService.broadcastRuntimeUpdate(strategy.trading_session_id, 'TRADE_ACTIVE');
+          } catch (e: any) {
+            this.logger.error(`Error broadcasting runtime update: ${e.message}`);
+          }
+        }
       }
 
       const endTime = performance.now();

@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import CustomLoader from './CustomLoader';
 
-export default function PageLoader() {
+function PageLoaderInner() {
     const pathname = usePathname();
     const searchParams = useSearchParams();
     const [isLoading, setIsLoading] = useState(false);
@@ -39,5 +39,13 @@ export default function PageLoader() {
         }}>
             <CustomLoader size="lg" text="Loading..." color="var(--primary-color)" />
         </div>
+    );
+}
+
+export default function PageLoader() {
+    return (
+        <Suspense fallback={null}>
+            <PageLoaderInner />
+        </Suspense>
     );
 }

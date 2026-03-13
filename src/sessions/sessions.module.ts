@@ -3,6 +3,7 @@ import { SessionsController } from './sessions.controller.js';
 import { SessionsService } from './sessions.service.js';
 import { SupabaseService } from '../services/supabase.service.js';
 import { SessionStateManager } from './session-state.manager.js';
+import { SessionRuntimeService } from './session-runtime.service.js';
 import { SessionResetHandler } from './session-reset.handler.js';
 import { DhanSyncService } from '../services/dhan-sync.service.js';
 import { SessionEngineListener } from './session.engine.listener.js';
@@ -31,8 +32,9 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
         ZoneCalculationService,
         BreakoutEngineService,
         SessionStateManager,
+        SessionRuntimeService,
         SessionResetHandler
     ],
-    exports: [SessionStateManager],
+    exports: [SessionStateManager, SessionRuntimeService],
 })
 export class SessionsModule { }

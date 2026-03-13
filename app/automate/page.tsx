@@ -21,7 +21,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { io, Socket } from 'socket.io-client';
 import './automate.css';
 import { apiFetch } from '../lib/apiClient';
-
+import CurrentStatusCard from '../components/CurrentStatusCard';
+import { useSessionRuntime } from '../hooks/useSessionRuntime';
 
 const fetcher = (url: string) => apiFetch(url, { cache: 'no-store' }).then(r => r.json());
 const authFetcher = ([url, token]: [string, string]) =>
@@ -663,6 +664,8 @@ export default function AutomatePage() {
     const [currentPrepStage, setCurrentPrepStage] = useState<string>('INITIALIZED');
     const [activeTrade, setActiveTrade] = useState<any | null>(null);
     const [closedTrades, setClosedTrades] = useState<any[]>([]);
+
+    const runtimeState = useSessionRuntime(automationSocket, derivedTwinActiveSession?.id);
 
     // Initial Status Fetcher mapped onto states
     useEffect(() => {
@@ -1477,6 +1480,10 @@ export default function AutomatePage() {
                                             })}
                                         </div>
                                     </div>
+                                </div>
+
+                                <div style={{ marginTop: '24px' }}>
+                                    <CurrentStatusCard runtimeState={runtimeState} />
                                 </div>
 
                                 {/* Active Trade Feature injected below exact old UI */}
