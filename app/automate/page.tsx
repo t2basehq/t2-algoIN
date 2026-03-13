@@ -22,6 +22,7 @@ import { io, Socket } from 'socket.io-client';
 import './automate.css';
 import { apiFetch } from '../lib/apiClient';
 import CurrentStatusCard from '../components/CurrentStatusCard';
+import SidebarSessionStatus from '../components/SidebarSessionStatus';
 import { useSessionRuntime } from '../hooks/useSessionRuntime';
 
 const fetcher = (url: string) => apiFetch(url, { cache: 'no-store' }).then(r => r.json());
@@ -1534,9 +1535,7 @@ export default function AutomatePage() {
                                     </div>
                                 </div>
 
-                                <div style={{ marginTop: '24px' }}>
-                                    <CurrentStatusCard runtimeState={runtimeState} />
-                                </div>
+                                {/* REPLACED: CurrentStatusCard moved to sidebar */}
 
                                 {/* Active Trade Feature injected below exact old UI */}
                                 {(uiMode === 'TRADE_ACTIVE' || uiMode === 'TRADE_CLOSED') && activeTrade && (
@@ -2072,6 +2071,13 @@ export default function AutomatePage() {
                                 )}
                             </div>
                         </div>
+
+                        {/* Sidebar Session Status - Only for Twin Pair */}
+                        {selectedStrategyTab?.strategy_name === 'Twin Pair' && (
+                            <div style={{ padding: '0 16px' }}>
+                                <SidebarSessionStatus runtimeState={runtimeState} />
+                            </div>
+                        )}
                     </aside>
 
                     {/* ── Main Content ── */}
