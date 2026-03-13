@@ -3,6 +3,7 @@ import { DhanHQWebSocketService } from './dhanhq-websocket.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { InstrumentDto, TickerPacketDto } from '../common/dto/dhanhq.dto.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { NotificationService } from '../notifications/notification.service.js';
 
 @Injectable()
 export class TickStreamService implements OnModuleInit, OnModuleDestroy {
@@ -17,7 +18,8 @@ export class TickStreamService implements OnModuleInit, OnModuleDestroy {
     constructor(
         private readonly dhanWs: DhanHQWebSocketService,
         private readonly redisService: RedisService,
-        private readonly eventEmitter: EventEmitter2
+        private readonly eventEmitter: EventEmitter2,
+        private readonly notificationService: NotificationService,
     ) {}
 
     onModuleInit() {
@@ -49,8 +51,25 @@ export class TickStreamService implements OnModuleInit, OnModuleDestroy {
             
             const logStr = instruments.map(i => `${i.ExchangeSegment}:${i.SecurityId}`).join(', ');
             this.logger.log(`[TickStreamService] Requested subscription for: ${logStr}`);
-        } catch (error) {
+        } catch (error: any) {
             this.logger.error(`Failed to subscribe instruments:`, error);
+
+            // Send Telegram alert via BullMQ notification queue
+            const instrumentList = instruments.map(i => `${i.ExchangeSegment}:${i.SecurityId}`).join(', ');
+            const errorMsg = error?.message || 'Unknown error';
+            this.notificationService.enqueueNotification({
+                userId,
+                event_type: 'INSTRUMENT_SUBSCRIBE_FAILED',
+                level: 'ERROR',
+                message: `🚨 Instrument Subscribe Failed\n\nError: ${errorMsg}\nInstruments: ${instrumentList}`,
+                metadata: {
+                    instruments: instrumentList,
+                    error: errorMsg,
+                    timestamp: new Date().toISOString(),
+                },
+            }).catch(err => {
+                this.logger.error(`Failed to enqueue subscribe failure notification: ${err.message}`);
+            });
         }
     }
 
