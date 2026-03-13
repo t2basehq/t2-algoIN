@@ -665,8 +665,55 @@ export default function AutomatePage() {
     const [activeTrade, setActiveTrade] = useState<any | null>(null);
     const [closedTrades, setClosedTrades] = useState<any[]>([]);
 
-    const runtimeState = useSessionRuntime(automationSocket, derivedTwinActiveSession?.id);
+    const wsRuntimeState = useSessionRuntime(automationSocket, derivedTwinActiveSession?.id);
 
+    const runtimeState = useMemo(() => {
+        if (wsRuntimeState) return wsRuntimeState;
+        if (!derivedTwinActiveSession || !derivedTwinActiveSession.strategy_instance) return null;
+        
+        const inst = derivedTwinActiveSession.strategy_instance;
+        
+        // Simple time calculation for initial render fallback
+        const now = new Date();
+        const currentMins = now.getHours() * 60 + now.getMinutes();
+        const toMins = (timeStr: string) => {
+            if (!timeStr) return 0;
+            const [h, m] = timeStr.split(':').map(Number);
+            return h * 60 + m;
+        };
+
+        const mStart = toMins(inst.morning_start_time || '09:15');
+        const mEnd = toMins(inst.morning_end_time || '10:30');
+        const aStart = toMins(inst.afternoon_start_time || '13:00');
+        const aEnd = toMins(inst.afternoon_end_time || '14:30');
+        const sClose = toMins(inst.session_close_time || '15:15');
+
+        const mActive = currentMins >= mStart && currentMins <= mEnd;
+        const aActive = currentMins >= aStart && currentMins <= aEnd;
+        
+        return {
+            sessionId: derivedTwinActiveSession.id,
+            state: derivedTwinActiveSession.state,
+            tradingDate: new Date(derivedTwinActiveSession.started_at || Date.now()).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+            mode: inst.mode || 'MOCK',
+            tradesTaken: 0,
+            currentTime: now.toISOString(),
+            morningSession: {
+                start: inst.morning_start_time || '09:15',
+                end: inst.morning_end_time || '10:30',
+                active: mActive
+            },
+            afternoonSession: {
+                start: inst.afternoon_start_time || '13:00',
+                end: inst.afternoon_end_time || '14:30',
+                active: aActive
+            },
+            sessionClose: inst.session_close_time || '15:15',
+            entryAllowed: mActive || aActive,
+            exitAllowed: currentMins < sClose,
+            ignoreTimeRules: inst.config?.ignore_time_rules || false
+        };
+    }, [wsRuntimeState, derivedTwinActiveSession]);
     // Initial Status Fetcher mapped onto states
     useEffect(() => {
         const fetchInitialSessionState = async () => {

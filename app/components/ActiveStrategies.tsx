@@ -20,6 +20,14 @@ export default function ActiveStrategies() {
     const [showActivationModal, setShowActivationModal] = React.useState(false);
     const [activationData, setActivationData] = React.useState<{strategyId: string, symbolId: string} | null>(null);
     const [lotSize, setLotSize] = React.useState<number>(1);
+    const [mode, setMode] = React.useState<'MOCK' | 'LIVE'>('MOCK');
+    const [sessionTimes, setSessionTimes] = React.useState({
+        morning_start_time: "09:15",
+        morning_end_time: "10:30",
+        afternoon_start_time: "13:00",
+        afternoon_end_time: "14:30",
+        session_close_time: "15:15"
+    });
     const [isActivating, setIsActivating] = React.useState(false);
 
     // Fetch Global Allocated Strategies
@@ -36,6 +44,14 @@ export default function ActiveStrategies() {
                  // Open Activation Modal instead of activating directly
                  setActivationData({ strategyId, symbolId });
                  setLotSize(1);
+                 setMode('MOCK');
+                 setSessionTimes({
+                     morning_start_time: "09:15",
+                     morning_end_time: "10:30",
+                     afternoon_start_time: "13:00",
+                     afternoon_end_time: "14:30",
+                     session_close_time: "15:15"
+                 });
                  setShowActivationModal(true);
             } else if (instanceId) {
                 // Pause it
@@ -63,6 +79,26 @@ export default function ActiveStrategies() {
         e.preventDefault();
         if (!activationData) return;
         
+        const p = (timeStr: string) => parseInt(timeStr.replace(':', ''), 10);
+        const mStart = p(sessionTimes.morning_start_time);
+        const mEnd = p(sessionTimes.morning_end_time);
+        const aStart = p(sessionTimes.afternoon_start_time);
+        const aEnd = p(sessionTimes.afternoon_end_time);
+        const sClose = p(sessionTimes.session_close_time);
+
+        if (mStart >= mEnd) {
+            toast.error("Morning start time must be before end time");
+            return;
+        }
+        if (aStart >= aEnd) {
+            toast.error("Afternoon start time must be before end time");
+            return;
+        }
+        if (sClose <= aEnd) {
+            toast.error("Session close time must be after afternoon end time");
+            return;
+        }
+
         setIsActivating(true);
         try {
             const res = await apiFetch(`/api/v1/strategies/${activationData.strategyId}/activate`, {
@@ -73,7 +109,9 @@ export default function ActiveStrategies() {
                 },
                 body: JSON.stringify({ 
                     symbol_id: activationData.symbolId,
-                    lots_per_trade: lotSize
+                    lots_per_trade: lotSize,
+                    mode,
+                    session_times: sessionTimes
                 })
             });
             
@@ -285,7 +323,7 @@ export default function ActiveStrategies() {
                         border: '1px solid #30363d',
                         borderRadius: '16px',
                         width: '100%',
-                        maxWidth: '420px',
+                        maxWidth: '480px',
                         padding: '32px',
                         boxShadow: '0 20px 40px rgba(0,0,0,0.4)'
                     }}>
@@ -324,9 +362,55 @@ export default function ActiveStrategies() {
                                     onFocus={e => e.target.style.borderColor = '#58a6ff'}
                                     onBlur={e => e.target.style.borderColor = '#30363d'}
                                 />
-                                <p style={{ fontSize: '12px', color: '#8b949e', marginTop: '8px', lineHeight: 1.4 }}>
-                                    Number of lots to buy/sell per breakout/breakdown. E.g. 1 lot implies 25 qty for BankNifty.
-                                </p>
+                              
+                            </div>
+                            
+                            <div style={{ marginBottom: '24px' }}>
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#c9d1d9', marginBottom: '8px' }}>
+                                    Trading Mode
+                                </label>
+                                <div style={{ display: 'flex', gap: '16px' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', cursor: 'pointer', fontSize: '14px' }}>
+                                        <input type="radio" name="mode" value="MOCK" checked={mode === 'MOCK'} onChange={() => setMode('MOCK')} style={{ accentColor: '#3b82f6', width: '16px', height: '16px' }} /> MOCK
+                                    </label>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', cursor: 'pointer', fontSize: '14px' }}>
+                                        <input type="radio" name="mode" value="LIVE" checked={mode === 'LIVE'} onChange={() => setMode('LIVE')} style={{ accentColor: '#10b981', width: '16px', height: '16px' }} /> LIVE
+                                    </label>
+                                </div>
+                            </div>
+                            
+                            <div style={{ marginBottom: '32px', padding: '20px', background: 'rgba(255,255,255,0.02)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                                <h3 style={{ margin: '0 0 20px 0', fontSize: '14px', color: '#e5e7eb', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                                    Trading Session Configuration
+                                </h3>
+                                
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', color: '#8b949e', marginBottom: '6px' }}>Morning Start Time</label>
+                                        <input type="time" value={sessionTimes.morning_start_time} onChange={(e) => setSessionTimes({...sessionTimes, morning_start_time: e.target.value})} style={{ width: '100%', background: '#0d1117', border: '1px solid #30363d', borderRadius: '8px', padding: '10px 12px', color: '#fff', colorScheme: 'dark', outline: 'none' }} required />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', color: '#8b949e', marginBottom: '6px' }}>Morning End Time</label>
+                                        <input type="time" value={sessionTimes.morning_end_time} onChange={(e) => setSessionTimes({...sessionTimes, morning_end_time: e.target.value})} style={{ width: '100%', background: '#0d1117', border: '1px solid #30363d', borderRadius: '8px', padding: '10px 12px', color: '#fff', colorScheme: 'dark', outline: 'none' }} required />
+                                    </div>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', color: '#8b949e', marginBottom: '6px' }}>Afternoon Start Time</label>
+                                        <input type="time" value={sessionTimes.afternoon_start_time} onChange={(e) => setSessionTimes({...sessionTimes, afternoon_start_time: e.target.value})} style={{ width: '100%', background: '#0d1117', border: '1px solid #30363d', borderRadius: '8px', padding: '10px 12px', color: '#fff', colorScheme: 'dark', outline: 'none' }} required />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', color: '#8b949e', marginBottom: '6px' }}>Afternoon End Time</label>
+                                        <input type="time" value={sessionTimes.afternoon_end_time} onChange={(e) => setSessionTimes({...sessionTimes, afternoon_end_time: e.target.value})} style={{ width: '100%', background: '#0d1117', border: '1px solid #30363d', borderRadius: '8px', padding: '10px 12px', color: '#fff', colorScheme: 'dark', outline: 'none' }} required />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '12px', color: '#8b949e', marginBottom: '6px' }}>Session Close Time</label>
+                                    <input type="time" value={sessionTimes.session_close_time} onChange={(e) => setSessionTimes({...sessionTimes, session_close_time: e.target.value})} style={{ width: '100%', background: '#0d1117', border: '1px solid #30363d', borderRadius: '8px', padding: '10px 12px', color: '#fff', colorScheme: 'dark', outline: 'none' }} required />
+                                </div>
                             </div>
                             
                             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>

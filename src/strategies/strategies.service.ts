@@ -106,9 +106,28 @@ export class StrategiesService {
     }));
   }
 
-  async activateStrategy(userId: string, strategyId: string, symbolId: string, lotsPerTrade: number) {
+  async activateStrategy(userId: string, strategyId: string, dto: import('./dto/activate-strategy.dto.js').ActivateStrategyDto) {
     const client = this.supabase.getClient();
     if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    const { symbol_id: symbolId, lots_per_trade: lotsPerTrade, mode, session_times } = dto;
+
+    // Validate session times ordering if provided
+    if (session_times) {
+      const toMinutes = (t: string) => {
+        const [h, m] = t.split(':').map(Number);
+        return h * 60 + m;
+      };
+      if (toMinutes(session_times.morning_start_time) >= toMinutes(session_times.morning_end_time)) {
+        throw new InternalServerErrorException('morning_start_time must be before morning_end_time');
+      }
+      if (toMinutes(session_times.afternoon_start_time) >= toMinutes(session_times.afternoon_end_time)) {
+        throw new InternalServerErrorException('afternoon_start_time must be before afternoon_end_time');
+      }
+      if (toMinutes(session_times.session_close_time) <= toMinutes(session_times.afternoon_end_time)) {
+        throw new InternalServerErrorException('session_close_time must be after afternoon_end_time');
+      }
+    }
 
     // 1. Validate symbol exists
     const { data: symbolObj, error: symError } = await client
@@ -120,6 +139,15 @@ export class StrategiesService {
     if (symError || !symbolObj) {
       throw new InternalServerErrorException('Symbol not found');
     }
+
+    // Build session time fields (use defaults if not provided)
+    const sessionFields = session_times ? {
+      morning_start_time: session_times.morning_start_time,
+      morning_end_time: session_times.morning_end_time,
+      afternoon_start_time: session_times.afternoon_start_time,
+      afternoon_end_time: session_times.afternoon_end_time,
+      session_close_time: session_times.session_close_time,
+    } : {};
 
     // 2. Check if instance exists
     const { data: existingInstance, error: checkError } = await client
@@ -151,7 +179,9 @@ export class StrategiesService {
           state: 'DRAFT',
           started_at: new Date().toISOString(),
           config: updatedConfig,
-          lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1
+          lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1,
+          mode: mode || existingInstance.mode || 'MOCK',
+          ...sessionFields,
         })
         .eq('id', existingInstance.id)
         .select()
@@ -169,10 +199,11 @@ export class StrategiesService {
           symbol_id: symbolId,
           status: 'ACTIVE',
           state: 'DRAFT',
-          mode: 'MOCK',
+          mode: mode || 'MOCK',
           config: { lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1 },
           lots_per_trade: lotsPerTrade !== undefined ? Number(lotsPerTrade) : 1,
           started_at: new Date().toISOString(),
+          ...sessionFields,
         })
         .select()
         .single();

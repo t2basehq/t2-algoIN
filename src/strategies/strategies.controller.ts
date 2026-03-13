@@ -45,7 +45,7 @@ export class StrategiesController {
     @Body() body: ActivateStrategyDto,
     @CurrentUserId() userId: string,
   ) {
-    return this.strategiesService.activateStrategy(userId, strategyId, body.symbol_id, body.lots_per_trade);
+    return this.strategiesService.activateStrategy(userId, strategyId, body);
   }
 
   @Post('instance/:instanceId/pause')
