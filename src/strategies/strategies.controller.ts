@@ -17,6 +17,12 @@ export class StrategiesController {
     return this.strategiesService.getAllocatedStrategies(userId);
   }
 
+  @Get('overview')
+  @SkipCache()
+  async getStrategyOverview() {
+    return this.strategiesService.getStrategyOverview();
+  }
+
   @Get('instances')
   @SkipCache()
   async getUserStrategyInstances(@CurrentUserId() userId: string) {

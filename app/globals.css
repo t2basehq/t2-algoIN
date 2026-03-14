@@ -613,6 +613,53 @@ header::before {
     border-radius: 2px;
 }
 
+/* Strategy Overview Styles */
+.strategy-overview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 2rem;
+    margin-bottom: 2rem;
+}
+
+.strategy-stat-card-wrapper {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    transition: transform 0.2s ease-out, box-shadow 0.2s ease;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+}
+
+.strategy-stat-card-wrapper::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 100%;
+    background: linear-gradient(135deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0) 100%);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.strategy-stat-card-wrapper:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2), 0 0 10px rgba(59, 130, 246, 0.1);
+    border-color: var(--border-hover);
+    z-index: 10;
+}
+
+.strategy-stat-card-wrapper:hover::before {
+    opacity: 1;
+}
+
+.strategy-stat-card-wrapper .card-content {
+    position: relative;
+    z-index: 2;
+}
+
 .trade-content,
 .profile-content,
 .notifications-content {

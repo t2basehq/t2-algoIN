@@ -24,6 +24,12 @@ export class SessionsController {
         return this.sessionsService.getSessions(userId);
     }
 
+    @Get('trades')
+    @SkipCache()
+    async getUserTrades(@CurrentUserId() userId: string) {
+        return this.sessionsService.getUserTrades(userId);
+    }
+
     @Post('start')
     async startSession(
         @CurrentUserId() userId: string,

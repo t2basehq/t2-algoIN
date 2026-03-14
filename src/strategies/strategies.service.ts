@@ -49,6 +49,67 @@ export class StrategiesService {
     });
   }
 
+  async getStrategyOverview() {
+    const client = this.supabase.getAdminClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    const { data: strategies, error: stratError } = await client
+      .from('strategies')
+      .select('id, name')
+      .eq('is_visible', true)
+      .eq('is_active', true);
+
+    if (stratError) {
+      throw new InternalServerErrorException(stratError.message);
+    }
+
+    if (!strategies || strategies.length === 0) return [];
+
+    const { data: instances, error: instError } = await client
+      .from('strategy_instances')
+      .select('id, strategy_id');
+      
+    if (instError) throw new InternalServerErrorException(instError.message);
+    
+    const instanceMap = new Map();
+    instances?.forEach(inst => instanceMap.set(inst.id, inst.strategy_id));
+
+    const { data: trades, error: tradesError } = await client
+      .from('trades')
+      .select('is_win, strategy_instance_id')
+      .not('is_win', 'is', null);
+
+    if (tradesError) throw new InternalServerErrorException(tradesError.message);
+
+    const statsMap = new Map();
+    strategies.forEach(s => statsMap.set(s.id, { id: s.id, name: s.name, totalTrades: 0, wins: 0 }));
+
+    if (trades) {
+        trades.forEach(t => {
+            const stratId = instanceMap.get(t.strategy_instance_id);
+            if (stratId && statsMap.has(stratId)) {
+                const stat = statsMap.get(stratId);
+                stat.totalTrades += 1;
+                if (t.is_win) {
+                    stat.wins += 1;
+                }
+            }
+        });
+    }
+
+    return Array.from(statsMap.values()).map(stat => {
+        const winRate = stat.totalTrades > 0 ? Math.round((stat.wins / stat.totalTrades) * 100) : 0;
+        return {
+            id: stat.id,
+            name: stat.name,
+            totalTrades: stat.totalTrades,
+            winRate: winRate
+        };
+    });
+  }
+
+
+
   async getUserStrategyInstances(userId: string) {
     const client = this.supabase.getClient();
     if (!client) throw new InternalServerErrorException('Supabase client not initialized');

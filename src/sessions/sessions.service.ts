@@ -354,5 +354,92 @@ export class SessionsService {
             winRate
         };
     }
+
+    async getUserTrades(userId: string) {
+        const client = this.supabase.getAdminClient();
+        if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+        // 1. Fetch user's sessions safely
+        const { data: sessions, error: sessionError } = await client
+            .from('trading_sessions')
+            .select('id')
+            .eq('user_id', userId);
+
+        if (sessionError) {
+            throw new InternalServerErrorException(sessionError.message);
+        }
+
+        const sessionIds = sessions?.map((s: any) => s.id) || [];
+
+        // 2. Fetch all completed trades for these sessions
+        let trades: any[] = [];
+        if (sessionIds.length > 0) {
+            const { data: tradeData, error: tradesError } = await client
+                .from('trades')
+                .select('*')
+                .in('trading_session_id', sessionIds)
+                .not('is_win', 'is', null)
+                .order('created_at', { ascending: false });
+
+            if (tradesError) {
+                throw new InternalServerErrorException(tradesError.message);
+            }
+            trades = tradeData || [];
+        }
+
+        // 3. Calculate metrics
+        let totalTrades = 0;
+        let totalWins = 0;
+        let totalLosses = 0;
+        let totalPnl = 0;
+
+        const formatCurrency = (val: number) => `₹${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        const tradeHistory = trades.map(t => {
+            totalTrades++;
+            
+            let pnl = t.pnl || 0;
+            if (pnl === 0 && t.entry_price && t.exit_price) {
+                pnl = (t.exit_price - t.entry_price) * (t.breakout_side === 'SHORT' ? -1 : 1);
+                if (t.quantity) {
+                     pnl *= t.quantity;
+                }
+            }
+
+            totalPnl += pnl;
+
+            if (t.is_win === true) {
+                totalWins++;
+            } else if (t.is_win === false) {
+                totalLosses++;
+            }
+
+            return {
+                trade_id: `#TR-${t.id.split('-')[0].toUpperCase()}`,
+                entry_time: t.entry_time ? new Date(t.entry_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : '-',
+                exit_time: t.exit_time ? new Date(t.exit_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : '-',
+                entry_price: t.entry_price ? formatCurrency(t.entry_price) : '-',
+                exit_price: t.exit_price ? formatCurrency(t.exit_price) : '-',
+                quantity: t.quantity || 0,
+                individual_pnl: pnl > 0 ? `+${formatCurrency(pnl)}` : formatCurrency(pnl),
+                result: t.is_win === true ? 'Win' : (t.is_win === false ? 'Loss' : 'Neutral')
+            };
+        });
+
+        const winRate = totalTrades > 0 ? Math.round((totalWins / totalTrades) * 100) : 0;
+        
+        const formattedTotalPnl = totalPnl >= 0 
+            ? `+₹${totalPnl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+            : `-₹${Math.abs(totalPnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+        return {
+            total_trades: totalTrades,
+            total_wins: totalWins,
+            total_loss: totalLosses,
+            winrate: `${winRate}%`,
+            total_pnl: formattedTotalPnl,
+            trade_history: tradeHistory
+        };
+    }
 }
 

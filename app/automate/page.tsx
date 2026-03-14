@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMarketData } from '../hooks/useMarketData';
 import {
     useMarketDataForOrders,
@@ -287,7 +287,7 @@ function InstrumentCard({
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function AutomatePage() {
+function AutomatePageContent() {
     const { connectionStatus } = useMarketData();
     const { isKilled } = useKillSwitch();
     const [activeEngine, setActiveEngine] = useState<'BOF' | 'EMA'>('BOF');
@@ -301,6 +301,7 @@ export default function AutomatePage() {
 
     const { session } = useAuth();
     const router = useRouter();
+    const searchParams = useSearchParams();
 
     // Dynamic Strategies hook
     const { data: strategiesData, mutate: mutateStrategies } = useSWR(
@@ -412,13 +413,29 @@ export default function AutomatePage() {
     // Also keep the selected tab reference updated when the underlying data changes
     useEffect(() => {
         if (userStrategyInstances.length > 0) {
+            const urlStrategyName = searchParams.get('strategy');
+            
             if (!selectedStrategyTab) {
-                // Initial selection
-                setSelectedStrategyTab(userStrategyInstances[0]);
+                // Determine if the URL passed a human readable strategy name (e.g. "Twin Pair" or "BOF")
+                let initialTab = userStrategyInstances[0]; // fallback to first
+                
+                if (urlStrategyName) {
+                    const matchedTab = userStrategyInstances.find((s: any) => 
+                        s.strategy_name?.toUpperCase().includes(urlStrategyName.toUpperCase()) || 
+                        s.strategy_id === urlStrategyName || 
+                        s.id === urlStrategyName
+                    );
+                    if (matchedTab) {
+                        initialTab = matchedTab;
+                    }
+                }
+                
+                setSelectedStrategyTab(initialTab);
                 setSelectedTwinSymbolId(null);
             } else {
-                // Update the existing reference to catch status changes
+                // Update the existing reference to catch backend status changes
                 const updatedTab = userStrategyInstances.find((s: any) => s.id === selectedStrategyTab.id);
+
                 if (updatedTab && JSON.stringify(updatedTab) !== JSON.stringify(selectedStrategyTab)) {
                     setSelectedStrategyTab(updatedTab);
                 } else if (!updatedTab) {
@@ -431,7 +448,7 @@ export default function AutomatePage() {
             setSelectedStrategyTab(null);
             setSelectedTwinSymbolId(null);
         }
-    }, [userStrategyInstances, selectedStrategyTab]);
+    }, [userStrategyInstances, selectedStrategyTab, searchParams]);
 
     // Reset twin selected symbol and edit state when tab changes
     useEffect(() => {
@@ -540,6 +557,7 @@ export default function AutomatePage() {
     const [isActivatingSession, setIsActivatingSession] = useState(false);
     const [isStartingSession, setIsStartingSession] = useState(false);
     const [isStoppingSession, setIsStoppingSession] = useState(false);
+    const [sessionToStop, setSessionToStop] = useState<string | null>(null);
 
     const handleActivateTradeSession = async (strategyId: string) => {
         if (!selectedInstrument) return;
@@ -618,6 +636,7 @@ export default function AutomatePage() {
             toast.error('Error stopping trade session');
         } finally {
             setIsStoppingSession(false);
+            setSessionToStop(null);
         }
     };
 
@@ -1122,7 +1141,39 @@ export default function AutomatePage() {
 
                     <div className="auto-header-row" style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div className="auto-header-titles" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
+                                <Link 
+                                    href={`/statistics/${encodeURIComponent(selectedStrategyTab.strategy_name || selectedStrategyTab.name || 'Twin Pair')}`}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        padding: '8px',
+                                        background: 'rgba(255, 255, 255, 0.05)',
+                                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                                        borderRadius: '6px',
+                                        color: '#c9d1d9',
+                                        textDecoration: 'none',
+                                        transition: 'all 0.2s ease'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.1)';
+                                        e.currentTarget.style.color = '#fff';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)';
+                                        e.currentTarget.style.color = '#c9d1d9';
+                                    }}
+                                    title="Detailed Statistics"
+                                >
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <line x1="18" y1="20" x2="18" y2="10"></line>
+                                        <line x1="12" y1="20" x2="12" y2="4"></line>
+                                        <line x1="6" y1="20" x2="6" y2="14"></line>
+                                    </svg>
+                                </Link>
+                            </div>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
                         </div>
                         {selectedStrategyTab.status === 'ACTIVE' && (
@@ -1316,7 +1367,7 @@ export default function AutomatePage() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     {activeSession ? (
                                         <button
-                                            onClick={() => handleStopTradeSession(activeSession.id)}
+                                            onClick={() => setSessionToStop(activeSession.id)}
                                             disabled={isStoppingSession}
                                             style={{
                                                 background: 'rgba(248, 113, 113, 0.1)',
@@ -1998,12 +2049,65 @@ export default function AutomatePage() {
                 <button className="auto-fab">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <circle cx="12" cy="12" r="3" />
-                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14" />
-                        <path d="M12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
                     </svg>
                     Configure Algo
                 </button>
+
+                {sessionToStop && (
+                    <div className="modal-overlay" style={{
+                        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                        backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        zIndex: 9999, backdropFilter: 'blur(4px)'
+                    }}>
+                        <div className="modal-content" style={{
+                            background: 'var(--bg-card)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: '12px',
+                            padding: '2rem',
+                            maxWidth: '400px',
+                            width: '100%',
+                            boxShadow: '0 20px 40px rgba(0,0,0,0.5)'
+                        }}>
+                            <h3 style={{ marginTop: 0, marginBottom: '1rem', color: 'var(--text-primary)' }}>End Session Confirmation</h3>
+                            <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: '1.5' }}>
+                                Are you sure you want to end this active trading session? Any open positions may require manual intervention.
+                            </p>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+                                <button
+                                    onClick={() => setSessionToStop(null)}
+                                    disabled={isStoppingSession}
+                                    style={{
+                                        padding: '8px 16px', borderRadius: '6px', border: '1px solid var(--border-color)',
+                                        background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer'
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={() => handleStopTradeSession(sessionToStop)}
+                                    disabled={isStoppingSession}
+                                    style={{
+                                        padding: '8px 16px', borderRadius: '6px', border: 'none',
+                                        background: 'var(--danger-color)', color: '#fff', cursor: 'pointer',
+                                        fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px'
+                                    }}
+                                >
+                                    {isStoppingSession ? 'Stopping...' : 'Confirm End Session'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         </>
+    );
+}
+
+export default function AutomatePage() {
+    return (
+        <Suspense fallback={<div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading Automation Engine...</div>}>
+            <AutomatePageContent />
+        </Suspense>
     );
 }
