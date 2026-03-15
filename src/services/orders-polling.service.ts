@@ -863,7 +863,7 @@ export class OrdersPollingService implements OnModuleInit, OnModuleDestroy {
         orderSnapshot: OrderSnapshot,
     ): Promise<void> {
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 throw new Error('Database client not available');
             }

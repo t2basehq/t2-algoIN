@@ -24,7 +24,7 @@ export class ZonesService {
         this.logger.log(`Attempting to bulk insert ${createBulkZonesDto.zones.length} zones.`);
 
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
 
             // Insert records
             const { data, error } = await client
@@ -157,7 +157,7 @@ export class ZonesService {
      */
     async getZonesBySymbol(symbolId: string) {
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             // Decode URI component to handle names with spaces (e.g. 'NIFTY%2050' → 'NIFTY 50')
             const decodedSymbolId = decodeURIComponent(symbolId);
 
@@ -189,7 +189,7 @@ export class ZonesService {
      */
     async getStrategiesBySymbol(symbolId: string) {
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             const decodedSymbolId = decodeURIComponent(symbolId);
             this.logger.debug(`Fetching strategies for symbol: '${decodedSymbolId}'`);
 
@@ -235,7 +235,7 @@ export class ZonesService {
      */
     async deleteZone(id: string) {
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
 
             const { data, error } = await client
                 .from('v_zones')

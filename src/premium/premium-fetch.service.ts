@@ -16,14 +16,14 @@ export class PremiumFetchService {
         TradingLogger.logStepStart('PREMIUM_FETCH_STARTED', { zone_group_id: zoneGroupId });
         this.logger.log(`Fetching premium candles for zone group: ${zoneGroupId}`);
 
-        // We use serviceRoleClient if available, otherwise getClient() to bypass RLS issues for backend operations
-        const getDbClient = () => (this.supabaseService as any).serviceRoleClient || this.supabaseService.getClient();
+        // Use admin client (service role) for all DB operations — backend automation, never user-JWT-bound
+        const getDbClient = () => this.supabaseService.getAdminClient();
 
         // Step 1: Fetch Zone by zone_group_id
         // There are 2 zones per group, we just need one for the time/timeframe as they share it
         const { data: zones, error: zoneError } = await getDbClient()
             .from('zones')
-            .select('zone_group_id, start_time, end_time, timeframe')
+            .select('zone_group_id, start_time, end_time, timeframe, trading_session_id')
             .eq('zone_group_id', zoneGroupId)
             .limit(1);
 

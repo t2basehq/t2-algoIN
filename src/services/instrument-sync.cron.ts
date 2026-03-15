@@ -32,7 +32,7 @@ export class InstrumentSyncCron implements OnModuleInit {
             const today = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
             
             this.logger.log(`Deactivating expired option contracts before ${today}`);
-            const { error: deactivateError } = await this.supabaseService.getClient()
+            const { error: deactivateError } = await this.supabaseService.getAdminClient()
                 .from('option_contracts')
                 .update({ is_active: false })
                 .lt('expiry_date', today);

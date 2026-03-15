@@ -518,7 +518,7 @@ export class MarketService {
     }
 
     // 1. Fetch the Symbol by ID to get the 'symbol_name'
-    const symbolData = await this.supabaseService.getClient()
+    const symbolData = await this.supabaseService.getAdminClient()
       ?.from('symbols')
       .select('*')
       .eq('id', symbolId)

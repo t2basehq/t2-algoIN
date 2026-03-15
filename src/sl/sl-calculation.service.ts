@@ -12,7 +12,7 @@ export class SlCalculationService {
         TradingLogger.logStepStart('SL_CALCULATION_STARTED', { zone_group_id: zoneGroupId });
         this.logger.log(`[SL-Engine] Starting SL computation for Zone Group: ${zoneGroupId}`);
         
-        const client = (this.supabaseService as any).serviceRoleClient || this.supabaseService.getClient();
+        const client = this.supabaseService.getAdminClient();
 
         // 1. Fetch Zone Details to get timeframe boundaries
         const { data: zones, error: zoneError } = await client

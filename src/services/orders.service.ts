@@ -126,7 +126,7 @@ export class OrdersService {
         }
 
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 throw new HttpException(
                     'Database client not available',
@@ -386,7 +386,7 @@ export class OrdersService {
         }
 
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 throw new HttpException(
                     'Database client not available',
@@ -503,7 +503,7 @@ export class OrdersService {
         }
 
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 throw new HttpException(
                     'Database client not available',
@@ -925,7 +925,7 @@ export class OrdersService {
             }
 
             // Get database client
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 throw new HttpException(
                     'Database client not available',
@@ -1209,7 +1209,7 @@ export class OrdersService {
                 };
             }
 
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 const errorMsg = 'Database client not available';
                 logger.error(errorMsg);
@@ -1463,7 +1463,7 @@ export class OrdersService {
                 };
             }
 
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 const errorMsg = 'Database client not available';
                 logger.error(errorMsg);
@@ -2019,7 +2019,7 @@ export class OrdersService {
                 };
             }
 
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 const errorMsg = 'Database client not available';
                 logger.error(errorMsg);

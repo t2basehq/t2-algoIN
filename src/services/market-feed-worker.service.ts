@@ -175,7 +175,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 return;
             }
 
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 return;
             }
@@ -313,7 +313,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 // Also check if order is from current day before adding to session
                 try {
                     if (this.supabaseService.isDatabaseConnected()) {
-                        const client = this.supabaseService.getClient();
+                        const client = this.supabaseService.getAdminClient();
                         if (client) {
                             // Get current day boundaries
                             const { start: dayStart, end: dayEnd } = this.getCurrentDayIST();
@@ -782,7 +782,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 exchange_segment?: string;
             } | null = null;
             if (this.supabaseService.isDatabaseConnected()) {
-                const client = this.supabaseService.getClient();
+                const client = this.supabaseService.getAdminClient();
                 if (client) {
                     const { data, error } = await client
                         .from('trade_orders')
@@ -1051,7 +1051,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
 
                         // Get TP1 sell quantity from order placement result
                         // We need to fetch it from database or calculate it
-                        const client = this.supabaseService.getClient();
+                        const client = this.supabaseService.getAdminClient();
                         if (client) {
                             const { data: orderDetails } = await client
                                 .from('trade_orders')
@@ -1157,7 +1157,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // We may not have orderData at this point, so handle gracefully
             try {
                 if (this.supabaseService.isDatabaseConnected()) {
-                    const client = this.supabaseService.getClient();
+                    const client = this.supabaseService.getAdminClient();
                     if (client) {
                         const { data: orderData } = await client
                             .from('trade_orders')
@@ -1206,7 +1206,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // If no userId provided, try to fetch it
             if (!userId) {
                 if (this.supabaseService.isDatabaseConnected()) {
-                    const client = this.supabaseService.getClient();
+                    const client = this.supabaseService.getAdminClient();
                     if (client) {
                         const { data: orderData } = await client
                             .from('trade_orders')
@@ -1502,7 +1502,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             } | null = null;
 
             if (this.supabaseService.isDatabaseConnected()) {
-                const client = this.supabaseService.getClient();
+                const client = this.supabaseService.getAdminClient();
                 if (client) {
                     const { data, error } = await client
                         .from('trade_orders')
@@ -1534,7 +1534,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             let orderDataForUpdate: any = null;
             try {
                 if (this.supabaseService.isDatabaseConnected()) {
-                    const client = this.supabaseService.getClient();
+                    const client = this.supabaseService.getAdminClient();
                     if (client) {
                         // Update order - set is_tp2_fail = true to stop TP2 comparison
                         const { data: updatedData, error: updateError } =
@@ -1721,7 +1721,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 securityid?: string;
             } | null = null;
             if (this.supabaseService.isDatabaseConnected()) {
-                const client = this.supabaseService.getClient();
+                const client = this.supabaseService.getAdminClient();
                 if (client) {
                     const { data, error } = await client
                         .from('trade_orders')
@@ -2082,7 +2082,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // Try to send failure notification for unexpected errors
             try {
                 if (this.supabaseService.isDatabaseConnected()) {
-                    const client = this.supabaseService.getClient();
+                    const client = this.supabaseService.getAdminClient();
                     if (client) {
                         const { data: orderData } = await client
                             .from('trade_orders')
@@ -2130,7 +2130,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             // If no userId provided, try to fetch it
             if (!userId) {
                 if (this.supabaseService.isDatabaseConnected()) {
-                    const client = this.supabaseService.getClient();
+                    const client = this.supabaseService.getAdminClient();
                     if (client) {
                         const { data: orderData } = await client
                             .from('trade_orders')
@@ -2247,7 +2247,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             return null;
         }
 
-        const client = this.supabaseService.getClient();
+        const client = this.supabaseService.getAdminClient();
         if (!client) {
             return null;
         }
@@ -2298,7 +2298,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
             return null;
         }
 
-        const client = this.supabaseService.getClient();
+        const client = this.supabaseService.getAdminClient();
         if (!client) {
             return null;
         }
@@ -2433,7 +2433,7 @@ export class MarketFeedWorkerService implements OnModuleInit, OnModuleDestroy {
                 return;
             }
 
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             if (!client) {
                 return;
             }

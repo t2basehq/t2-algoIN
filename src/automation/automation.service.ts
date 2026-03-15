@@ -93,7 +93,7 @@ export class AutomationService implements OnModuleInit {
 
     private async reloadEnginesForSymbol(symbolId: string, bufferPercent: number = 0.001) {
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             const { data: activeStrategies, error: fetchErr } = await client
                 .from('strategy_instances')
                 .select('*')
@@ -174,7 +174,7 @@ export class AutomationService implements OnModuleInit {
         this.logger.log(`Received hot-load event for new strategy ${strategyId} on symbol ${symbolId}`);
         
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             
             const { data: sym } = await client
                 .from('symbols')
@@ -232,7 +232,7 @@ export class AutomationService implements OnModuleInit {
         }
         
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             
             // If strategyId targets a specific one, reset only that. Otherwise reset all for symbol.
             if (payload.strategyId) {
@@ -272,7 +272,7 @@ export class AutomationService implements OnModuleInit {
         this.logger.log(`[Event: price.approaching] Strategy ${payload.strategyId} for ${payload.symbolId} approached target ${payload.target}. Updating DB and UI.`);
         
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             await client.from('strategy_instances')
                 .update({ status: 'PRICE_APPROACHING' })
                 .eq('id', payload.strategyId);
@@ -302,7 +302,7 @@ export class AutomationService implements OnModuleInit {
         this.logger.log(`[Event: breakout.detected] Strategy ${payload.strategyId} for ${payload.symbolId} detected breakout at ${payload.price}. Updating DB and UI.`);
         
         try {
-            const client = this.supabaseService.getClient();
+            const client = this.supabaseService.getAdminClient();
             await client.from('strategy_instances')
                 .update({ status: 'BREAKOUT_DETECTED' })
                 .eq('id', payload.strategyId);

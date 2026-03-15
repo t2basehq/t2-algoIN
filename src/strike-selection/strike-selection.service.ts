@@ -12,7 +12,7 @@ export class StrikeSelectionService {
         TradingLogger.logStepStart('STRIKE_SELECTION_STARTED', { session_id: tradingSessionId, zone_group_id: zoneGroupId });
         this.logger.log(`[StrikeSelection] Starting dual side precomputation for Session: ${tradingSessionId}, Group: ${zoneGroupId}`);
 
-        const client = this.supabaseService.getClient();
+        const client = this.supabaseService.getAdminClient();
         if (!client) {
             this.logger.error('[StrikeSelection] Database not connected');
             throw new InternalServerErrorException('Database not connected');
