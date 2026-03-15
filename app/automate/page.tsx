@@ -376,7 +376,7 @@ export default function AutomatePage() {
         const activeFound = sessionsList.find((s: any) => {
             const rowSymbolId = typeof s.symbol_id === 'object' ? s.symbol_id?.id : s.symbol_id;
             const rowStrategyId = s.strategy_instance?.strategy_id || s.strategy_id;
-            return rowSymbolId === symbolId && rowStrategyId === strategyId && (s.status === 'ACTIVE' || s.status === 'INITIAL');
+            return rowSymbolId === symbolId && rowStrategyId === strategyId; // Remove specific status filters to grab the latest session
         });
 
         console.log('[DEBUG Frontend SWR Mapping] strategyId:', strategyId, 'symbolId:', symbolId, 'activeFound:', activeFound?.id, 'list_length:', sessionsList.length);
@@ -842,9 +842,11 @@ export default function AutomatePage() {
                     if (data.session_state) {
                         setSessionLiveState(data.session_state);
                         // If session is already closed, mark it
-                        if (data.session_state === 'CLOSED') {
+                        if (data.session_state === 'CLOSED' || data.session_state === 'SESSION_CLOSED') {
                             setIsSessionClosed(true);
                             setUiMode('SESSION_CLOSED');
+                        } else {
+                            setIsSessionClosed(false);
                         }
                     }
                     if (data.zone) setZoneLiveState(data.zone);
@@ -1122,7 +1124,7 @@ export default function AutomatePage() {
                         </div>
                     </div>
 
-                    {selectedStrategyTab.status !== 'ACTIVE' && (
+                    {selectedStrategyTab.status === 'PAUSED' && (
                         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', marginTop: '64px' }}>
                             <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '16px', opacity: 0.5 }}>
                                 <circle cx="12" cy="12" r="10"></circle>
@@ -1131,7 +1133,7 @@ export default function AutomatePage() {
                             </svg>
                             <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '8px' }}>Strategy is Paused</h2>
                             <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
-                                This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
+                                This strategy instance is currently manually paused. Live market data, Twin Pairs, and engine parameters are hidden.
                             </p>
                             <p style={{ marginTop: '16px', fontSize: '14px' }}>
                                 Head over to <Link href="/profile" style={{ color: '#58a6ff', textDecoration: 'none' }}>Profile → Active Strategies</Link> to reactivate it.
@@ -1139,7 +1141,7 @@ export default function AutomatePage() {
                         </div>
                     )}
 
-                    {selectedStrategyTab.status === 'ACTIVE' && (
+                    {selectedStrategyTab.status !== 'PAUSED' && (
                         <>
                             {/* ── Controls Bar (Switch + Search) ── */}
                             <div className="auto-controls-bar">
@@ -1329,7 +1331,7 @@ export default function AutomatePage() {
             const currentStageIndex = getLifecycleIndex(currentState);
 
             const baseSteps: any[] = [
-                { label: 'INITIALIZED', status: currentStageIndex === 0 && !activeTrade && closedTrades.length === 0 ? 'active' : 'completed' }
+                { label: 'INITIALIZED', status: isSessionClosed ? 'completed' : (currentStageIndex === 0 && !activeTrade && closedTrades.length === 0 ? 'active' : 'completed') }
             ];
 
             const chronologicalTrades = [...closedTrades].reverse();
@@ -1399,7 +1401,7 @@ export default function AutomatePage() {
                             <h1 className="auto-title" style={{ fontSize: '24px', fontWeight: 800, color: 'white', margin: 0, letterSpacing: '-0.02em' }}>Twin Pair Engine</h1>
                             <p className="auto-subtitle" style={{ fontSize: '14px', color: '#8b949e', margin: 0 }}>Real-time zone monitoring and automated strike premium computation.</p>
                         </div>
-                        {selectedStrategyTab.status === 'ACTIVE' && (
+                        {selectedStrategyTab.status !== 'PAUSED' && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', position: 'relative' }}>
                                     <span style={{ fontSize: '10px', fontWeight: 800, color: '#6e7681', letterSpacing: '0.06em' }}>INSTRUMENT</span>
@@ -1588,7 +1590,7 @@ export default function AutomatePage() {
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    {activeSession ? (
+                                    {activeSession && activeSession.status !== 'CLOSED' && activeSession.status !== 'SESSION_CLOSED' && sessionLiveState !== 'CLOSED' && sessionLiveState !== 'SESSION_CLOSED' ? (
                                         <button
                                             onClick={() => handleStopTradeSession(activeSession.id)}
                                             disabled={isStoppingSession}
@@ -1649,7 +1651,7 @@ export default function AutomatePage() {
                         )}
                     </div>
 
-                    {selectedStrategyTab.status !== 'ACTIVE' && (
+                    {selectedStrategyTab.status === 'PAUSED' && (
                         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>
                             <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '24px', opacity: 0.5 }}>
                                 <circle cx="12" cy="12" r="10"></circle>
@@ -1658,7 +1660,7 @@ export default function AutomatePage() {
                             </svg>
                             <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '12px' }}>Strategy is Paused</h2>
                             <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
-                                This strategy instance is currently paused or inactive. Live market data, twin pairs, and engine parameters are hidden.
+                                This strategy instance is currently manually paused. Live market data, Twin Pairs, and engine parameters are hidden.
                             </p>
                             <p style={{ marginTop: '24px', fontSize: '14px' }}>
                                 Head over to <Link href="/profile#active-strategies-section" style={{ color: '#58a6ff', textDecoration: 'none', fontWeight: 500 }}>Profile → Active Strategies</Link> to reactivate it.
@@ -1666,7 +1668,7 @@ export default function AutomatePage() {
                         </div>
                     )}
 
-                    {selectedStrategyTab.status === 'ACTIVE' && (
+                    {selectedStrategyTab.status !== 'PAUSED' && (
                         isActive ? (
                             <>
                                 <div className="lifecycle-pipeline">
@@ -1686,7 +1688,7 @@ export default function AutomatePage() {
                                                 borderRadius: '2px',
                                                 transition: 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
                                                 boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
-                                                width: `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : (steps[steps.length - 1]?.label === 'LIVE' ? steps.length - 1 : steps.findIndex(s => s.status === 'active'))) / (steps.length - 1)) * 100}%`
+                                                width: isSessionClosed ? '100%' : `${Math.max(0, (steps.findIndex(s => s.status === 'active') === -1 ? (steps.every(s => s.status === 'completed') ? steps.length - 1 : steps.lastIndexOf(steps.slice().reverse().find(s => s.status === 'completed') as any)) : (steps[steps.length - 1]?.label === 'LIVE' ? steps.length - 1 : steps.findIndex(s => s.status === 'active'))) / (steps.length - 1)) * 100}%`
                                             }}></div>
                                         </div>
 
@@ -1769,9 +1771,10 @@ export default function AutomatePage() {
                                 {/* --- NEW DASHBOARD COMPONENTS --- */}
                                 <div className="dashboard-wrapper">
 
-                                    <div className="dashboard-top-row">
-                                        {/* Panel 1: Current Status */}
-                                        <div className="status-panel">
+                                    {!isSessionClosed && (
+                                        <div className="dashboard-top-row">
+                                            {/* Panel 1: Current Status */}
+                                            <div className="status-panel">
                                             <div className="panel-header-flex">
                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
                                                     <div className="panel-title">CURRENT STATUS</div>
@@ -1935,7 +1938,8 @@ export default function AutomatePage() {
                                                 <div className="term-line success">T2 Execution Environment v2.4.1</div>
                                             </div>
                                         </div>
-                                    </div>
+                                        </div>
+                                    )}
 
                                     {/* Trade History Feature moved above Event Feed */}
                                     <div style={{ marginTop: '0' }}>
@@ -1943,8 +1947,9 @@ export default function AutomatePage() {
                                     </div>
 
                                     {/* Panel 3: Session Event Feed */}
-                                    <div className="event-feed-panel">
-                                        <div className="feed-header">
+                                    {!isSessionClosed && (
+                                        <div className="event-feed-panel">
+                                            <div className="feed-header">
                                             <div className="feed-title">
                                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
                                                 Session Event Feed
@@ -1991,6 +1996,7 @@ export default function AutomatePage() {
                                             )}
                                         </div>
                                     </div>
+                                    )}
                                 </div>
 
                             </>
