@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../services/supabase.service.js';
 
 @Injectable()
@@ -464,5 +464,71 @@ export class StrategiesService {
     }
 
     return this.getSymbolsForStrategy(strategyId);
+  }
+
+  // --- Strategy Instance: Sessions & Trades ---
+
+  async getSessionsByStrategyInstance(instanceId: string, userId: string) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Ownership check
+    const { data: instance, error: instanceError } = await client
+      .from('strategy_instances')
+      .select('id, user_id')
+      .eq('id', instanceId)
+      .single();
+
+    if (instanceError || !instance) {
+      throw new NotFoundException('Strategy instance not found');
+    }
+
+    if (instance.user_id !== userId) {
+      throw new ForbiddenException('You do not have access to this strategy instance');
+    }
+
+    const { data: sessions, error } = await client
+      .from('trading_sessions')
+      .select('*')
+      .eq('strategy_instance_id', instanceId)
+      .order('trading_date', { ascending: false });
+
+    if (error) {
+      throw new InternalServerErrorException(error.message);
+    }
+
+    return { sessions: sessions || [] };
+  }
+
+  async getTradesByStrategyInstance(instanceId: string, userId: string) {
+    const client = this.supabase.getServiceRoleClient();
+    if (!client) throw new InternalServerErrorException('Supabase client not initialized');
+
+    // Ownership check
+    const { data: instance, error: instanceError } = await client
+      .from('strategy_instances')
+      .select('id, user_id')
+      .eq('id', instanceId)
+      .single();
+
+    if (instanceError || !instance) {
+      throw new NotFoundException('Strategy instance not found');
+    }
+
+    if (instance.user_id !== userId) {
+      throw new ForbiddenException('You do not have access to this strategy instance');
+    }
+
+    const { data: trades, error } = await client
+      .from('trades')
+      .select('*')
+      .eq('strategy_instance_id', instanceId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new InternalServerErrorException(error.message);
+    }
+
+    return { trades: trades || [] };
   }
 }

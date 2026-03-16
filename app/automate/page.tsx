@@ -24,6 +24,7 @@ import { apiFetch } from '../lib/apiClient';
 import CurrentStatusCard from '../components/CurrentStatusCard';
 import SidebarSessionStatus from '../components/SidebarSessionStatus';
 import { useSessionRuntime } from '../hooks/useSessionRuntime';
+import ClosedInstanceData from '../components/ClosedInstanceData';
 
 const fetcher = (url: string) => apiFetch(url, { cache: 'no-store' }).then(r => r.json());
 const authFetcher = ([url, token]: [string, string]) =>
@@ -1999,18 +2000,35 @@ export default function AutomatePage() {
                                     )}
                                 </div>
 
+                                {/* ── Closed Instance History (Sessions + Trades) ── */}
+                                {isSessionClosed && selectedStrategyTab?.id && session?.access_token && (
+                                    <ClosedInstanceData
+                                        instanceId={selectedStrategyTab.id}
+                                        accessToken={session.access_token}
+                                    />
+                                )}
+
                             </>
                         ) : (
-                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>
-                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '24px', opacity: 0.5 }}>
-                                    <circle cx="12" cy="12" r="10"></circle>
-                                    <polyline points="12 6 12 12 16 14"></polyline>
-                                </svg>
-                                <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '12px' }}>No Active Session</h2>
-                                <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
-                                    Click on "Start Session" to begin monitoring the twin pair and computing automated strike premium.
-                                </p>
-                            </div>
+                            selectedStrategyTab?.status === 'CLOSED' && session?.access_token ? (
+                                <div style={{ padding: '0 0 32px 0' }}>
+                                    <ClosedInstanceData
+                                        instanceId={selectedStrategyTab.id}
+                                        accessToken={session.access_token}
+                                    />
+                                </div>
+                            ) : (
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#8b949e', height: '100%', minHeight: '400px' }}>
+                                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '24px', opacity: 0.5 }}>
+                                        <circle cx="12" cy="12" r="10"></circle>
+                                        <polyline points="12 6 12 12 16 14"></polyline>
+                                    </svg>
+                                    <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'white', marginBottom: '12px' }}>No Active Session</h2>
+                                    <p style={{ maxWidth: '400px', textAlign: 'center', lineHeight: 1.5 }}>
+                                        Click on &quot;Start Session&quot; to begin monitoring the twin pair and computing automated strike premium.
+                                    </p>
+                                </div>
+                            )
                         )
                     )}
 
