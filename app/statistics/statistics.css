@@ -1,0 +1,311 @@
+.stats-page-container {
+    padding: 2rem 3rem;
+    min-height: 100vh;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+/* Header */
+.stats-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg-card);
+    padding: 1rem 1.5rem;
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    box-shadow: none;
+}
+
+.stats-header-left {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.stats-icon-wrapper {
+    background: var(--bg-tertiary);
+    color: var(--warning-color);
+    padding: 10px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.stats-title-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.stats-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.stats-subtitle {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.stats-header-right {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.stats-back-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: transparent;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.stats-back-btn:hover {
+    background: var(--bg-elevated);
+}
+
+.stats-settings-btn {
+    background: #f59e0b;
+    color: #fff;
+    border: none;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: var(--transition-fast);
+    box-shadow: 0 4px 6px rgba(245, 158, 11, 0.2);
+}
+
+.stats-settings-btn:hover {
+    background: #d97706;
+}
+
+/* Main Board */
+.stats-board {
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+/* KPI Grid */
+.stats-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 1rem;
+}
+
+.stats-kpi-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 1.25rem 1.5rem;
+    display: flex;
+    flex-direction: row; /* Make horizontal to match screenshot */
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: none;
+    transition: var(--transition-fast);
+}
+
+.stats-kpi-card:hover {
+    background: var(--bg-card-hover);
+}
+
+.stats-kpi-label {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+.stats-kpi-value {
+    font-size: 1rem; /* Much smaller than 1.5rem vertical style */
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.stats-kpi-highlighted {
+    background: var(--bg-card);
+    border-color: var(--border-light);
+}
+
+/* Trade History */
+.stats-history-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.stats-history-title {
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.stats-history-controls {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.stats-icon-btn {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: var(--transition-fast);
+}
+
+.stats-icon-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+}
+
+/* Table */
+.stats-table-wrapper {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: none;
+}
+
+.stats-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+}
+
+.stats-table th {
+    padding: 1rem 1.5rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-tertiary);
+    border-bottom: 1px solid var(--border-color);
+    background: transparent;
+}
+
+.stats-table td {
+    padding: 1.2rem 1.5rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--divider);
+}
+
+.stats-table tr:last-child td {
+    border-bottom: none;
+}
+
+.stats-table tr:hover td {
+    background: var(--bg-card-hover);
+}
+
+.stats-td-id {
+    font-weight: 700 !important;
+    color: var(--text-secondary) !important;
+}
+
+/* Colors & Badges */
+.stats-text-success {
+    color: var(--success-color) !important;
+    font-weight: 700 !important;
+}
+
+.stats-text-danger {
+    color: var(--danger-color) !important;
+    font-weight: 700 !important;
+}
+
+.stats-badge {
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    display: inline-block;
+}
+
+.stats-badge-win {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399; /* lighter green for dark mode contrast */
+}
+
+.stats-badge-loss {
+    background: rgba(239, 68, 68, 0.15);
+    color: #f87171; /* lighter red */
+}
+
+/* Pagination */
+.stats-pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1.2rem 1.5rem;
+    border-top: 1px solid var(--border-color);
+    background: transparent;
+}
+
+.stats-pagination-info {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.stats-pagination-controls {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.stats-page-btn {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 6px 16px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.stats-page-btn:hover:not(:disabled) {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+}
+
+.stats-page-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Footer */
+.stats-footer {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    margin-top: 1rem;
+    padding-bottom: 1rem;
+}

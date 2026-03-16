@@ -24,6 +24,12 @@ export class SessionsController {
         return this.sessionsService.getSessions(userId);
     }
 
+    @Get('trades')
+    @SkipCache()
+    async getUserTrades(@CurrentUserId() userId: string) {
+        return this.sessionsService.getUserTrades(userId);
+    }
+
     @Post('start')
     async startSession(
         @CurrentUserId() userId: string,
@@ -101,5 +107,11 @@ export class SessionsController {
     @SkipCache()
     async getSessionStatus(@Param('id') sessionId: string): Promise<SessionStatusDto> {
         return this.sessionsService.getSessionStatus(sessionId);
+    }
+
+    @Get(':id/stats')
+    @SkipCache()
+    async getSessionStats(@Param('id') sessionId: string) {
+        return this.sessionsService.getWinRateStats(sessionId);
     }
 }

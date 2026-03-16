@@ -12,11 +12,31 @@ import ChangelogCard from './components/ChangelogCard';
 import PortfolioCard from './components/PortfolioCard';
 import ProtectedRoute from './components/ProtectedRoute';
 import ConnectionBanner from './components/ConnectionBanner';
+import StrategyStatCard from './components/StrategyStatCard';
+
+import useSWR from 'swr';
+import { apiFetch } from './lib/apiClient';
+
+const authFetcher = ([url, token]: [string, string]) =>
+    apiFetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then(r => {
+        if (!r.ok) throw new Error('Network error');
+        return r.json();
+    });
 
 function HomeContent() {
     const [isMounted, setIsMounted] = useState(false);
     const { marketStatus, currentTime, isMarketOpen, connectionStatus } =
         useMarketData();
+
+    const { session } = useAuth();
+    
+    // Fetch overview data
+    const { data: overviewsData, error: overviewsError } = useSWR(
+        session?.access_token ? ['/api/v1/strategies/overview', session.access_token] : null,
+        authFetcher,
+        { refreshInterval: 10000, revalidateOnFocus: true }
+    );
+    const overviews = Array.isArray(overviewsData) ? overviewsData : (overviewsData?.data || []);
 
     const {
         isKilled,
@@ -54,10 +74,6 @@ function HomeContent() {
         }
     }, []);
 
-    const marketHours = marketStatus
-        ? `${marketStatus.open} - ${marketStatus.close} IST`
-        : '09:15 - 15:30 IST';
-
     // Prevent hydration mismatch by not rendering time-dependent content until mounted
     if (!isMounted) {
         return (
@@ -69,14 +85,9 @@ function HomeContent() {
                         data-killswitch-state={isKilled ? 'killed' : 'active'}
                     >
                         <main>
+                            <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1.5rem' }}>Strategy Overview</h2>
                             <div className="dashboard-grid">
-                                <MarketStatusCard
-                                    exchange={marketStatus?.exchange}
-                                    marketHours={marketHours}
-                                    isMarketOpen={undefined}
-                                />
-                                <PortfolioCard />
-                                <ChangelogCard />
+                                <div style={{ color: 'var(--text-secondary)' }}>Loading strategies...</div>
                             </div>
                         </main>
                     </div>
@@ -95,14 +106,20 @@ function HomeContent() {
                     data-killswitch-state={isKilled ? 'killed' : 'active'}
                 >
                     <main>
-                        <div className="dashboard-grid">
-                            <MarketStatusCard
-                                exchange={marketStatus?.exchange}
-                                marketHours={marketHours}
-                                isMarketOpen={isMarketOpen}
-                            />
-                            <PortfolioCard />
-                            <ChangelogCard />
+                        <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1.5rem', marginTop: '1rem' }}>Strategy Overview</h2>
+                        <div className="strategy-overview-grid">
+                            {overviews.map((stat: any) => (
+                                <StrategyStatCard
+                                    key={stat.id}
+                                    strategyId={stat.id}
+                                    strategyName={stat.name}
+                                    totalTrades={stat.totalTrades}
+                                    winRate={stat.winRate}
+                                />
+                            ))}
+                            {overviews.length === 0 && (
+                                <div style={{ color: 'var(--text-secondary)' }}>No strategies found.</div>
+                            )}
                         </div>
                     </main>
                 </div>

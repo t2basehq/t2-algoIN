@@ -10,7 +10,7 @@ export class TradeExitService {
     constructor(
         private readonly supabaseService: SupabaseService,
         private readonly notificationService: NotificationService
-    ) {}
+    ) { }
 
     async executeExit(trade: any, reason: string) {
         this.logger.log(`Executing manual/time exit for trade: ${trade.id}, reason: ${reason}`);
@@ -53,6 +53,8 @@ export class TradeExitService {
             this.logger.warn(`Error fetching exit price: ${e}`);
         }
 
+        const isWin = reason === 'TARGET_HIT';
+
         // Update Database
         const { error } = await client
             .from('trades')
@@ -61,7 +63,8 @@ export class TradeExitService {
                 forced_exit: true,
                 exit_reason: reason,
                 exit_price: exitPrice,
-                exit_time: new Date().toISOString()
+                exit_time: new Date().toISOString(),
+                is_win: isWin
             })
             .eq("id", trade.id);
 
@@ -90,7 +93,7 @@ export class TradeExitService {
                     symbolStr = symbolData.symbol;
                 }
             }
-        } catch (e) {}
+        } catch (e) { }
 
         const userSession = await client.from('trading_sessions').select('user_id').eq('id', trade.trading_session_id).single();
         const userId = userSession?.data?.user_id || 'system';
