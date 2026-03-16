@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { dirname, resolve } from 'path';
 import { existsSync } from 'node:fs';
 
-// Get the project root directory
+// Get the project root directorys
 // When running from dist: dist/src/main.js -> go up 2 levels to project root
 // When running from src: src/main.ts -> go up 1 level to project root
 const __filename = fileURLToPath(import.meta.url);
